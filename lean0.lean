@@ -503,6 +503,16 @@ def charEnd (src : String) (pos : Nat) : Nat :=
   if natEq (strByte src (pos + 1)) 92 then pos + 4 else pos + 3
 
 -- 单个自递归函数：所有分支都是对自身的尾调用，便于解释器与 C 编译器优化
+-- s!"..." 插值字串：詞法階段整段掃出（含跳脫不會提前結束），內容原樣存入 token
+partial def interpEnd (src : String) (pos : Nat) : Nat :=
+  if !(pos < strLen src) then pos
+  else if natEq (strByte src pos) 92 then interpEnd src (pos + 2)
+  else if natEq (strByte src pos) 34 then pos
+  else interpEnd src (pos + 1)
+
+def interpScan (src : String) (pos : Nat) : SP :=
+  SP.mk (strSub src (pos + 3) (interpEnd src (pos + 3))) (interpEnd src (pos + 3) + 1)
+
 partial def lexAt (src : String) (pos : Nat) (acc : TL) : TL :=
   if !(pos < strLen src) then revTL (TL.cons Tok.eof 0 acc) TL.nil
   else if cp2 src pos == 49835 then (match guillemetTok src pos with
@@ -517,6 +527,9 @@ partial def lexAt (src : String) (pos : Nat) (acc : TL) : TL :=
     (match rawTry src pos with
     | RP.mk ok s p => if ok then lexAt src p (pushT src pos (Tok.str s) acc)
       else lexAt src (scanIdent src pos) (pushT src pos (Tok.id (strSub src pos (scanIdent src pos))) acc))
+  else if natEq (strByte src pos) 115 && natEq (strByte src (pos + 1)) 33 && natEq (strByte src (pos + 2)) 34 then
+    (match interpScan src pos with
+    | SP.mk raw np => lexAt src np (pushT src pos (Tok.id ("s!" ++ raw)) acc))
   else if isIdStart (strByte src pos) then lexAt src (scanIdent src pos) (pushT src pos (Tok.id (strSub src pos (scanIdent src pos))) acc)
   else if isDigit (strByte src pos) then (match scanNumber src pos with
     | NP.mk v p => lexAt src p (pushT src pos (Tok.num v) acc))
@@ -708,9 +721,42 @@ partial def parseExprAtom (p : PE) : PE :=
   match p with
   | PE.mk e r => parseBin 1 e r
 
+-- s!"..." 插值：把 raw 內容切成字面量段與 {expr} 段，串成 ++ 鏈
+partial def interpBrace (raw : String) (st : Nat) (pos : Nat) : SP :=
+  if !(pos < strLen raw) then SP.mk (strSub raw st pos) pos
+  else if natEq (strByte raw pos) 125 then SP.mk (strSub raw st pos) (pos + 1)
+  else interpBrace raw st (pos + 1)
+
+partial def litRun (raw : String) (st : Nat) (i : Nat) : SP :=
+  if !(i < strLen raw) then SP.mk (strSub raw st i) i
+  else if natEq (strByte raw i) 123 then SP.mk (strSub raw st i) i
+  else if natEq (strByte raw i) 92 then
+    (if natEq (strByte raw (i + 1)) 123 then SP.mk (strSub raw st i ++ "{") (i + 2)
+     else SP.mk (strSub raw st i ++ unesc (strByte raw (i + 1))) (i + 2))
+  else litRun raw st (i + 1)
+
+partial def interpExpr (ex : String) : Expr :=
+  match parseExpr (lexFrom ex 0) with
+  | PE.mk e _ => e
+
+partial def interpPiece (ex : String) : Expr := Expr.call "toString" (EL.cons (interpExpr ex) EL.nil)
+
+partial def interpBuild (raw : String) (i : Nat) (acc : Expr) : Expr :=
+  if !(i < strLen raw) then acc
+  else
+    (match litRun raw i i with
+    | SP.mk lit j =>
+      (let acc2 := Expr.bin "++" acc (Expr.str lit);
+       if !(j < strLen raw) then acc2
+       else
+         (match interpBrace raw (j + 1) (j + 1) with
+         | SP.mk ex k => interpBuild raw k (Expr.bin "++" acc2 (interpPiece ex)))))
+
+partial def interpOf (s : String) : Expr := interpBuild (strSub s 2 (strLen s)) 0 (Expr.str "")
+
 partial def parseAtom (ts : TL) : PE :=
   match tokOf ts with
-  | Tok.id s => if strEq s "Id.run" then parseSimple (restOf ts) else if isHeadId s then parseCall s (restOf ts) else parseSimple ts
+  | Tok.id s => if strEq s "Id.run" then parseSimple (restOf ts) else if 1 < strLen s && strEq (strSub s 0 2) "s!" then PE.mk (interpOf s) (restOf ts) else if isHeadId s then parseCall s (restOf ts) else parseSimple ts
   | Tok.sym s => if strEq s "@" then parseAtom (restOf ts) else parseSimple ts
   | _ => parseSimple ts
 
@@ -743,6 +789,7 @@ partial def parseSimple (ts : TL) : PE :=
     else if strEq s "fun" then parseLam (restOf ts)
     else if strEq s "do" then parseDoBlock (restOf ts)
     else if strEq s "none" then PE.mk (Expr.call "Option.none" EL.nil) (restOf ts)
+    else if 1 < strLen s && strEq (strSub s 0 2) "s!" then PE.mk (interpOf s) (restOf ts)
     else if isReserved s then PE.mk (Expr.nat 0) TL.nil
     else PE.mk (Expr.var s) (restOf ts)
   | Tok.sym s =>
@@ -2821,7 +2868,7 @@ partial def dumpDL (ds : DL) : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v0.3.3"
+    IO.println "lean0 v0.3.4"
     return 0
   match args.getLast? with
   | none =>
