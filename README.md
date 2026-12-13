@@ -12,7 +12,7 @@
 - 词法：块注释可嵌套；数字支持 `0x`、`0b`、`0o` 与 `_` 分隔；字符串新增 `\r`、`\0`。
 - Unicode：接受 Unicode 标识符（如 `αβ`），并把 `≤ ≥ ≠ ∧ ∨ ¬ λ ⇒` 映射到既有 ASCII 运算符。
 - 声明：顶层遇到 `import`、`theorem`、`lemma`、`example`、`abbrev`、`opaque`、`axiom`、`constant`、`variable`、`universe`、`set_option`、`attribute`、`export`、`noncomputable`、`unsafe` 时会跳过（parse-only）。
-- 诊断（仅 `lean --run` 宿主）：`--version`、`--tokens`、`--parse`。
+- 诊断（仅 `lean --run` 宿主）：`--version`、`--tokens`、`--parse`、`--ds`、`--stats`、`-o <file>`、`--help`。
 - 测试：新增 `tests/lexer_features.lean`（1060）与 `tests/unicode.lean`（12）。
 
 ## v0.2.2 变更（字面量与编码）
@@ -93,6 +93,11 @@
 
 - 新增 `IO.print`、`IO.eprint`、`IO.eprintln`（输出到 stderr）与 `IO.FS.readFile`（读整个文件为字符串）。
 - 测试：新增 `tests/io_print.lean`、`tests/io_read.lean`（读 `tests/data_io.txt`）。
+
+## v0.3.11 变更（CLI 改良）
+
+- 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
+- 无参数时打印帮助信息。
 
 ## 编译速度
 

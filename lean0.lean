@@ -3195,16 +3195,45 @@ partial def dumpDL (ds : DL) : String :=
   | DL.nil => ""
   | DL.cons d r => declLine d ++ "\n" ++ dumpDL r
 
+partial def countTL (ts : TL) : Nat :=
+  match ts with
+  | TL.nil => 0
+  | TL.cons _ _ r => 1 + countTL r
+
+partial def countDL (ds : DL) : Nat :=
+  match ds with
+  | DL.nil => 0
+  | DL.cons _ r => 1 + countDL r
+
+def usageMsg : String :=
+"lean0 -- Lean 4 subset self-hosting compiler (compiles to C)\n" ++
+"usage: lean --run lean0.lean [flags] <file.lean>\n" ++
+"  (default)   print generated C to stdout\n" ++
+"  -o <file>   write generated C to file\n" ++
+"  --tokens    dump token stream\n" ++
+"  --parse     dump parsed declarations\n" ++
+"  --ds        dump desugared declarations\n" ++
+"  --stats     print token/decl counts to stderr\n" ++
+"  --version   print version\n" ++
+"  --help      show this help"
+
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v0.3.10"
+    IO.println "lean0 v0.3.11"
+    return 0
+  if args.contains "--help" then
+    IO.println usageMsg
     return 0
   match args.getLast? with
   | none =>
-    IO.eprintln "usage: lean --run lean0.lean [--tokens|--parse] <file.lean>"
+    IO.println usageMsg
     return 1
   | some path =>
     let src ← IO.FS.readFile path
+    let toks := lexFrom (preludeSrc ++ src) 0
+    if args.contains "--stats" then
+      IO.eprintln s!"tokens: {countTL toks}"
+      IO.eprintln s!"decls: {countDL (parseProgram toks)}"
     if args.contains "--tokens" then
       IO.print (dumpTL (lexFrom src 0))
       return 0
@@ -3212,8 +3241,13 @@ def main (args : List String) : IO UInt32 := do
       IO.print (dumpDL (parseProgram (lexFrom src 0)))
       return 0
     else if args.contains "--ds" then
-      IO.print (dumpDL (desugarProg (expandAll (parseProgram (lexFrom (preludeSrc ++ src) 0)))))
+      IO.print (dumpDL (desugarProg (expandAll (parseProgram toks))))
       return 0
     else
-      IO.print (compile src)
+      let c := compile src
+      let outPath := (List.zip args (args.drop 1)).filterMap
+        (fun p => match p with | ("-o", v) => some v | _ => none) |>.head?
+      match outPath with
+      | some f => IO.FS.writeFile f c
+      | none => IO.print c
       return 0
