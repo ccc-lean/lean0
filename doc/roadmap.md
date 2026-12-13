@@ -70,7 +70,7 @@ v0.3.10 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
    上一層沒過驗收，不推進下一層，避免在錯誤基礎上疊加。
 4. **每個階段都要有「唯讀模式」。** `--lex`、`--parse`、`--elab`、`--check`、
    `--eval` 可獨立執行，方便大規模語料測試與除錯。
-5. **版本跟隨策略。** 固定一個 stage0 Lean 版本（目前 4.12.0），升級時以一個
+5. **版本跟隨策略。** 固定一個 stage0 Lean 版本（目前 4.36.0），升級時以一個
    minor 版本為單位並跑完整語料；不追 nightly。
 6. **可觀測與可重現。** bootstrap 與 lake0 建置都要能重現；快取要能清除重跑。
 
@@ -341,7 +341,7 @@ raw string、字串插值、科學記號、Oracle harness。
 
 - `tools/ci.sh`：本地 CI（FULL=1 自舉 + lake0 範例 + bench 冒煙），
   `--fast` 用黃金檔模式。
-- `.github/workflows/ci.yml`：push/PR 觸發，安裝 Lean 4.12.0 後執行
+- `.github/workflows/ci.yml`：push/PR 觸發，安裝 Lean 4.36.0 後執行
   `tools/ci.sh`。
 
 ### v0.7.0 — 文件與範例（已完成）
@@ -682,7 +682,7 @@ doc/
    的 kernel 測試與審查流程。
 2. **後端**：只做 C，或同時規劃 LLVM/WASM？C 較易自舉，LLVM 效能較好。
 3. **標準庫來源**：fork 上游 `Init`/`Std` 當 submodule，或自行重寫相容子集？
-4. **目標 Lean 版本**：固定 4.12.0，或升級到某個較新的 LTS？升級會帶動語料更新。
+4. **目標 Lean 版本**：固定 4.36.0，或升級到某個較新的 LTS？升級會帶動語料更新。
 5. **`simp`/tactic 覆蓋範圍**：v1.0 只要求「能檢查 core 定理」，或要對齊常用
    tactic 行為？後者工作量顯著增加。
 6. **大數實作**：自製或捆綁 GMP/libtommath（授權、靜態連結、跨平台）。

@@ -44,7 +44,7 @@
 | lean0 v1.3（已完成） | Diagnostics | 行號與錯誤定位 | 錯誤含行號；負面測試訊息斷言 | M |
 | lean0 v1.4（已完成） | Runtime I | 大數 Nat（word boxing + base-2^30 bignum） | 任意精度 Nat，與真 Lean 一致 | L |
 | lean0 v1.5（已完成） | Runtime II | 記憶體管理 | arena + 記憶體統計；RC 延後 | L |
-| lean0 v1.6 | Strings | Char/UTF-8 完整語義 | String 函式字元級一致 + splitOn 等 | M |
+| lean0 v1.6（已完成） | Strings | Char/UTF-8 完整語義 | String 函式字元級一致 + splitOn 等 | M |
 | lean0 v1.7 | Perf | 效能門檻與生成碼最佳化 | bench 回歸門檻；尾遞迴候選 | M |
 | lake0 v0.2 | Build II | 依賴/快取/test | path 依賴、增量建置、`lake0 test` | M |
 | lean0 v1.9 | RC | 盤點與凍結 | 覆蓋矩陣、文件同步、v1.9.x 凍結 | S |
@@ -189,7 +189,24 @@
 - 風險：RC 效能開銷（每一賦值計數）；arena 與 Lean 語義不同但對
   命令列工具可接受——決策點記錄於本文件。
 
-### v1.6 — 字串與 Char
+### v1.6 — 字串與 Char（已完成，對齊 Lean 4.36 API）
+
+**實際交付**：
+
+- 新增 UTF-8 解碼 `utf8Decode`／`strCharAt`（以 `utf8Seek` 定位字元起點，
+  支援 1–4 byte 碼點）。
+- 新增字元級函式：`String.toList`（`List Nat`，Char 視為 Nat）、
+  `String.foldl`、`String.map`、`String.splitOn`、`String.join`、
+  `String.intercalate`、`String.isEmpty`、`String.endsWith`、
+  `String.isPrefixOf`、`String.toUpper`／`toLower`（ASCII）、
+  `String.capitalize`。
+- 新測試 `tests/prelude_string2.lean`（11 項，含 `αβγ` 多位元組），
+  與真 Lean `#eval` 逐項比對（2047）；自舉不動點維持。
+- 修訂：`String.rev` 不存在於 Lean 4.36，等價於
+  `String.join (List.reverse (String.toList s))`；`dropRight`／`takeRight`／
+  `trim` 於 4.36 已移除（4.12 為 `String.Slice` API），暫不提供以維持
+  差異測試可比。
+- 工具鏈：CI 與 README 的 stage0 Lean 版本由 4.12.0 升為 4.36.0。
 
 **目標**：字串語義與真 Lean 對齊。
 

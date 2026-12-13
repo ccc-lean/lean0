@@ -5,7 +5,7 @@
 1. 合法的 Lean 4 程序，`lean --run lean0.lean <file>` 直接解释执行；
 2. 子集编译器自己要编译的源码。`lean0` 把自己编译成 C，再用这个 C 编译出的程序去编译自己，结果必须与解释执行时逐字节相同。
 
-依赖：Lean 4.12.0（`lean` 命令）与 C 编译器（`cc`，gcc/clang 均可）。不依赖 Mathlib。
+依赖：Lean 4.36.0（`lean` 命令）与 C 编译器（`cc`，gcc/clang 均可）。不依赖 Mathlib。
 
 ## v0.2.1 变更（前端加固）
 
@@ -110,7 +110,7 @@
 ## CI
 
 - `tools/ci.sh`：本地 CI——完整自舉（預設 `FULL=1` 與真 Lean 差異比對，`--fast` 用黃金檔）+ lake0 範例建置 + 基準可跑性檢查。
-- GitHub Actions：`.github/workflows/ci.yml`（安裝 Lean 4.12.0 後執行 `tools/ci.sh`）。
+- GitHub Actions：`.github/workflows/ci.yml`（安裝 Lean 4.36.0 後執行 `tools/ci.sh`）。
 
 ## lake0：最小建置工具（v0.5.0 起）
 
@@ -150,7 +150,7 @@
 | `lean0.lean` | 编译器（子集部分）+ Lean 专用宿主驱动 `main` |
 | `fib.lean` | 测试程序，斐波那契，结果 6765 |
 | `bootstrap.sh` | 一键自举与校验脚本 |
-| `tests/` | 测试程序：`shape.lean`（inductive + match，32）、`lang_features.lean`（let、比较与逻辑运算、块注释、section/属性/private，2287）、`lists_chars.lean`（List、Option、`::`、字符，165）、`closures.lean`（lambda、闭包、遮蔽，59）、`classes.lean`（类型类，35）、`donotation.lean`（纯 do，1018）、`layout.lean`（多行 do 与续行，1029）、`io_hello.lean`（IO 输出，逐字节比较）、`io_loops.lean`（for 与可变变量，逐字节比较）、`io_while.lean`（while 与多个可变变量）、`dict.lean`（带约束的多态函数，38）、`lexer_features.lean`（嵌套注释、进制字面量、Unicode 运算符，1060）、`unicode.lean`（Unicode 标识符，12）、`raw_strings.lean`（raw string 与 `«»`，53）、`layout_let.lean`（多行 let，9）、`syntax_v3.lean`（typed lambda、`@`、`if let`、`have`/`show`，52）、`where.lean`（where 子句，8）、`nat_patterns.lean`（Nat 常量模式，68）、`typed_let.lean`（类型标注 let、具名 if/match，27）、`io_typed_mut.lean`（类型标注 let mut）、`escapes.lean`（`\xHH`/`\uHHHH` 转义，11）、`interp.lean`（字符串插值，1）、`io_interp.lean`（插值输出）、`match_multi.lean`（多 scrutinee match，127）、`for_list.lean`（List 迭代，10）、`io_for_list.lean`（List 迭代输出）、`prelude_list.lean`（List 函数库，63）、`prelude_option.lean`（Option 函数库，61）、`prelude_string.lean`（String 函数库，511）、`prelude_nat.lean`（Nat 函数库，31）、`prelude_list2.lean`（List 高阶函数，2047）、`io_print.lean`/`io_read.lean`（IO API）、`nested_patterns.lean`（嵌套模式，300）、`namespace1.lean`（命名空间，18）、`namespace2.lean`（open/遮蔽/嵌套，143）、`bigint.lean`（List 数字算法，127）、`bignum.lean`（原生大数 Nat，255）。
+| `tests/` | 测试程序：`shape.lean`（inductive + match，32）、`lang_features.lean`（let、比较与逻辑运算、块注释、section/属性/private，2287）、`lists_chars.lean`（List、Option、`::`、字符，165）、`closures.lean`（lambda、闭包、遮蔽，59）、`classes.lean`（类型类，35）、`donotation.lean`（纯 do，1018）、`layout.lean`（多行 do 与续行，1029）、`io_hello.lean`（IO 输出，逐字节比较）、`io_loops.lean`（for 与可变变量，逐字节比较）、`io_while.lean`（while 与多个可变变量）、`dict.lean`（带约束的多态函数，38）、`lexer_features.lean`（嵌套注释、进制字面量、Unicode 运算符，1060）、`unicode.lean`（Unicode 标识符，12）、`raw_strings.lean`（raw string 与 `«»`，53）、`layout_let.lean`（多行 let，9）、`syntax_v3.lean`（typed lambda、`@`、`if let`、`have`/`show`，52）、`where.lean`（where 子句，8）、`nat_patterns.lean`（Nat 常量模式，68）、`typed_let.lean`（类型标注 let、具名 if/match，27）、`io_typed_mut.lean`（类型标注 let mut）、`escapes.lean`（`\xHH`/`\uHHHH` 转义，11）、`interp.lean`（字符串插值，1）、`io_interp.lean`（插值输出）、`match_multi.lean`（多 scrutinee match，127）、`for_list.lean`（List 迭代，10）、`io_for_list.lean`（List 迭代输出）、`prelude_list.lean`（List 函数库，63）、`prelude_option.lean`（Option 函数库，61）、`prelude_string.lean`（String 函数库，511）、`prelude_nat.lean`（Nat 函数库，31）、`prelude_list2.lean`（List 高阶函数，2047）、`io_print.lean`/`io_read.lean`（IO API）、`nested_patterns.lean`（嵌套模式，300）、`namespace1.lean`（命名空间，18）、`namespace2.lean`（open/遮蔽/嵌套，143）、`bigint.lean`（List 数字算法，127）、`bignum.lean`（原生大数 Nat，255）、`prelude_string2.lean`（String 字符级函数，2047）。
 | `unit/` | 类型解析与签名的查看工具；`unit/neg/` 是必须被拒绝的类型错误程序 |每个都会与真正的 Lean 结果比较 |
 
 运行：
@@ -254,7 +254,7 @@ cmp stage2.c stage3.c
 - `let x := v` 或 `let x : T := v; body`：可用 `;` 分隔，也可直接换行接续（v0.2.2 起验证多行 `let`）。可以嵌套。`have x : T := v; body` 与 `show T from e` 亦可用于 term。`let x := x + 1; ...` 的右侧指向外层的 `x`，与 Lean 一致。
 - 二元运算符（优先级从低到高）：`||`、`&&`、`== != < > <= >=`、`++ + -`、`* / %`。`== != <` 等在 C 中直接比较数值（适用于 Nat 与 Bool），字符串比较请用内建的 `strEq`。
 - 内建函数（由 C 运行时提供）：`natEq strEq strLen strByte strSub natToStr byteStr utf8Str`。
-- 列表与 Option：`[a, b]`、`[]`、`x :: xs`、`some x`、`none`，以及对应的模式（`[]`、`[a, b]`、`x :: xs`、`some x`、`none`，可嵌套）。它们由编译器前置的 prelude 定义（`inductive List`、`inductive Option`），是普通的构造子，所以它们与用户自定义的 inductive 走同样的代码路径。prelude 亦提供 `List.length/append/map/foldl/foldr/filter/take/drop/all/any/isEmpty/headD/sum/reverse`、`Option.map/isSome/isNone/getD`、`String.length/drop/take/push/startsWith`（字符级、UTF-8 感知）与 `Nat.min/max/pow/gcd`。
+- 列表与 Option：`[a, b]`、`[]`、`x :: xs`、`some x`、`none`，以及对应的模式（`[]`、`[a, b]`、`x :: xs`、`some x`、`none`，可嵌套）。它们由编译器前置的 prelude 定义（`inductive List`、`inductive Option`），是普通的构造子，所以它们与用户自定义的 inductive 走同样的代码路径。prelude 亦提供 `List.length/append/map/foldl/foldr/filter/take/drop/all/any/isEmpty/headD/sum/reverse`、`Option.map/isSome/isNone/getD`、`String.length/drop/take/push/startsWith/toList/foldl/map/splitOn/join/intercalate/isEmpty/endsWith/isPrefixOf/toUpper/toLower/capitalize`（字符级、UTF-8 感知）与 `Nat.min/max/pow/gcd`。
 - 字符字面量 `'a'`、`'\n'`（仅 ASCII），表示为 Nat 码点；`Char.toNat`/`Char.ofNat` 为恒等。
 - `==`/`!=` 对字符串（字面量、`++`、`strSub`/`natToStr`/`byteStr` 的结果）使用字符串比较；其余情况按数值比较。
 - 入口约定：若程序定义了 `def main : Nat`，生成的 C 打印它的值；若定义了 `compile : String → String`，生成的 C 读取最后一个参数指定的文件，调用 `compile`，把结果打印出来。

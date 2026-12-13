@@ -3147,6 +3147,49 @@ def preludeSrc : String := "inductive List (a : Type) where\n  | nil\n  | cons (
 "def String.push (s : String) (c : Nat) : String := s ++ utf8Str c\n" ++
 "def String.startsWith (s : String) (p : String) : Bool :=\n" ++
 "  if strLen p <= strLen s && strEq (strSub s 0 (strLen p)) p then true else false\n" ++
+"def utf8Decode (s : String) (i : Nat) : Nat :=\n" ++
+"  (let b := strByte s i;\n" ++
+"   if b < 128 then b\n" ++
+"   else if b < 224 then (b - 192) * 64 + (strByte s (i + 1) - 128)\n" ++
+"   else if b < 240 then (b - 224) * 4096 + (strByte s (i + 1) - 128) * 64 + (strByte s (i + 2) - 128)\n" ++
+"   else (b - 240) * 262144 + (strByte s (i + 1) - 128) * 4096 + (strByte s (i + 2) - 128) * 64 + (strByte s (i + 3) - 128))\n" ++
+"def strCharAt (s : String) (k : Nat) : Nat := utf8Decode s (utf8Seek s k 0)\n" ++
+"partial def strToListGo (s : String) (i : Nat) (n : Nat) (acc : List Nat) : List Nat :=\n" ++
+"  if i < n then strToListGo s (i + 1) n (List.cons (strCharAt s i) acc) else List.reverse acc\n" ++
+"def String.toList (s : String) : List Nat := strToListGo s 0 (String.length s) List.nil\n" ++
+"partial def strFoldlGo (f : b -> Nat -> b) (acc : b) (s : String) (i : Nat) (n : Nat) : b :=\n" ++
+"  if i < n then strFoldlGo f (f acc (strCharAt s i)) s (i + 1) n else acc\n" ++
+"def String.foldl (f : b -> Nat -> b) (z : b) (s : String) : b := strFoldlGo f z s 0 (String.length s)\n" ++
+"partial def strMapGo (f : Nat -> Nat) (s : String) (i : Nat) (n : Nat) (acc : String) : String :=\n" ++
+"  if i < n then strMapGo f s (i + 1) n (acc ++ utf8Str (f (strCharAt s i))) else acc\n" ++
+"def String.map (f : Nat -> Nat) (s : String) : String := strMapGo f s 0 (String.length s) \"\"\n" ++
+"partial def strSplitOnGo (s : String) (sep : String) (start : Nat) (i : Nat) (acc : List String) : List String :=\n" ++
+"  if i + strLen sep <= strLen s then\n" ++
+"    (if strEq (strSub s i (i + strLen sep)) sep then\n" ++
+"       strSplitOnGo s sep (i + strLen sep) (i + strLen sep) (List.cons (strSub s start i) acc)\n" ++
+"     else strSplitOnGo s sep start (i + 1) acc)\n" ++
+"  else List.reverse (List.cons (strSub s start (strLen s)) acc)\n" ++
+"def String.splitOn (s : String) (sep : String) : List String := strSplitOnGo s sep 0 0 List.nil\n" ++
+"partial def strJoinGo (acc : String) (l : List String) : String :=\n" ++
+"  match l with\n" ++
+"  | List.nil => acc\n" ++
+"  | List.cons h t => strJoinGo (acc ++ h) t\n" ++
+"def String.join (l : List String) : String := strJoinGo \"\" l\n" ++
+"partial def strIntercalateGo (sep : String) (first : Bool) (acc : String) (l : List String) : String :=\n" ++
+"  match l with\n" ++
+"  | List.nil => acc\n" ++
+"  | List.cons h t => strIntercalateGo sep false (acc ++ (if first then h else sep ++ h)) t\n" ++
+"def String.intercalate (sep : String) (l : List String) : String := strIntercalateGo sep true \"\" l\n" ++
+"def String.isEmpty (s : String) : Bool := strLen s == 0\n" ++
+"def String.endsWith (s : String) (post : String) : Bool :=\n" ++
+"  if strLen post <= strLen s && strEq (strSub s (strLen s - strLen post) (strLen s)) post then true else false\n" ++
+"def String.isPrefixOf (p : String) (s : String) : Bool := String.startsWith s p\n" ++
+"def asciiUpper (c : Nat) : Nat := if 97 <= c && c <= 122 then c - 32 else c\n" ++
+"def asciiLower (c : Nat) : Nat := if 65 <= c && c <= 90 then c + 32 else c\n" ++
+"def String.toUpper (s : String) : String := String.map (fun c => asciiUpper c) s\n" ++
+"def String.toLower (s : String) : String := String.map (fun c => asciiLower c) s\n" ++
+"def String.capitalize (s : String) : String :=\n" ++
+"  if String.isEmpty s then s else utf8Str (asciiUpper (strCharAt s 0)) ++ String.drop s 1\n" ++
 "def Nat.min (a b : Nat) : Nat := if a < b then a else b\n" ++
 "def Nat.max (a b : Nat) : Nat := if a < b then b else a\n" ++
 "def Nat.pow (a b : Nat) : Nat := if b == 0 then 1 else a * Nat.pow a (b - 1)\n" ++

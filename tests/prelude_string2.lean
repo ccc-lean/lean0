@@ -1,0 +1,12 @@
+def main : Nat :=
+  (if List.length (String.toList "αβγ") == 3 then 1 else 0)
+  + (if String.foldl (fun acc c => acc + Char.toNat c) 0 "aβ" == 1043 then 2 else 0)
+  + (if String.map (fun c => Char.ofNat (Char.toNat c + 1)) "abc" == "bcd" then 4 else 0)
+  + (if String.intercalate "-" (String.splitOn "a,b,c" ",") == "a-b-c" then 8 else 0)
+  + (if String.join (String.splitOn "αβγ" "β") == "αγ" then 16 else 0)
+  + (if String.isEmpty "" && !(String.isEmpty "a") then 32 else 0)
+  + (if String.endsWith "hello" "llo" && !(String.endsWith "hello" "hel") then 64 else 0)
+  + (if String.isPrefixOf "he" "hello" && !(String.isPrefixOf "lo" "hello") then 128 else 0)
+  + (if String.toUpper "aBc!" == "ABC!" then 256 else 0)
+  + (if String.toLower "AbC!" == "abc!" then 512 else 0)
+  + (if String.capitalize "hello" == "Hello" then 1024 else 0)
