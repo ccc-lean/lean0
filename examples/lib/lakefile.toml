@@ -1,0 +1,4 @@
+name = "lib"
+src = "src"
+main = "Main.lean"
+deps = []

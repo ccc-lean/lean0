@@ -1,3 +1,4 @@
 name = "multi"
 src = "src"
 main = "Main.lean"
+deps = ["../lib"]

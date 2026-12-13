@@ -1,4 +1,4 @@
-def greet (n : Nat) : Nat := n * 2
+import Util
 
 def main : IO Unit := do
   IO.println s!"hello, {greet 21}!"

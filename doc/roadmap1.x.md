@@ -46,7 +46,7 @@
 | lean0 v1.5（已完成） | Runtime II | 記憶體管理 | arena + 記憶體統計；RC 延後 | L |
 | lean0 v1.6（已完成） | Strings | Char/UTF-8 完整語義 | String 函式字元級一致 + splitOn 等 | M |
 | lean0 v1.7（已完成） | Perf | 效能門檻與生成碼最佳化 | strConcat O(N) 拼接 + bench 門檻 | M |
-| lake0 v0.2 | Build II | 依賴/快取/test | path 依賴、增量建置、`lake0 test` | M |
+| lake0 v0.2（已完成） | Build II | 依賴/快取/test | path 依賴、增量建置、`lake0 test` | M |
 | lean0 v1.9 | RC | 盤點與凍結 | 覆蓋矩陣、文件同步、v1.9.x 凍結 | S |
 | lean0 v2.0+ | Research | 研究級功能 | （見 `doc/roadmap.md`） | XL |
 
@@ -241,11 +241,18 @@
   `rt_apply` 熱路徑特化；cc 旗標檢討（-O2 現況）。
 - 驗收：門檻入 CI（`tools/ci.sh` 加 bench 比對）；自舉不動點維持。
 
-### lake0 v0.2 — 依賴、快取與測試
+### lake0 v0.2 — 依賴、快取與測試（已完成）
 
-- `lakefile.toml` 新增 `deps = [...]`（path 依賴）；`lake0 test`
-  （執行專案 tests/）；建置快取（原始碼 hash → 跳過重編）；
-  `lake0 new` 多模組樣板（配合 v1.1）。
+- `lakefile.toml` 新增 `deps = [...]`（path 依賴）；模組解析先查本專案
+  `src/`，再依序查各依賴的 `src/`；支援 `Foo.Bar` → `Foo/Bar.lean`。
+- 建置快取：以「串接內容 + 編譯器 cksum」為鍵（`build/.key.<name>`），
+  未變更時跳過 native 編譯與 `cc` 鏈結。
+- `lake0 test`：編譯並執行 `tests/*.lean`（可 import 專案/依賴模組），
+  有 `tests/expected/<name>.out` 時逐字比對，統計通過/失敗並以退出碼回報。
+- `lake0 new` 產生 `src/Util.lean`、`src/Main.lean`、`tests/Smoke.lean`
+  與黃金檔（配合 v1.1 多模組）。
+- 範例：`examples/multi` 依賴 `examples/lib`；`examples/demo`、`examples/multi`
+  皆有 `tests/`；`tools/ci.sh` 第 2 步驗證建置、快取命中、test 與路徑依賴。
 - 驗收：修改單一模組僅重建受影響產物（串接模式下為「全重建但快取
   C 與鏈結」）；`lake0 test` 於 examples 運作。
 

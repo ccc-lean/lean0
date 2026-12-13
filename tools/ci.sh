@@ -12,9 +12,13 @@ else
   FULL=1 ./bootstrap.sh
 fi
 
-echo "[ci 2/3] lake0 範例專案"
-( cd examples/demo && ../../tools/lake0 build && ./build/demo > /dev/null )
-echo "  demo 建置並執行成功"
+echo "[ci 2/3] lake0 範例專案（建置、增量快取、test、依賴）"
+( cd examples/demo && ../../tools/lake0 build > /dev/null && ./build/demo > /dev/null \
+    && ../../tools/lake0 build > /dev/null && ../../tools/lake0 test > /dev/null )
+echo "  demo：建置、快取、test 成功"
+( cd examples/multi && ../../tools/lake0 build > /dev/null && ./build/multi > /dev/null \
+    && ../../tools/lake0 test > /dev/null )
+echo "  multi：路徑依賴（../lib）與 test 成功"
 
 echo "[ci 3/3] 效能門檻（stage2 編譯 fib / lean0）"
 tools/bench.sh --check 3

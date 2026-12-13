@@ -1,12 +1,14 @@
 #!/bin/bash
-# lake0 v0.2 —— lean0 專案建置工具（v1.1：多模組 import）
+# lake0 v0.2 —— lean0 專案建置工具（v0.2：依賴、增量快取、test）
 # 用法：
-#   lake0 new <name>   建立 lakefile.toml 與 src/Main.lean 骨架
-#   lake0 build        編譯專案（lakefile.toml + src/）→ build/<name> 執行檔
+#   lake0 new <name>   建立 lakefile.toml、src/ 與 tests/ 骨架
+#   lake0 build        編譯專案（lakefile.toml + src/ + 依賴）→ build/<name>
 #   lake0 run          build 後執行
+#   lake0 test         編譯並執行 tests/*.lean，比對 tests/expected/*.out
 #   lake0 clean        清除 build/
 #
-# lakefile.toml 欄位：name、src（原始碼目錄，預設 src）、main（主檔，預設 Main.lean）
+# lakefile.toml 欄位：name、src（原始碼目錄，預設 src）、main（主檔，預設 Main.lean）、
+#                    deps（相依專案目錄清單，例如 deps = ["../lib"]，可略）
 # 編譯器：使用 $LEAN0_HOME/build/stage2（lean0 自舉產生的原生編譯器），
 #         LEAN0_HOME 未設定時以本腳本位置往上推算。
 set -eu
@@ -23,16 +25,101 @@ toml_get() { # toml_get <key> <file> <default>
   if [ -z "$v" ]; then echo "$3"; else echo "$v"; fi
 }
 
+load_config() {
+  [ -f lakefile.toml ] || die "找不到 lakefile.toml"
+  [ -x "$COMPILER" ] || die "找不到編譯器 $COMPILER（請先在 lean0 執行 ./bootstrap.sh，或設 LEAN0_HOME）"
+  name=$(toml_get name lakefile.toml "proj")
+  srcdir=$(toml_get src lakefile.toml "src")
+  mainf=$(toml_get main lakefile.toml "Main.lean")
+  resolve_deps
+}
+
+resolve_deps() {
+  DEPS=""
+  local line d ds
+  line=$(grep -E '^[[:space:]]*deps[[:space:]]*=' lakefile.toml 2>/dev/null | head -1) || true
+  [ -z "$line" ] && return 0
+  for d in $(echo "$line" | sed -E 's/^[^=]*=//' | tr -d '[]"' | tr ',' ' '); do
+    [ -d "$d" ] || die "依賴目錄不存在：$d"
+    [ -f "$d/lakefile.toml" ] || die "依賴缺少 lakefile.toml：$d"
+    ds=$(toml_get src "$d/lakefile.toml" "src")
+    DEPS="$DEPS $d/$ds"
+  done
+}
+
+findmod() { # findmod <模組路徑不含 .lean>；先找專案 src，再找依賴
+  local mod="$1" d
+  if [ -f "$srcdir/$mod.lean" ]; then echo "$srcdir/$mod.lean"; return 0; fi
+  for d in $DEPS; do
+    if [ -f "$d/$mod.lean" ]; then echo "$d/$mod.lean"; return 0; fi
+  done
+  return 1
+}
+
+collect() { # collect <主檔路徑>；設定 VISITED/INPROG/ORDER
+  local f="$1" imp mod mf
+  case "$VISITED" in *" $f "*) return 0;; esac
+  case "$INPROG" in *" $f "*) die "循環 import：$f";; esac
+  [ -f "$f" ] || die "找不到模組檔 $f"
+  INPROG="$INPROG$f "
+  while IFS= read -r imp; do
+    [ -z "$imp" ] && continue
+    mod=$(echo "$imp" | tr '.' '/')
+    mf=$(findmod "$mod") || die "找不到模組 $imp（搜尋 $srcdir 與依賴）"
+    collect "$mf"
+  done < <(grep -E '^import[[:space:]]' "$f" | awk '{print $2}' | tr -d '\r')
+  VISITED="$VISITED$f "
+  ORDER+=("$f")
+}
+
+concat_modules() { # concat_modules <輸出檔>；依 ORDER 串接並剝除 import
+  local out="$1" f
+  : > "$out"
+  for f in "${ORDER[@]}"; do
+    grep -vE '^import[[:space:]]' "$f" >> "$out"
+    echo "" >> "$out"
+  done
+}
+
+check_names() { # 串接策略的語義保護：跨模組 top-level 不得重名
+  local f n
+  NAMES=" "
+  for f in "${ORDER[@]}"; do
+    while IFS= read -r n; do
+      [ -z "$n" ] && continue
+      case "$NAMES" in *" $n "*) die "重名宣告 ${n}（${f} 與其他模組）";; esac
+      NAMES="$NAMES$n "
+    done < <(grep -E '^(def|partial def|inductive|structure|class|instance|theorem|lemma|abbrev|opaque|axiom|constant|unsafe) ' "$f" \
+      | awk '{ if ($1=="partial"||$1=="private"||$1=="protected"||$1=="unsafe"||$1=="noncomputable") print $3; else print $2 }')
+  done
+}
+
+compile_program() { # compile_program <concat 檔> <輸出名稱>；內容與編譯器未變則快取
+  local concat="$1" out="$2" key kf
+  kf="build/.key.$out"
+  key=$( { cat "$concat"; cksum "$COMPILER"; } | cksum | awk '{print $1 "-" $2}' )
+  if [ -f "$kf" ] && [ "$(cat "$kf")" = "$key" ] && [ -f "build/$out.c" ] && [ -x "build/$out" ]; then
+    echo "lake0: 快取命中 build/$out"
+    return 0
+  fi
+  echo "lake0: 編譯 $concat → build/$out.c"
+  "$COMPILER" "$concat" > "build/$out.c"
+  cc -O2 -w "build/$out.c" -o "build/$out"
+  echo "$key" > "$kf"
+  echo "lake0: 建置完成 build/$out"
+}
+
 cmd="${1:-help}"
 case "$cmd" in
   new)
     target="${2:?lake0 new <name>}"
     name=$(basename "$target")
-    mkdir -p "$target/src"
+    mkdir -p "$target/src" "$target/tests/expected"
     cat > "$target/lakefile.toml" <<TOML
 name = "$name"
 src = "src"
 main = "Main.lean"
+deps = []
 TOML
     cat > "$target/src/Util.lean" <<'LEAN'
 def greet (n : Nat) : Nat := n * 2
@@ -43,71 +130,69 @@ import Util
 def main : IO Unit := do
   IO.println s!"hello, {greet 21}!"
 LEAN
+    cat > "$target/tests/Smoke.lean" <<'LEAN'
+import Util
+
+def main : IO Unit := do
+  IO.println (toString (greet 21))
+LEAN
+    echo "42" > "$target/tests/expected/Smoke.out"
     echo "lake0: 已建立 $target/"
     ;;
   build)
-    [ -f lakefile.toml ] || die "找不到 lakefile.toml"
-    [ -x "$COMPILER" ] || die "找不到編譯器 $COMPILER（請先在 lean0 執行 ./bootstrap.sh，或設 LEAN0_HOME）"
-    name=$(toml_get name lakefile.toml "proj")
-    srcdir=$(toml_get src lakefile.toml "src")
-    mainf=$(toml_get main lakefile.toml "Main.lean")
+    load_config
     [ -f "$srcdir/$mainf" ] || die "找不到原始碼 $srcdir/$mainf"
     mkdir -p build
-
-    # --- 模組解析：從主模組沿 import 拓撲排序（依賴在前），偵測循環 ---
-    # （bash 3.2 無關聯陣列，以空格分隔字串清單代替）
     VISITED=" "; INPROG=" "; ORDER=()
-    collect() {
-      local f="$1"
-      case "$VISITED" in *" $f "*) return 0;; esac
-      case "$INPROG" in *" $f "*) die "循環 import：$f";; esac
-      [ -f "$f" ] || die "找不到模組檔 $f"
-      INPROG="$INPROG$f "
-      local imp
-      while IFS= read -r imp; do
-        [ -z "$imp" ] && continue
-        collect "$srcdir/$imp.lean"
-      done < <(grep -E '^import[[:space:]]' "$f" | awk '{print $2}' | tr -d '\r')
-      VISITED="$VISITED$f "
-      ORDER+=("$f")
-    }
     collect "$srcdir/$mainf"
-
-    # --- 跨模組 top-level 重名檢查（串接策略的語義保護） ---
-    NAMES=" "
-    for f in "${ORDER[@]}"; do
-      while IFS= read -r n; do
-        [ -z "$n" ] && continue
-        case "$NAMES" in *" $n "*) die "重名宣告 ${n}（${f} 與其他模組）";; esac
-        NAMES="$NAMES$n "
-      done < <(grep -E '^(def|partial def|inductive|structure|class|instance|theorem|lemma|abbrev|opaque|axiom|constant|unsafe) ' "$f" \
-        | awk '{ if ($1=="partial"||$1=="private"||$1=="protected"||$1=="unsafe"||$1=="noncomputable") print $3; else print $2 }')
-    done
-
-    # --- 串接（剝除 import 行；依賴在前） ---
+    check_names
     CONCAT="build/$name.concat.lean"
-    : > "$CONCAT"
-    for f in "${ORDER[@]}"; do
-      grep -vE '^import[[:space:]]' "$f" >> "$CONCAT"
-      echo "" >> "$CONCAT"
-    done
-
-    echo "lake0: 模組順序: ${ORDER[*]}"
-    echo "lake0: 編譯 ${#ORDER[@]} 個模組 → build/$name.c"
-    "$COMPILER" "$CONCAT" > "build/$name.c"
-    cc -O2 -w "build/$name.c" -o "build/$name"
-    echo "lake0: 建置完成 build/$name"
+    concat_modules "$CONCAT"
+    echo "lake0: 模組順序（${#ORDER[@]}）: ${ORDER[*]}"
+    compile_program "$CONCAT" "$name"
     ;;
   run)
     "$0" build > /dev/null
-    name=$(toml_get name lakefile.toml "proj")
+    load_config
     exec "build/$name"
+    ;;
+  test)
+    load_config
+    [ -d tests ] || { echo "lake0: 無 tests/ 目錄，略過"; exit 0; }
+    mkdir -p build
+    npass=0; nfail=0
+    for t in tests/*.lean; do
+      [ -f "$t" ] || continue
+      base=$(basename "$t" .lean)
+      VISITED=" "; INPROG=" "; ORDER=()
+      collect "$t"
+      CONCAT="build/test_$base.concat.lean"
+      concat_modules "$CONCAT"
+      compile_program "$CONCAT" "test_$base"
+      if ./build/test_"$base" > "build/test_$base.out" 2>&1; then
+        if [ -f "tests/expected/$base.out" ]; then
+          if diff -u "tests/expected/$base.out" "build/test_$base.out" > /dev/null; then
+            echo "  ✓ $base"; npass=$((npass + 1))
+          else
+            echo "  ✗ $base（輸出不符）"; diff -u "tests/expected/$base.out" "build/test_$base.out" || true
+            nfail=$((nfail + 1))
+          fi
+        else
+          echo "  ✓ $base（無黃金檔，輸出如下）"; cat "build/test_$base.out"
+          npass=$((npass + 1))
+        fi
+      else
+        echo "  ✗ $base（執行失敗）"; nfail=$((nfail + 1))
+      fi
+    done
+    echo "lake0: 測試 $npass 通過、$nfail 失敗"
+    [ "$nfail" = "0" ] || exit 1
     ;;
   clean)
     rm -rf build
     echo "lake0: 已清除 build/"
     ;;
   help|*)
-    sed -n '2,10p' "$SELF" | sed 's/^# \{0,1\}//'
+    sed -n '2,12p' "$SELF" | sed 's/^# \{0,1\}//'
     ;;
 esac
