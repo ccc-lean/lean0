@@ -101,9 +101,10 @@
 
 ## 编译速度
 
-- 原生编译器（stage2）编译 fib：约 2 毫秒；编译 lean0 自身：约 0.7 秒。
-- 解释执行 lean0（`lean --run lean0.lean ...`）编译 fib：约 3.3 秒，编译 lean0 自身约 10 秒（解释器的开销）。
-- `./bootstrap.sh`（默认）：约 27 秒。解释执行只用于必需的检查（种子、与原生一致性），其余全部用原生 stage2。
+- 原生编译器（stage2）编译 fib：约 6 毫秒；编译 lean0 自身：约 0.5 秒。
+- 解释执行 lean0（`lean --run lean0.lean ...`）编译 fib：约 1.9 秒，编译 lean0 自身约 13 秒（解释器的开销）。
+- `./bootstrap.sh`（默认）：约 30 秒。解释执行只用于必需的检查（种子、与原生一致性），其余全部用原生 stage2。
+- 基准测量：`tools/bench.sh [N]`（重复 N 次取最佳，v0.4.0 起提供）。
 - `FULL=1 ./bootstrap.sh`：额外用真正的 Lean 做即时比对，并更新黄金檔 `tests/expected/`。
 
 ## 文件

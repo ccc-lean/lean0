@@ -107,8 +107,7 @@ v0.3.10 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
 高度不確定）。lean0 與 lake0 可部分並行：lake0 v0.1/v0.2 不依賴 lean0 的
 elaborator，可以先動工。
 
-版本編號：lean0 v0.3.10 已發佈，下一個版本是 **v0.3.11**；之後的大型里程碑以
-v0.4、v0.5…標示。
+版本編號：lean0 v0.4.0 已發佈，下一個版本是 **v0.5.0**（lake0 v0.1）。
 
 ### 通往 v1.0 的修正計畫（2026-12 修訂）
 
@@ -118,8 +117,8 @@ v0.4、v0.5…標示。
 
 | 版本 | 主題 | 關鍵交付 |
 |---|---|---|
-| v0.3.11 | CLI | `--help`、`--stats`、`-o <file>` |
-| v0.4.0 | 效能與工具 | `tools/bench.sh`、建置旗標整理、基準數據入 README |
+| v0.3.11（已完成） | CLI | `--help`、`--stats`、`-o <file>` |
+| v0.4.0（已完成） | 效能與工具 | `tools/bench.sh`、基準數據入 README |
 | v0.5.0 | lake0 v0.1 | 最小建置工具：讀 `lakefile.toml`、依序編譯專案原始碼 |
 | v0.6.0 | CI | GitHub Actions workflow，本地可驗證的 `tools/ci.sh` |
 | v0.7.0 | 文件與範例 | `doc/lang.md` 語言參考、`examples/` |
@@ -305,6 +304,23 @@ raw string、字串插值、科學記號、Oracle harness。
 
 **尚未完成（移到 v0.3.11）**：完整 offside layout、模組拆分、巢狀 pattern、
 自訂記法、巨集、Oracle harness。
+
+### v0.3.11 — CLI 改良（已完成）
+
+**實際交付**：
+
+- `--help`（完整用法，無參數時也印出）、`--stats`（token/decl 計數至
+  stderr）、`-o <file>`（C 輸出寫檔）。
+- 修訂通往 v1.0 的計畫（見上「通往 v1.0 的修正計畫」）。
+
+### v0.4.0 — 效能與工具（已完成）
+
+**實際交付**：
+
+- `tools/bench.sh`：量測原生 stage2 與解釋執行兩條路徑（fib/lean0 自身/
+  bootstrap），重複 N 次取最佳。
+- 基準數據更新入 README：stage2 編譯 fib 約 6ms、lean0 自身約 0.5s；
+  解釋執行 fib 約 1.9s、lean0 自身約 13s；bootstrap 約 30s。
 
 ### v0.3.11 — 完整語法：宣告、記法、巨集
 
