@@ -1,22 +1,54 @@
 #!/bin/bash
 # lean0 效能基準：原生 stage2 與解釋執行兩條路徑
-# 用法：tools/bench.sh [N]   （N 為重複次數，預設 1，取最佳值）
+# 用法：
+#   tools/bench.sh [N]         重複 N 次（預設 1）取最佳並印出
+#   tools/bench.sh --check [N] 量測原生路徑並比對門檻（預設 N=3；CI 用）
+#
+# 門檻可由環境變數覆寫：
+#   BENCH_MAX_FIB    stage2 編譯 fib 的上限秒數（預設 0.10）
+#   BENCH_MAX_LEAN0  stage2 編譯 lean0 自身的上限秒數（預設 1.50）
 set -eu
 cd "$(dirname "$0")/.."
-N=${1:-1}
+
+MODE="${1:-}"
+if [ "$MODE" = "--check" ]; then
+  N="${2:-3}"
+else
+  N="${1:-1}"
+fi
 export TIMEFORMAT='%R'
 
-bench() {
+BEST=""
+
+bench() { # bench <label> <cmd...>
   local label="$1"; shift
   local best=""
-  for i in $(seq 1 "$N"); do
+  local t
+  for _ in $(seq 1 "$N"); do
     t=$( { time "$@" > /dev/null 2>&1; } 2>&1 )
     if [ -z "$best" ] || python3 -c "import sys; sys.exit(0 if float('$t') < float('$best') else 1)"; then
       best="$t"
     fi
   done
+  BEST="$best"
   printf '  %-40s %s 秒\n' "$label" "$best"
 }
+
+if [ "$MODE" = "--check" ]; then
+  echo "[bench] --check：重複 $N 次，取最佳，比對門檻"
+  MAX_FIB="${BENCH_MAX_FIB:-0.10}"
+  MAX_LEAN0="${BENCH_MAX_LEAN0:-1.50}"
+  fail=0
+  bench "stage2（原生）編譯 fib" ./build/stage2 tests/fib.lean
+  python3 -c "import sys; sys.exit(0 if float('$BEST') <= float('$MAX_FIB') else 1)" \
+    || { echo "  ✗ fib 超過門檻 ${MAX_FIB}s（實測 ${BEST}s）"; fail=1; }
+  bench "stage2（原生）編譯 lean0 自身" ./build/stage2 lean0.lean
+  python3 -c "import sys; sys.exit(0 if float('$BEST') <= float('$MAX_LEAN0') else 1)" \
+    || { echo "  ✗ lean0 自身超過門檻 ${MAX_LEAN0}s（實測 ${BEST}s）"; fail=1; }
+  [ "$fail" = "0" ] || { echo "[bench] 效能門檻未通過"; exit 1; }
+  echo "[bench] 效能門檻通過（fib ≤ ${MAX_FIB}s，lean0 ≤ ${MAX_LEAN0}s）"
+  exit 0
+fi
 
 echo "[bench] 重複 $N 次，取最佳"
 bench "stage2（原生）編譯 fib" ./build/stage2 tests/fib.lean

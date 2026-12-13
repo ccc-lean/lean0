@@ -45,7 +45,7 @@
 | lean0 v1.4（已完成） | Runtime I | 大數 Nat（word boxing + base-2^30 bignum） | 任意精度 Nat，與真 Lean 一致 | L |
 | lean0 v1.5（已完成） | Runtime II | 記憶體管理 | arena + 記憶體統計；RC 延後 | L |
 | lean0 v1.6（已完成） | Strings | Char/UTF-8 完整語義 | String 函式字元級一致 + splitOn 等 | M |
-| lean0 v1.7 | Perf | 效能門檻與生成碼最佳化 | bench 回歸門檻；尾遞迴候選 | M |
+| lean0 v1.7（已完成） | Perf | 效能門檻與生成碼最佳化 | strConcat O(N) 拼接 + bench 門檻 | M |
 | lake0 v0.2 | Build II | 依賴/快取/test | path 依賴、增量建置、`lake0 test` | M |
 | lean0 v1.9 | RC | 盤點與凍結 | 覆蓋矩陣、文件同步、v1.9.x 凍結 | S |
 | lean0 v2.0+ | Research | 研究級功能 | （見 `doc/roadmap.md`） | XL |
@@ -215,7 +215,23 @@
 - `String.push`/`foldl` 與多位元組輸出（IO 層 UTF-8 驗證）。
 - 驗收：每個函式與真 Lean `#eval` 比對（含 αβγ 多位元組案例）。
 
-### v1.7 — 效能門檻與生成碼
+### v1.7 — 效能門檻與生成碼（已完成）
+
+**實際交付**：
+
+- 新增內建 `strConcat : List String → String`（C 端 `rt_strConcat`）：先
+  掃一遍算總長、再一次配置並複製，O(總長)；codegen 的 `genCtorsAll`／
+  `genProtosAll`／`genFnsAll` 改為先建 `List String` 再一次串接，取代
+  逐段 `++` 的二次複製。
+- `rt_strCat` 空字串短路（`a` 或 `b` 為空時直接回傳另一方），減少 codegen
+  大量「空結果 ++ 尾段」的複製。
+- 實測：stage2 編譯 lean0 約 0.67 s、fib 約 7 ms（未退化）；編譯 lean0 的
+  累計配置量由約 696 MB 降至約 589 MB，峰值 RSS 約 701 MB → 354 MB。
+- 門檻制度：`tools/bench.sh --check`（預設重複 3 次）以預算把關——fib
+  ≤ 0.10 s、lean0 自身 ≤ 1.50 s（`BENCH_MAX_FIB`／`BENCH_MAX_LEAN0`
+  可覆寫）；`tools/ci.sh` 第 3 步改跑此檢查。README 記錄實測值。
+- 未採：自尾遞迴→C 迴圈、match 跳躍表、`rt_apply` 特化（cc -O2 已處理
+  常見尾呼叫；留待有數據驅動需求時再評估）。
 
 **目標**：效能可回歸防護，並擇優落地 1–2 項最佳化。
 

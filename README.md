@@ -125,10 +125,11 @@
 
 ## 编译速度
 
-- 原生编译器（stage2）编译 fib：约 7 毫秒；编译 lean0 自身：约 0.64 秒。
-- 解释执行 lean0（`lean --run lean0.lean ...`）编译 fib：约 2.1 秒，编译 lean0 自身约 17 秒（解释器的开销）。
+- 原生编译器（stage2）编译 fib：约 7 毫秒；编译 lean0 自身：约 0.67 秒。
+- 解释执行 lean0（`lean --run lean0.lean ...`）编译 fib：约 2.0 秒，编译 lean0 自身约 17 秒（解释器的开销）。
 - `./bootstrap.sh`（默认）：约 44 秒。解释执行只用于必需的检查（种子、与原生一致性），其余全部用原生 stage2。
 - 基准测量：`tools/bench.sh [N]`（重复 N 次取最佳，v0.4.0 起提供）。
+- 效能门槛（v1.7）：`tools/bench.sh --check` 以预算把关——stage2 编译 fib ≤ 0.10 秒、编译 lean0 ≤ 1.50 秒（可用 `BENCH_MAX_FIB`/`BENCH_MAX_LEAN0` 覆写）；`tools/ci.sh` 会执行。
 - `FULL=1 ./bootstrap.sh`：额外用真正的 Lean 做即时比对，并更新黄金檔 `tests/expected/`。
 
 ## 内存统计（v1.5）
@@ -137,11 +138,13 @@
   `[lean0-mem] total=<累计配置位元组> chunks=<arena 区块数>`，用于观察配置量。
   ```sh
   LEAN0_MEM=1 ./build/stage2 fib.lean > /dev/null      # 约 5.8 MB / 2 区块
-  LEAN0_MEM=1 ./build/stage2 lean0.lean > /dev/null    # 约 696 MB / 168 区块
+  LEAN0_MEM=1 ./build/stage2 lean0.lean > /dev/null    # 约 589 MB / 141 区块
   ```
 - arena 区块原先以 4 MiB 起跳并按 2 的幂次成长；区块满后换新，旧区块保留
   （既存指标仍有效），程式结束由作业系统一次回收。`bootstrap.sh` 的 [3b] 步骤
   会验证 fib 与编译 lean0 都输出统计。
+- v1.7 起 codegen 以 `strConcat`（O(总长) 拼接）组合各段输出，编译 lean0 的
+  累计配置量由 v1.5 的约 696 MB 降至约 589 MB，峰值 RSS 约 354 MB。
 
 ## 文件
 

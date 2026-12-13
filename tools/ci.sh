@@ -16,6 +16,6 @@ echo "[ci 2/3] lake0 範例專案"
 ( cd examples/demo && ../../tools/lake0 build && ./build/demo > /dev/null )
 echo "  demo 建置並執行成功"
 
-echo "[ci 3/3] 效能基準（1 次，僅確認可跑）"
-tools/bench.sh 1 > /dev/null
+echo "[ci 3/3] 效能門檻（stage2 編譯 fib / lean0）"
+tools/bench.sh --check 3
 echo "CI 全部通過"
