@@ -148,59 +148,7 @@ structure DR where
   dr : TL
   deriving Inhabited
 
-structure PT where
-  pc : String
-  pv : SL
-  pr : TL
-  deriving Inhabited
-
-structure AA where
-  al : AL
-  ra : TL
-  deriving Inhabited
-
 -- 多 scrutinee match：一列 = 數個 pattern + body
-structure Pat where
-  pc : String
-  pv : SL
-  deriving Inhabited
-
-inductive PL where
-  | nil
-  | cons (h : Pat) (t : PL)
-  deriving Inhabited
-
-structure MRow where
-  mps : PL
-  mbody : Expr
-  deriving Inhabited
-
-inductive MRL where
-  | nil
-  | cons (h : MRow) (t : MRL)
-  deriving Inhabited
-
-structure MGrp where
-  gk : String
-  gv : SL
-  gs : MRL
-  deriving Inhabited
-
-inductive MGL where
-  | nil
-  | cons (h : MGrp) (t : MGL)
-  deriving Inhabited
-
-structure PLR where
-  ppl : PL
-  pr : TL
-  deriving Inhabited
-
-structure MRLR where
-  mrl : MRL
-  mr : TL
-  deriving Inhabited
-
 structure ELR where
   eel : EL
   er : TL
@@ -769,23 +717,6 @@ partial def parseLamPs (ts : TL) : SR :=
   else SR.mk SL.nil ts
 end
 
-partial def parsePatVars (ts : TL) : SR :=
-  if isIdTok (tokOf ts) then consSR (idText (tokOf ts)) (parsePatVars (restOf ts))
-  else SR.mk SL.nil ts
-
-def parsePatAt (c : String) (ts : TL) : PT :=
-  match parsePatVars ts with
-  | SR.mk sl rv => PT.mk c sl rv
-
-def parsePat (ts : TL) : PT :=
-  if isNumTok (tokOf ts) then PT.mk "#lit" (SL.cons (natToStr (numText (tokOf ts))) SL.nil) (restOf ts)
-  else if isSym (tokOf ts) "[" then PT.mk "List.nil" SL.nil (restOf (restOf ts))
-  else if isIdTok (tokOf ts) && isSym (tokOf (restOf ts)) "::" then
-    PT.mk "List.cons" (SL.cons (idText (tokOf ts)) (SL.cons (idText (tokOf (restOf (restOf ts)))) SL.nil)) (restOf (restOf (restOf ts)))
-  else if isIdTok (tokOf ts) && strEq (idText (tokOf ts)) "none" then PT.mk "Option.none" SL.nil (restOf ts)
-  else if isIdTok (tokOf ts) && isLowerName (idText (tokOf ts)) && !(strEq (idText (tokOf ts)) "some") then PT.mk "_" (SL.cons (idText (tokOf ts)) SL.nil) (restOf ts)
-  else parsePatAt (aliasName (idText (tokOf ts))) (restOf ts)
-
 def consArg (e : Expr) (ar : AR) : AR := consAR e ar
 
 -- ============ 4b. 多 scrutinee match 降階 ============
@@ -795,21 +726,7 @@ def bindLitVars (vs : SL) (s : Expr) (body : Expr) : Expr :=
   | SL.nil => body
   | SL.cons v rest => if strEq v "_" then bindLitVars rest s body else Expr.letE v s (bindLitVars rest s body)
 
-def headStr (l : SL) : String :=
-  match l with
-  | SL.nil => ""
-  | SL.cons h _ => h
-
-def patKey (p : Pat) : String :=
-  if strEq p.pc "#lit" then "#lit:" ++ headStr p.pv else p.pc
-
 partial def isLitKey (k : String) : Bool := 5 < strLen k && strEq (strSub k 0 5) "#lit:"
-
-partial def allWildLit (g : MGL) : Bool :=
-  match g with
-  | MGL.nil => true
-  | MGL.cons grp rest => (match grp with
-    | MGrp.mk k _ _ => (strEq k "_" || isLitKey k) && allWildLit rest)
 
 mutual
 partial def renameEL (xs : EL) (a : String) (b : String) : EL :=
@@ -838,71 +755,6 @@ partial def renameE (e : Expr) (a : String) (b : String) : Expr :=
     | Expr.lam ps body => Expr.lam ps (renameE body a b)
     | Expr.clo nm np caps => Expr.clo nm np (renameEL caps a b)
     | Expr.dob _ => e)
-end
-
-partial def renameRow (r : MRow) (a : String) (b : String) : MRow :=
-  MRow.mk r.mps (renameE r.mbody a b)
-
-partial def zipRename (r : MRow) (src : SL) (dst : SL) : MRow :=
-  match src with
-  | SL.nil => r
-  | SL.cons h t =>
-    (match dst with
-    | SL.cons h2 t2 => renameRow (zipRename r t t2) h h2
-    | SL.nil => r)
-
-partial def appendMRL (a : MRL) (b : MRL) : MRL :=
-  match a with
-  | MRL.nil => b
-  | MRL.cons h t => MRL.cons h (appendMRL t b)
-
-partial def addToGrps (g : MGL) (key : String) (p : Pat) (row : MRL) : MGL :=
-  match g with
-  | MGL.nil => MGL.cons (MGrp.mk key p.pv row) MGL.nil
-  | MGL.cons grp rest =>
-    (match grp with
-    | MGrp.mk k vs sub =>
-      (if strEq k key then
-        (match vs with
-        | SL.nil => MGL.cons (MGrp.mk k p.pv (appendMRL sub row)) rest
-        | _ => MGL.cons (MGrp.mk k vs (appendMRL sub (match row with
-          | MRL.cons r _ => MRL.cons (zipRename r p.pv vs) MRL.nil
-          | MRL.nil => row))) rest)
-       else MGL.cons grp (addToGrps rest key p row)))
-
-partial def groupRows (rows : MRL) (acc : MGL) : MGL :=
-  match rows with
-  | MRL.nil => acc
-  | MRL.cons r rest =>
-    (match r.mps with
-    | PL.nil => groupRows rest acc
-    | PL.cons p pret => groupRows rest (addToGrps acc (patKey p) p (MRL.cons (MRow.mk pret r.mbody) MRL.nil)))
-
-mutual
-partial def alOf (rest : EL) (g : MGL) : AL :=
-  match g with
-  | MGL.nil => AL.nil
-  | MGL.cons grp rst => (match grp with
-    | MGrp.mk k vs sub => AL.cons k vs (nest rest sub) (alOf rest rst))
-
-partial def litLevel (s : Expr) (rest : EL) (g : MGL) : Expr :=
-  match g with
-  | MGL.nil => Expr.nat 0
-  | MGL.cons grp rst =>
-    (match grp with
-    | MGrp.mk k vs sub =>
-      (if strEq k "_" then bindLitVars vs s (nest rest sub)
-       else Expr.ifE (Expr.bin "==" s (Expr.nat (strToNat (strSub k 5 (strLen k)) 0 0))) (nest rest sub) (litLevel s rest rst)))
-
-partial def nest (ss : EL) (rows : MRL) : Expr :=
-  match ss with
-  | EL.nil => (match rows with | MRL.cons r _ => r.mbody | MRL.nil => Expr.nat 0)
-  | EL.cons s rest =>
-    (match rows with
-    | MRL.nil => Expr.nat 0
-    | _ =>
-      (let g := groupRows rows MGL.nil;
-       if allWildLit g then litLevel s rest g else Expr.mat s (alOf rest g)))
 end
 
 -- ============ 4c. 巢狀 pattern 編譯（v0.8.0） ============
@@ -1029,22 +881,6 @@ partial def compileP (ss : EL) (rows : NRL) : Expr :=
        else if allWildLitN g then litN s g
        else Expr.mat s (alN g)))
 end
-
-partial def allLitArms (arms : AL) : Bool :=
-  match arms with
-  | AL.nil => true
-  | AL.cons c _ _ rest => (strEq c "#lit" || strEq c "_") && allLitArms rest
-
-partial def litChain (s : Expr) (arms : AL) : Expr :=
-  match arms with
-  | AL.nil => Expr.nat 0
-  | AL.cons c vs body rest =>
-    if strEq c "#lit" then
-      (match vs with
-      | SL.cons n _ => Expr.ifE (Expr.bin "==" s (Expr.nat (strToNat n 0 0))) body (litChain s rest)
-      | SL.nil => litChain s rest)
-    else if strEq c "_" then bindLitVars vs s body
-    else litChain s rest
 
 mutual
 partial def parseExpr (ts : TL) : PE :=
@@ -1410,10 +1246,36 @@ partial def parseIfElse (c : Expr) (t : Expr) (p : PE) : PE :=
   match p with
   | PE.mk e r3 => PE.mk (Expr.ifE c t e) r3
 
+partial def elLen (xs : EL) : Nat :=
+  match xs with
+  | EL.nil => 0
+  | EL.cons _ r => 1 + elLen r
+
+partial def rowLenOk (ss : EL) (rows : NRL) : Bool :=
+  match rows with
+  | NRL.nil => true
+  | NRL.cons r rest => natEq (pl2len r.nps) (elLen ss) && rowLenOk ss rest
+
+partial def isNRNil (rows : NRL) : Bool :=
+  match rows with
+  | NRL.nil => true
+  | _ => false
+
+partial def parseMatch (ts : TL) : PE :=
+  if isIdTok (tokOf ts) && isSym (tokOf (restOf ts)) ":" then
+    (match parseScruts (restOf (restOf ts)) with
+    | ELR.mk ss r1 => parseMatchDone ss r1)
+  else
+    (match parseScruts ts with
+    | ELR.mk ss r1 => parseMatchDone ss r1)
+
 partial def parseMatchDone (ss : EL) (r1 : TL) : PE :=
   if isKw (tokOf r1) "with" then
     (match parseMRowsN (restOf r1) with
-    | NRLR.mk rows r2 => PE.mk (compileP ss rows) r2)
+    | NRLR.mk rows r2 =>
+      (if isNRNil rows then PE.mk (Expr.nat 0) TL.nil
+       else if rowLenOk ss rows then PE.mk (compileP ss rows) r2
+       else PE.mk (Expr.nat 0) TL.nil))
   else PE.mk (Expr.nat 0) TL.nil
 
 partial def parseScruts (ts : TL) : ELR :=
@@ -1423,14 +1285,6 @@ partial def parseScruts (ts : TL) : ELR :=
       (match parseScruts (restOf r) with
       | ELR.mk more r2 => ELR.mk (EL.cons e more) r2)
     else ELR.mk (EL.cons e EL.nil) r
-
-partial def parsePats (ts : TL) : PLR :=
-  match parsePat ts with
-  | PT.mk c vs r =>
-    if isSym (tokOf r) "," then
-      (match parsePats (restOf r) with
-      | PLR.mk more r2 => PLR.mk (PL.cons (Pat.mk c vs) more) r2)
-    else PLR.mk (PL.cons (Pat.mk c vs) PL.nil) r
 
 -- 巢狀 pattern 解析（v0.8.0）：_ / 變數 / 字面量 / 構造子（含參數）/ [a, b] / x :: xs
 partial def startsPatAtom (t : Tok) : Bool :=
@@ -1506,43 +1360,6 @@ partial def parseMRowsN (ts : TL) : NRLR :=
       else NRLR.mk NRL.nil TL.nil)
   else NRLR.mk NRL.nil ts
 
-partial def parseMRows (ts : TL) : MRLR :=
-  if isSym (tokOf ts) "|" then
-    (match parsePats (restOf ts) with
-    | PLR.mk ps r1 =>
-      if isSym (tokOf r1) "=>" then
-        (match parseExpr (restOf r1) with
-        | PE.mk b r2 =>
-          (match parseMRows r2 with
-          | MRLR.mk rst r3 => MRLR.mk (MRL.cons (MRow.mk ps b) rst) r3))
-      else MRLR.mk MRL.nil TL.nil)
-  else MRLR.mk MRL.nil ts
-
-partial def parseMatch (ts : TL) : PE :=
-  if isIdTok (tokOf ts) && isSym (tokOf (restOf ts)) ":" then
-    (match parseScruts (restOf (restOf ts)) with
-    | ELR.mk ss r1 => parseMatchDone ss r1)
-  else
-    (match parseScruts ts with
-    | ELR.mk ss r1 => parseMatchDone ss r1)
-
-partial def parseArms (ts : TL) : AA :=
-  if isSym (tokOf ts) "|" then parseArm (restOf ts) else AA.mk AL.nil ts
-
-partial def parseArm (ts : TL) : AA :=
-  parseArmPat (parsePat ts)
-
-partial def parseArmPat (pt : PT) : AA :=
-  match pt with
-  | PT.mk c vs r1 => if isSym (tokOf r1) "=>" then parseArmBody c vs (parseExpr (restOf r1)) else AA.mk AL.nil TL.nil
-
-partial def parseArmBody (c : String) (vs : SL) (p : PE) : AA :=
-  match p with
-  | PE.mk body r2 => parseArmRest c vs body (parseArms r2)
-
-partial def parseArmRest (c : String) (vs : SL) (body : Expr) (aa : AA) : AA :=
-  match aa with
-  | AA.mk rest r3 => AA.mk (AL.cons c vs body rest) r3
 end
 
 -- ============ 5. 语法分析：声明 ============
@@ -1904,11 +1721,6 @@ partial def capsGo (sc : SL) (acc : SL) (ps : SL) : SL :=
   | SL.cons v r => if strEq v "_" || slHas ps v || slHas acc v then capsGo r acc ps else capsGo r (SL.cons v acc) ps
 
 def capsOf (sc : SL) (ps : SL) : SL := capsGo sc SL.nil ps
-
-partial def elLen (xs : EL) : Nat :=
-  match xs with
-  | EL.nil => 0
-  | EL.cons _ r => 1 + elLen r
 
 partial def takeEL (xs : EL) (k : Nat) : EL :=
   match xs with
@@ -2491,11 +2303,20 @@ partial def finishFn (n : String) (e0 : String) (st : TSt) : TSt :=
   match st with
   | TSt.mk s k e c => if strEq e0 "" then (if strEq e "" then st else TSt.mk s k ("在 " ++ n ++ " 中: " ++ e) c) else st
 
+partial def firstErr (a : String) (b : String) : String := if strEq a "" then b else a
+
+partial def dupSL (l : SL) : Bool :=
+  match l with
+  | SL.nil => false
+  | SL.cons h r => slHas r h || dupSL r
+
 partial def checkFn (ds : DL) (n : String) (ps : SL) (ptys : TyL) (ret : Ty) (body : Expr) (st : TSt) : TSt :=
   match st with
-  | TSt.mk _ _ e0 _ => (match (if isAny ret then freshTy st else TyS.mk ret st) with
-    | TyS.mk rt s1 => (match inferE (bindParams TEnv.nil ps ptys) ds body s1 with
-      | TyS.mk tb s2 => finishFn n e0 (unifySt s2 tb rt)))
+  | TSt.mk s k e0 c =>
+    (if dupSL ps then TSt.mk s k (firstErr e0 ("在 " ++ n ++ " 中: 重複的參數")) c
+     else (match (if isAny ret then freshTy st else TyS.mk ret st) with
+      | TyS.mk rt s1 => (match inferE (bindParams TEnv.nil ps ptys) ds body s1 with
+        | TyS.mk tb s2 => finishFn n e0 (unifySt s2 tb rt))))
 
 partial def checkDecls (ds : DL) (cur : DL) (st : TSt) : TSt :=
   match cur with
@@ -3358,8 +3179,6 @@ partial def slRemoveAll (l : SL) (xs : SL) : SL :=
   | SL.nil => l
   | SL.cons x r => slRemoveAll (slRemove l x) r
 
-partial def firstErr (a : String) (b : String) : String := if strEq a "" then b else a
-
 mutual
 partial def mutE (e : Expr) (ms : SL) : String :=
   match e with
@@ -3411,8 +3230,16 @@ def compileExp (ds : DL) : String :=
   | SD.mk st out => (match st with
     | TSt.mk _ _ e _ => if strEq e "" then genProgram (liftProg out) else "#error " ++ e ++ "\n")
 
+partial def hasErrD (ds : DL) : Bool :=
+  match ds with
+  | DL.nil => false
+  | DL.cons d r => (match d with
+    | Decl.errD => true
+    | _ => hasErrD r)
+
 def compileDL (ds0 : DL) : String :=
-  if strEq (mutProgErr ds0) "" then compileExp (desugarProg (expandAll ds0))
+  if hasErrD ds0 then "#error syntax error\n"
+  else if strEq (mutProgErr ds0) "" then compileExp (desugarProg (expandAll ds0))
   else "#error " ++ mutProgErr ds0 ++ "\n"
 
 def compile (src : String) : String :=
@@ -3473,7 +3300,7 @@ def usageMsg : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v0.8.0"
+    IO.println "lean0 v0.9.0"
     return 0
   if args.contains "--help" then
     IO.println usageMsg

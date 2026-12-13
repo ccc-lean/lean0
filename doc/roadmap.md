@@ -107,7 +107,7 @@ v0.3.10 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
 高度不確定）。lean0 與 lake0 可部分並行：lake0 v0.1/v0.2 不依賴 lean0 的
 elaborator，可以先動工。
 
-版本編號：lean0 v0.8.0 已發佈，下一個版本是 **v0.9.0**（RC）。
+版本編號：lean0 v0.9.0 已發佈，下一個版本是 **v1.0**（穩定發佈）。
 
 ### 通往 v1.0 的修正計畫（2026-12 修訂）
 
@@ -123,7 +123,7 @@ elaborator，可以先動工。
 | v0.6.0（已完成） | CI | `tools/ci.sh` + GitHub Actions workflow |
 | v0.7.0（已完成） | 文件與範例 | `doc/lang.md`、`examples/{fizzbuzz,bst,fib}.lean` |
 | v0.8.0（已完成） | 語法加強 | 巢狀 pattern 落地（P AST + compileP） |
-| v0.9.0 | RC | 全面測試盤點、負面測試補齐、清理 |
+| v0.9.0（已完成） | RC | 健壮性修復、負面測試 14 項、死碼清理 |
 | **v1.0** | 穩定發佈 | 三階段不動點、全部測試與 CI 綠燈、版本凍結 |lake0 獨立編號，從 v0.1 起算，可與 lean0 並行開發。
 
 ---
@@ -361,6 +361,18 @@ raw string、字串插值、科學記號、Oracle harness。
   `x :: xs`；`if let` 同步支援巢狀。
 - 修正 `parseCtorArgsN` 對預填 args 誤用 `revPL2` 造成參數反轉的 bug。
 - 新測試：`tests/nested_patterns.lean`（300）；自舉不動點維持。
+
+### v0.9.0 — RC：健壮性與清理（已完成）
+
+**實際交付**：
+
+- 修復三個静默錯誤路徑：重複參數（產生壞 C）、空 `match`、pattern 數量
+  與 scrutinee 數不符——皆改為拒絕。
+- 解析錯誤提升為程式級前導 `#error`（`hasErrD`），負面測試可穩定偵測。
+- 死碼清理：舊扁平 pattern 機制移除（過程中修回被誤刪的 `parseMatch`
+  與 mutual `end`，以自舉與全測試驗證）。
+- 負面測試補齐至 14 項（新增 `ctor_partial`、`dup_param`、`empty_match`、
+  `pat_arity`）；自舉不動點維持。
 
 ### v0.3.11 — 完整語法：宣告、記法、巨集
 
