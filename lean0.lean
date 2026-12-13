@@ -2992,7 +2992,41 @@ static void rt_print(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stdout); }
 def genProgram (ds : DL) : String :=
   prelude ++ genCtorsAll ds ++ genProtosAll ds ++ genFnsAll ds ++ genDriver ds
 
-def preludeSrc : String := "inductive List (a : Type) where\n  | nil\n  | cons (h : a) (t : List a)\n  deriving Inhabited\ninductive Option (a : Type) where\n  | none\n  | some (x : a)\n  deriving Inhabited\n"
+def preludeSrc : String := "inductive List (a : Type) where\n  | nil\n  | cons (h : a) (t : List a)\n  deriving Inhabited\ninductive Option (a : Type) where\n  | none\n  | some (x : a)\n  deriving Inhabited\n" ++
+"def List.length (xs : List a) : Nat :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => 0\n" ++
+"  | List.cons h t => 1 + List.length t\n" ++
+"def List.append (xs : List a) (ys : List a) : List a :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => ys\n" ++
+"  | List.cons h t => List.cons h (List.append t ys)\n" ++
+"def List.map (f : a -> b) (xs : List a) : List b :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => List.nil\n" ++
+"  | List.cons h t => List.cons (f h) (List.map f t)\n" ++
+"def List.foldl (f : b -> a -> b) (z : b) (xs : List a) : b :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => z\n" ++
+"  | List.cons h t => List.foldl f (f z h) t\n" ++
+"def List.reverse (xs : List a) : List a :=\n" ++
+"  List.foldl (fun acc h => List.cons h acc) List.nil xs\n" ++
+"def Option.map (f : a -> b) (o : Option a) : Option b :=\n" ++
+"  match o with\n" ++
+"  | Option.none => Option.none\n" ++
+"  | Option.some x => Option.some (f x)\n" ++
+"def Option.isSome (o : Option a) : Bool :=\n" ++
+"  match o with\n" ++
+"  | Option.none => false\n" ++
+"  | Option.some _ => true\n" ++
+"def Option.isNone (o : Option a) : Bool :=\n" ++
+"  match o with\n" ++
+"  | Option.none => true\n" ++
+"  | Option.some _ => false\n" ++
+"def Option.getD (o : Option a) (d : a) : a :=\n" ++
+"  match o with\n" ++
+"  | Option.none => d\n" ++
+"  | Option.some x => x\n"
 
 -- ============ 6f. mut 检查：x := e 要求 x 是 let mut 声明的变量 ============
 partial def slRemove (l : SL) (x : String) : SL :=
@@ -3098,7 +3132,7 @@ partial def dumpDL (ds : DL) : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v0.3.6"
+    IO.println "lean0 v0.3.7"
     return 0
   match args.getLast? with
   | none =>

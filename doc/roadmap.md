@@ -1,6 +1,6 @@
 # lean0 / lake0 發展藍圖
 
-本文件規劃 lean0 從目前的 v0.3.6（下一個版本為 v0.3.7）走到「支援完整 Lean 4
+本文件規劃 lean0 從目前的 v0.3.7（下一個版本為 v0.3.8）走到「支援完整 Lean 4
 語法」，再以 lake0 建置 Lean 標準函式庫（`Init`、`Std`）的路線。內容包含
 版本目標、主要工作、驗收標準、跨版本基礎工程、測試策略與風險。
 
@@ -13,7 +13,7 @@
 
 ---
 
-## 1. 現況（v0.3.6）
+## 1. 現況（v0.3.7）
 
 已發佈的版本：
 
@@ -29,9 +29,10 @@
 | v0.3.3 | 字串轉義 `\xHH`/`\uHHHH`、`utf8Str` 內建 |
 | v0.3.4 | 字串插值 `s!"..."` |
 | v0.3.5 | 多 scrutinee `match a, b with ...` |
-| **v0.3.6（目前）** | `for x in xs do`（List 迭代）、`--ds` 診斷 |
+| v0.3.6 | `for x in xs do`（List 迭代）、`--ds` 診斷 |
+| **v0.3.7（目前）** | prelude 基礎函式庫（List/Option） |
 
-v0.3.6 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
+v0.3.7 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
 
 | 領域 | 現況 | 對應位置 |
 |---|---|---|
@@ -85,7 +86,8 @@ v0.3.6 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
 | lean0 v0.3.4（已完成） | Syntax | 字串插值 `s!"..."` | 新語法測試與自舉全過 | L |
 | lean0 v0.3.5（已完成） | Syntax | 多 scrutinee `match`（分組降階） | 新語法測試與自舉全過 | L |
 | lean0 v0.3.6（已完成） | Syntax | `for x in xs do`（List 迭代） | 新語法測試與自舉全過 | L |
-| lean0 **v0.3.7**（下一版） | Layout | 完整 offside、模組骨架、oracle、告示/記法覆蓋 | `--parse` 吃多數 `Init` | XL |
+| lean0 v0.3.7（已完成） | Std-lite | prelude 函式庫（List/Option） | 新語法測試與自舉全過 | L |
+| lean0 **v0.3.8**（下一版） | Layout | 完整 offside、模組骨架、oracle、告示/記法覆蓋 | `--parse` 吃多數 `Init` | XL |
 | lean0 v0.4 | Elab | 依值型別、metavariable、kernel、instance | `Init` 非 tactic 部分可 elaborate | XL |
 | lean0 v0.5 | Runtime | 新 IR、C backend、RC、大數、UTF-8 | `#eval` 語料與真 Lean 一致 | XL |
 | lean0 v0.6 | Tactic | `by`、simp/rw、終止檢查、deriving | core 定理可被檢查 | XL |
@@ -99,7 +101,7 @@ v0.3.6 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
 高度不確定）。lean0 與 lake0 可部分並行：lake0 v0.1/v0.2 不依賴 lean0 的
 elaborator，可以先動工。
 
-版本編號：lean0 v0.3.6 已發佈，下一個版本是 **v0.3.7**；之後的大型里程碑以
+版本編號：lean0 v0.3.7 已發佈，下一個版本是 **v0.3.8**；之後的大型里程碑以
 v0.4、v0.5…標示。lake0 獨立編號，從 v0.1 起算，可與 lean0 並行開發。
 
 ---
@@ -229,7 +231,21 @@ raw string、字串插值、科學記號、Oracle harness。
 **尚未完成（移到 v0.3.7）**：完整 offside layout、模組拆分、巢狀 pattern、
 自訂記法、巨集、Oracle harness。
 
-### v0.3.7 — 完整語法：宣告、記法、巨集
+### v0.3.7 — prelude 基礎函式庫（已完成）
+
+**實際交付**：
+
+- prelude 以子集本身實作（自舉涵蓋）：`List.length`、`List.append`、
+  `List.map`、`List.foldl`、`List.reverse`、`Option.map`、`Option.isSome`、
+  `Option.isNone`、`Option.getD`。
+- 驗證泛型（`a`/`b`）與 lambda 參數在 prelude 與使用者程式皆可用。
+- 新測試：`tests/prelude_list.lean`（63）、`tests/prelude_option.lean`（61）；
+  自舉不動點維持。
+
+**尚未完成（移到 v0.3.8）**：完整 offside layout、模組拆分、巢狀 pattern、
+自訂記法、巨集、Oracle harness、更多 prelude（String/Nat/RBMap）。
+
+### v0.3.8 — 完整語法：宣告、記法、巨集
 
 **目標**：語法面「完整 Lean 4」，parse 全部標準庫，並把語法糖降階到核心 AST。
 
@@ -491,8 +507,9 @@ doc/
 | v0.3.4 | `tests/` 與自舉不動點 | 全過（已完成） |
 | v0.3.5 | `tests/` 與自舉不動點 | 全過（已完成） |
 | v0.3.6 | `tests/` 與自舉不動點 | 全過（已完成） |
-| v0.3.7 | `Init`/`Std` parse 成功率 | 100% / ≥99% |
-| v0.3.8 | `Init`/`Std` parse 成功率 | 100% / 100% |
+| v0.3.7 | `tests/` 與自舉不動點 | 全過（已完成） |
+| v0.3.8 | `Init`/`Std` parse 成功率 | 100% / ≥99% |
+| v0.3.9 | `Init`/`Std` parse 成功率 | 100% / 100% |
 | v0.4 | `Init` 非 tactic elaboration | ≥95%（v0.6 達 100%） |
 | v0.6 | `Init` elaboration 與定理檢查 | 100% |
 | v1.0 | 自舉與 `Init` 測試 | 全過 |
