@@ -769,6 +769,10 @@ partial def parseBinFin (op : String) (minp : Nat) (lhs : Expr) (p : PE) : PE :=
 
 partial def parseLet (ts : TL) : PE :=
   if isSym (tokOf (restOf ts)) ":=" then parseLetVal (idText (tokOf ts)) (parseExpr (restOf (restOf ts)))
+  else if isSym (tokOf (restOf ts)) ":" then
+    (match skipToColonEq (restOf (restOf ts)) with
+    | r => if isSym (tokOf r) ":=" then parseLetVal (idText (tokOf ts)) (parseExpr (restOf r))
+      else PE.mk (Expr.nat 0) TL.nil)
   else PE.mk (Expr.nat 0) TL.nil
 
 partial def parseLetVal (name : String) (p : PE) : PE :=
@@ -822,6 +826,10 @@ partial def parseListTail (e : Expr) (p : PE) : PE :=
 partial def parseStmtLet (x : String) (ts : TL) : StOne :=
   if isSym (tokOf ts) "<-" then parseStmtVal (fun e => St.sbind x e) (parseExpr (restOf ts))
   else if isSym (tokOf ts) ":=" then parseStmtVal (fun e => St.slet x e) (parseExpr (restOf ts))
+  else if isSym (tokOf ts) ":" then
+    (match skipToColonEq (restOf ts) with
+    | r => if isSym (tokOf r) ":=" then parseStmtVal (fun e => St.slet x e) (parseExpr (restOf r))
+      else StOne.mk (St.sexp (Expr.nat 0)) TL.nil)
   else StOne.mk (St.sexp (Expr.nat 0)) TL.nil
 
 partial def parseStmtVal (mk : Expr -> St) (p : PE) : StOne :=
@@ -954,6 +962,7 @@ partial def parseLamBody (ps : SL) (p : PE) : PE :=
 
 partial def parseIf (ts : TL) : PE :=
   if isKw (tokOf ts) "let" then parseIfLet (restOf ts)
+  else if isIdTok (tokOf ts) && isSym (tokOf (restOf ts)) ":" then parseIfCond (parseExpr (restOf (restOf ts)))
   else parseIfCond (parseExpr ts)
 
 partial def parseIfLet (ts : TL) : PE :=
@@ -985,7 +994,8 @@ partial def parseIfElse (c : Expr) (t : Expr) (p : PE) : PE :=
   | PE.mk e r3 => PE.mk (Expr.ifE c t e) r3
 
 partial def parseMatch (ts : TL) : PE :=
-  parseMatchWith (parseExpr ts)
+  if isIdTok (tokOf ts) && isSym (tokOf (restOf ts)) ":" then parseMatchWith (parseExpr (restOf (restOf ts)))
+  else parseMatchWith (parseExpr ts)
 
 partial def parseMatchWith (p : PE) : PE :=
   match p with
@@ -2798,7 +2808,7 @@ partial def dumpDL (ds : DL) : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v0.3.1"
+    IO.println "lean0 v0.3.2"
     return 0
   match args.getLast? with
   | none =>
