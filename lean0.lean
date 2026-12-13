@@ -228,6 +228,19 @@ def isEof (t : Tok) : Bool :=
   | Tok.eof => true
   | _ => false
 
+def isNumTok (t : Tok) : Bool :=
+  match t with
+  | Tok.num _ => true
+  | _ => false
+
+def numText (t : Tok) : Nat :=
+  match t with
+  | Tok.num n => n
+  | _ => 0
+
+partial def strToNat (s : String) (i : Nat) (acc : Nat) : Nat :=
+  if i < strLen s then strToNat s (i + 1) (acc * 10 + (strByte s i - 48)) else acc
+
 def isTopKw (t : Tok) : Bool :=
   isEof t || isKw t "class" || isKw t "instance" || isKw t "def" || isKw t "partial" || isKw t "inductive" || isKw t "structure" || isKw t "mutual" || isKw t "end"
   || isKw t "import" || isKw t "theorem" || isKw t "lemma" || isKw t "example" || isKw t "abbrev" || isKw t "opaque" || isKw t "axiom" || isKw t "constant" || isKw t "variable" || isKw t "universe" || isKw t "set_option" || isKw t "attribute" || isKw t "export" || isKw t "noncomputable" || isKw t "unsafe"
@@ -639,7 +652,8 @@ def parsePatAt (c : String) (ts : TL) : PT :=
   | SR.mk sl rv => PT.mk c sl rv
 
 def parsePat (ts : TL) : PT :=
-  if isSym (tokOf ts) "[" then PT.mk "List.nil" SL.nil (restOf (restOf ts))
+  if isNumTok (tokOf ts) then PT.mk "#lit" (SL.cons (natToStr (numText (tokOf ts))) SL.nil) (restOf ts)
+  else if isSym (tokOf ts) "[" then PT.mk "List.nil" SL.nil (restOf (restOf ts))
   else if isIdTok (tokOf ts) && isSym (tokOf (restOf ts)) "::" then
     PT.mk "List.cons" (SL.cons (idText (tokOf ts)) (SL.cons (idText (tokOf (restOf (restOf ts)))) SL.nil)) (restOf (restOf (restOf ts)))
   else if isIdTok (tokOf ts) && strEq (idText (tokOf ts)) "none" then PT.mk "Option.none" SL.nil (restOf ts)
@@ -647,6 +661,27 @@ def parsePat (ts : TL) : PT :=
   else parsePatAt (aliasName (idText (tokOf ts))) (restOf ts)
 
 def consArg (e : Expr) (ar : AR) : AR := consAR e ar
+
+partial def allLitArms (arms : AL) : Bool :=
+  match arms with
+  | AL.nil => true
+  | AL.cons c _ _ rest => (strEq c "#lit" || strEq c "_") && allLitArms rest
+
+def bindLitVars (vs : SL) (s : Expr) (body : Expr) : Expr :=
+  match vs with
+  | SL.nil => body
+  | SL.cons v rest => if strEq v "_" then bindLitVars rest s body else Expr.letE v s (bindLitVars rest s body)
+
+partial def litChain (s : Expr) (arms : AL) : Expr :=
+  match arms with
+  | AL.nil => Expr.nat 0
+  | AL.cons c vs body rest =>
+    if strEq c "#lit" then
+      (match vs with
+      | SL.cons n _ => Expr.ifE (Expr.bin "==" s (Expr.nat (strToNat n 0 0))) body (litChain s rest)
+      | SL.nil => litChain s rest)
+    else if strEq c "_" then bindLitVars vs s body
+    else litChain s rest
 
 mutual
 partial def parseExpr (ts : TL) : PE :=
@@ -958,7 +993,9 @@ partial def parseMatchWith (p : PE) : PE :=
 
 partial def parseMatchArms (s : Expr) (aa : AA) : PE :=
   match aa with
-  | AA.mk arms r2 => PE.mk (Expr.mat s arms) r2
+  | AA.mk arms r2 =>
+    if allLitArms arms then PE.mk (Expr.letE "_lit" s (litChain (Expr.var "_lit") arms)) r2
+    else PE.mk (Expr.mat s arms) r2
 
 partial def parseArms (ts : TL) : AA :=
   if isSym (tokOf ts) "|" then parseArm (restOf ts) else AA.mk AL.nil ts
@@ -1160,6 +1197,27 @@ def parseDecl (ts : TL) : DR :=
   else if isSym (tokOf ts) "#" then DR.mk Decl.skipD (skipToTop (restOf ts))
   else DR.mk Decl.errD TL.nil
 
+partial def appendDL (a : DL) (b : DL) : DL :=
+  match a with
+  | DL.nil => b
+  | DL.cons d r => DL.cons d (appendDL r b)
+
+def parseWhereDef (ts : TL) : DR :=
+  if isIdTok (tokOf ts) then parseDefType (idText (tokOf ts)) (parseParams (restOf ts))
+  else DR.mk Decl.errD TL.nil
+
+structure WDR where
+  wdl : DL
+  wdr : TL
+  deriving Inhabited
+
+partial def parseWhereBlock (ts : TL) : WDR :=
+  if isIdTok (tokOf ts) && !(isReserved (idText (tokOf ts))) && 0 < posCol ts then
+    (match parseWhereDef ts with
+    | DR.mk d r => (match parseWhereBlock r with
+      | WDR.mk rest rr => WDR.mk (DL.cons d rest) rr))
+  else WDR.mk DL.nil ts
+
 mutual
 partial def parseProgram (ts : TL) : DL :=
   match ts with
@@ -1168,7 +1226,11 @@ partial def parseProgram (ts : TL) : DL :=
 
 partial def parseProgramDR (p : DR) : DL :=
   match p with
-  | DR.mk d r => DL.cons d (parseProgram r)
+  | DR.mk d r =>
+    if isKw (tokOf r) "where" then
+      (match parseWhereBlock (restOf r) with
+      | WDR.mk wd r2 => appendDL wd (DL.cons d (parseProgram r2)))
+    else DL.cons d (parseProgram r)
 end
 
 -- ============ 6. 代码生成：查找与字符串工具 ============
@@ -1345,11 +1407,6 @@ partial def isLocalIn (ds : DL) (x : String) : Bool :=
   | DL.cons d r => (match d with
     | Decl.localD v => strEq v x || isLocalIn r x
     | _ => isLocalIn r x)
-
-partial def appendDL (a : DL) (b : DL) : DL :=
-  match a with
-  | DL.nil => b
-  | DL.cons d r => DL.cons d (appendDL r b)
 
 def lamName (pre : String) (n : Nat) : String := pre ++ "_lam" ++ natToStr n
 
@@ -2741,7 +2798,7 @@ partial def dumpDL (ds : DL) : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v0.3"
+    IO.println "lean0 v0.3.1"
     return 0
   match args.getLast? with
   | none =>
