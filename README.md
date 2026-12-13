@@ -99,6 +99,11 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## CI
+
+- `tools/ci.sh`：本地 CI——完整自舉（預設 `FULL=1` 與真 Lean 差異比對，`--fast` 用黃金檔）+ lake0 範例建置 + 基準可跑性檢查。
+- GitHub Actions：`.github/workflows/ci.yml`（安裝 Lean 4.12.0 後執行 `tools/ci.sh`）。
+
 ## lake0：最小建置工具（v0.5.0 起）
 
 `tools/lake0` 是 lean0 專案的最小建置工具（`lake` 的子集近似）：

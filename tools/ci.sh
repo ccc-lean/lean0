@@ -1,0 +1,21 @@
+#!/bin/bash
+# lean0 本地 CI：完整自舉（FULL=1，含真 Lean 差異比對）+ lake0 範例建置
+# 用法：tools/ci.sh [--fast]   （--fast 時跳過 FULL=1，用黃金檔比對）
+set -eu
+cd "$(dirname "$0")/.."
+
+if [ "${1:-}" = "--fast" ]; then
+  echo "[ci 1/3] bootstrap（黃金檔模式）"
+  ./bootstrap.sh
+else
+  echo "[ci 1/3] bootstrap（FULL=1，與真 Lean 差異比對）"
+  FULL=1 ./bootstrap.sh
+fi
+
+echo "[ci 2/3] lake0 範例專案"
+( cd examples/demo && ../../tools/lake0 build && ./build/demo > /dev/null )
+echo "  demo 建置並執行成功"
+
+echo "[ci 3/3] 效能基準（1 次，僅確認可跑）"
+tools/bench.sh 1 > /dev/null
+echo "CI 全部通過"

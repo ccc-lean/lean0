@@ -107,7 +107,7 @@ v0.3.10 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
 高度不確定）。lean0 與 lake0 可部分並行：lake0 v0.1/v0.2 不依賴 lean0 的
 elaborator，可以先動工。
 
-版本編號：lean0 v0.5.0 已發佈，下一個版本是 **v0.6.0**（CI）。
+版本編號：lean0 v0.6.0 已發佈，下一個版本是 **v0.7.0**（文件與範例）。
 
 ### 通往 v1.0 的修正計畫（2026-12 修訂）
 
@@ -120,7 +120,7 @@ elaborator，可以先動工。
 | v0.3.11（已完成） | CLI | `--help`、`--stats`、`-o <file>` |
 | v0.4.0（已完成） | 效能與工具 | `tools/bench.sh`、基準數據入 README |
 | v0.5.0（已完成） | lake0 v0.1 | `tools/lake0`：new/build/run/clean，讀 `lakefile.toml` |
-| v0.6.0 | CI | GitHub Actions workflow，本地可驗證的 `tools/ci.sh` |
+| v0.6.0（已完成） | CI | `tools/ci.sh` + GitHub Actions workflow |
 | v0.7.0 | 文件與範例 | `doc/lang.md` 語言參考、`examples/` |
 | v0.8.0 | 語法加強 | 巢狀 pattern 或 offside layout 擇一落地 |
 | v0.9.0 | RC | 全面測試盤點、負面測試補齐、清理 |
@@ -331,6 +331,15 @@ raw string、字串插值、科學記號、Oracle harness。
   `cc -O2` 鏈結）、`run`、`clean`。
 - 編譯器位置以 `LEAN0_HOME` 或腳本位置推算。
 - 範例專案 `examples/demo`；README 新增 lake0 使用說明。
+
+### v0.6.0 — CI（已完成）
+
+**實際交付**：
+
+- `tools/ci.sh`：本地 CI（FULL=1 自舉 + lake0 範例 + bench 冒煙），
+  `--fast` 用黃金檔模式。
+- `.github/workflows/ci.yml`：push/PR 觸發，安裝 Lean 4.12.0 後執行
+  `tools/ci.sh`。
 
 ### v0.3.11 — 完整語法：宣告、記法、巨集
 
