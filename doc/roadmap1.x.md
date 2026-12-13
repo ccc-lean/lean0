@@ -42,7 +42,7 @@
 | lean0 v1.1（已完成） | Modules I | `import` 語義 + lake0 多檔建置 | 多檔專案編譯執行 | M |
 | lean0 v1.2（已完成） | Modules II | `namespace`/`open` 名稱解析 | 命名空間程式正確編譯 | L |
 | lean0 v1.3（已完成） | Diagnostics | 行號與錯誤定位 | 錯誤含行號；負面測試訊息斷言 | M |
-| lean0 v1.4 | Runtime I | 大數 Nat | 任意精度 Nat，與真 Lean 數值一致 | L |
+| lean0 v1.4（已完成） | Runtime I | 大數 Nat（word boxing + base-2^30 bignum） | 任意精度 Nat，與真 Lean 一致 | L |
 | lean0 v1.5 | Runtime II | 記憶體管理 | arena（先）或 RC；長跑不洩漏 | L |
 | lean0 v1.6 | Strings | Char/UTF-8 完整語義 | String 函式字元級一致 + splitOn 等 | M |
 | lean0 v1.7 | Perf | 效能門檻與生成碼最佳化 | bench 回歸門檻；尾遞迴候選 | M |
@@ -134,7 +134,21 @@
   輸出一致（不動點）。
 - 風險：位置編碼改動觸碰 layout（`splitGo`/do 區塊）；以回歸測試保護。
 
-### v1.4 — Runtime I：大數 Nat
+### v1.4 — Runtime I：大數 Nat（已完成）
+
+**實際交付**（計畫修訂：中途一度降級為「BigInt 函式庫」，最終仍以 runtime
+級大數交付——word boxing 方案證實可行）：
+
+- V 標記：低位 = 1 為 int63 小整數（`rt_small`/`rt_getS`/`rt_isS`）；
+  堆上 bignum 以 base-2^30 limbs（`Big`）表示；`V == 0` 即 Nat 0。
+- 生成碼算術/比較全面改走 `rt_n*` helpers（small fast path 以
+  `__builtin_*_overflow` 偵測溢出升級 bignum）；`&&`/`||` 短路且產出
+  tagged Bool；`if` 條件直接以 C 真值（false = 0）。
+- 修復：`rt_toBig` 缺第三 limb（≥2^60 截斷）；`normLE` else 分支重複
+  求值致 O(2^n)（let 綁定一次求值）。
+- bench：stage2 編譯 lean0 0.47s → 0.64s（<1s 門檻維持）；bootstrap
+  44s。`tests/bignum.lean`（255，2^100/fib 100/fact 25/大數 %·/）與
+  真 Lean 一致；`termination_by`/`decreasing_by` 支援由本測試驅動。
 
 **目標**：Nat 與真 Lean 數值語義一致（任意精度）。
 
@@ -207,7 +221,7 @@
 | 風險 | 影響 | 對策 |
 |---|---|---|
 | namespace 解析與字典/method 交錯 | 名稱錯綁 | 簡單情況先行；以真 Lean 比對測試保護 |
-| 大數/RC 效能回歸 | 編譯器自舉變慢 | fast path + bench 門檻；先量測後實作 |
+| 大數/RC 效能回歸 | 編譯器自舉變慢 | fast path + bench 門檻；已實測 +36%（0.47→0.64s，<1s 門檻維持） |
 | 串接模組名稱衝突 | 靜默錯誤 | lake0 建置期重名檢查（改為錯誤而非警告） |
 | 位置編碼改動破壞 layout | do/match 續行退化 | layout 回歸測試先行（`layout*.lean`） |
 | 直譯器偶發非確定性（曾觀察一次） | 假陽性/假陰性 | CI 重跑策略；必要時以 stage2 複核 |

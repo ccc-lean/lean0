@@ -125,9 +125,9 @@
 
 ## 编译速度
 
-- 原生编译器（stage2）编译 fib：约 6 毫秒；编译 lean0 自身：约 0.5 秒。
-- 解释执行 lean0（`lean --run lean0.lean ...`）编译 fib：约 1.9 秒，编译 lean0 自身约 13 秒（解释器的开销）。
-- `./bootstrap.sh`（默认）：约 30 秒。解释执行只用于必需的检查（种子、与原生一致性），其余全部用原生 stage2。
+- 原生编译器（stage2）编译 fib：约 7 毫秒；编译 lean0 自身：约 0.64 秒。
+- 解释执行 lean0（`lean --run lean0.lean ...`）编译 fib：约 2.1 秒，编译 lean0 自身约 17 秒（解释器的开销）。
+- `./bootstrap.sh`（默认）：约 44 秒。解释执行只用于必需的检查（种子、与原生一致性），其余全部用原生 stage2。
 - 基准测量：`tools/bench.sh [N]`（重复 N 次取最佳，v0.4.0 起提供）。
 - `FULL=1 ./bootstrap.sh`：额外用真正的 Lean 做即时比对，并更新黄金檔 `tests/expected/`。
 
@@ -138,7 +138,7 @@
 | `lean0.lean` | 编译器（子集部分）+ Lean 专用宿主驱动 `main` |
 | `fib.lean` | 测试程序，斐波那契，结果 6765 |
 | `bootstrap.sh` | 一键自举与校验脚本 |
-| `tests/` | 测试程序：`shape.lean`（inductive + match，32）、`lang_features.lean`（let、比较与逻辑运算、块注释、section/属性/private，2287）、`lists_chars.lean`（List、Option、`::`、字符，165）、`closures.lean`（lambda、闭包、遮蔽，59）、`classes.lean`（类型类，35）、`donotation.lean`（纯 do，1018）、`layout.lean`（多行 do 与续行，1029）、`io_hello.lean`（IO 输出，逐字节比较）、`io_loops.lean`（for 与可变变量，逐字节比较）、`io_while.lean`（while 与多个可变变量）、`dict.lean`（带约束的多态函数，38）、`lexer_features.lean`（嵌套注释、进制字面量、Unicode 运算符，1060）、`unicode.lean`（Unicode 标识符，12）、`raw_strings.lean`（raw string 与 `«»`，53）、`layout_let.lean`（多行 let，9）、`syntax_v3.lean`（typed lambda、`@`、`if let`、`have`/`show`，52）、`where.lean`（where 子句，8）、`nat_patterns.lean`（Nat 常量模式，68）、`typed_let.lean`（类型标注 let、具名 if/match，27）、`io_typed_mut.lean`（类型标注 let mut）、`escapes.lean`（`\xHH`/`\uHHHH` 转义，11）、`interp.lean`（字符串插值，1）、`io_interp.lean`（插值输出）、`match_multi.lean`（多 scrutinee match，127）、`for_list.lean`（List 迭代，10）、`io_for_list.lean`（List 迭代输出）、`prelude_list.lean`（List 函数库，63）、`prelude_option.lean`（Option 函数库，61）、`prelude_string.lean`（String 函数库，511）、`prelude_nat.lean`（Nat 函数库，31）、`prelude_list2.lean`（List 高阶函数，2047）、`io_print.lean`/`io_read.lean`（IO API）、`nested_patterns.lean`（嵌套模式，300）、`namespace1.lean`（命名空间，18）、`namespace2.lean`（open/遮蔽/嵌套，143）。
+| `tests/` | 测试程序：`shape.lean`（inductive + match，32）、`lang_features.lean`（let、比较与逻辑运算、块注释、section/属性/private，2287）、`lists_chars.lean`（List、Option、`::`、字符，165）、`closures.lean`（lambda、闭包、遮蔽，59）、`classes.lean`（类型类，35）、`donotation.lean`（纯 do，1018）、`layout.lean`（多行 do 与续行，1029）、`io_hello.lean`（IO 输出，逐字节比较）、`io_loops.lean`（for 与可变变量，逐字节比较）、`io_while.lean`（while 与多个可变变量）、`dict.lean`（带约束的多态函数，38）、`lexer_features.lean`（嵌套注释、进制字面量、Unicode 运算符，1060）、`unicode.lean`（Unicode 标识符，12）、`raw_strings.lean`（raw string 与 `«»`，53）、`layout_let.lean`（多行 let，9）、`syntax_v3.lean`（typed lambda、`@`、`if let`、`have`/`show`，52）、`where.lean`（where 子句，8）、`nat_patterns.lean`（Nat 常量模式，68）、`typed_let.lean`（类型标注 let、具名 if/match，27）、`io_typed_mut.lean`（类型标注 let mut）、`escapes.lean`（`\xHH`/`\uHHHH` 转义，11）、`interp.lean`（字符串插值，1）、`io_interp.lean`（插值输出）、`match_multi.lean`（多 scrutinee match，127）、`for_list.lean`（List 迭代，10）、`io_for_list.lean`（List 迭代输出）、`prelude_list.lean`（List 函数库，63）、`prelude_option.lean`（Option 函数库，61）、`prelude_string.lean`（String 函数库，511）、`prelude_nat.lean`（Nat 函数库，31）、`prelude_list2.lean`（List 高阶函数，2047）、`io_print.lean`/`io_read.lean`（IO API）、`nested_patterns.lean`（嵌套模式，300）、`namespace1.lean`（命名空间，18）、`namespace2.lean`（open/遮蔽/嵌套，143）、`bigint.lean`（List 数字算法，127）、`bignum.lean`（原生大数 Nat，255）。
 | `unit/` | 类型解析与签名的查看工具；`unit/neg/` 是必须被拒绝的类型错误程序 |每个都会与真正的 Lean 结果比较 |
 
 运行：

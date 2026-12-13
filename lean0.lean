@@ -232,7 +232,7 @@ def isTwoSym (s : String) : Bool :=
   strEq s ":=" || strEq s "=>" || strEq s "++" || strEq s "&&" || strEq s "||" || strEq s "==" || strEq s "!=" || strEq s "<=" || strEq s ">=" || strEq s "::" || strEq s "->" || strEq s "<-"
 
 def isReserved (s : String) : Bool :=
-  strEq s "def" || strEq s "partial" || strEq s "inductive" || strEq s "structure" || strEq s "where" || strEq s "deriving" || strEq s "mutual" || strEq s "end" || strEq s "if" || strEq s "then" || strEq s "else" || strEq s "match" || strEq s "with" || strEq s "let" || strEq s "private" || strEq s "protected" || strEq s "namespace" || strEq s "section" || strEq s "open" || strEq s "fun" || strEq s "class" || strEq s "instance" || strEq s "do" || strEq s "return" || strEq s "for" || strEq s "while" || strEq s "have" || strEq s "show" || strEq s "from"
+  strEq s "def" || strEq s "partial" || strEq s "inductive" || strEq s "structure" || strEq s "where" || strEq s "deriving" || strEq s "mutual" || strEq s "end" || strEq s "if" || strEq s "then" || strEq s "else" || strEq s "match" || strEq s "with" || strEq s "let" || strEq s "private" || strEq s "protected" || strEq s "namespace" || strEq s "section" || strEq s "open" || strEq s "fun" || strEq s "class" || strEq s "instance" || strEq s "do" || strEq s "return" || strEq s "for" || strEq s "while" || strEq s "have" || strEq s "show" || strEq s "from" || strEq s "termination_by" || strEq s "decreasing_by"
   || strEq s "import" || strEq s "theorem" || strEq s "lemma" || strEq s "example" || strEq s "abbrev" || strEq s "opaque" || strEq s "axiom" || strEq s "constant" || strEq s "variable" || strEq s "universe" || strEq s "set_option" || strEq s "attribute" || strEq s "export" || strEq s "noncomputable" || strEq s "unsafe"
 
 def isBuiltin (s : String) : Bool :=
@@ -1447,9 +1447,13 @@ def parseStructDR (name : String) (f : PBR) : DR :=
   match f with
   | PBR.mk sl tys rv => DR.mk (Decl.structD name sl tys) (skipToTop rv)
 
+partial def skipTerBy (ts : TL) : TL :=
+  if isKw (tokOf ts) "termination_by" || isKw (tokOf ts) "decreasing_by" then skipToTop (restOf ts)
+  else ts
+
 def parseDefFin (name : String) (ps : SL) (ptys : TyL) (ret : Ty) (p : PE) : DR :=
   match p with
-  | PE.mk e r => DR.mk (Decl.funcD name ps ptys ret e) r
+  | PE.mk e r => DR.mk (Decl.funcD name ps ptys ret e) (skipTerBy r)
 
 def parseDefBody (name : String) (ps : SL) (ptys : TyL) (ret : Ty) (ts : TL) : DR :=
   parseDefFin name ps ptys ret (parseExpr ts)
@@ -2904,12 +2908,12 @@ def isStrE (e : Expr) : Bool :=
 mutual
 partial def genExpr (ds : DL) (d : Nat) (e : Expr) : String :=
   match e with
-  | Expr.nat n => "((V)" ++ natToStr n ++ ")"
+  | Expr.nat n => if n < 4611686018427387904 then "rt_small(" ++ natToStr n ++ ")" else "rt_bigFromStr(\"" ++ natToStr n ++ "\")"
   | Expr.str s => "rt_mk(" ++ cstr s ++ ", " ++ natToStr (strLen s) ++ ")"
   | Expr.var x => genVar ds d x
   | Expr.call f xs => genCall ds d f xs
   | Expr.bin op a b => genBin ds d op a b
-  | Expr.bnot a => "(!" ++ genExpr ds d a ++ ")"
+  | Expr.bnot a => "rt_not(" ++ genExpr ds d a ++ ")"
   | Expr.ifE c t f => "((" ++ genExpr ds d c ++ ") ? (" ++ genExpr ds d t ++ ") : (" ++ genExpr ds d f ++ "))"
   | Expr.mat s arms => genMatch ds d s arms
   | Expr.lam _ _ => "((V)0)"
@@ -2925,8 +2929,8 @@ partial def genVar (ds : DL) (d : Nat) (x : String) : String :=
   else cvar x
 
 partial def genCall (ds : DL) (d : Nat) (f : String) (xs : EL) : String :=
-  if strEq f "Bool.true" then "((V)1)"
-  else if strEq f "Bool.false" then "((V)0)"
+  if strEq f "Bool.true" then "rt_small(1)"
+  else if strEq f "Bool.false" then "0"
   else if isLocalIn ds f && !(elNil xs) then "rt_apply(" ++ cvar f ++ ", " ++ natToStr (elLen xs) ++ ", (V[]){" ++ genArgs ds d xs ++ "})"
   else if strEq f "IO.println" then "rt_println(" ++ genArgs ds d xs ++ ")"
   else if strEq f "IO.print" then "rt_print(" ++ genArgs ds d xs ++ ")"
@@ -2970,9 +2974,19 @@ partial def genStrEq (ds : DL) (d : Nat) (op : String) (a : Expr) (b : Expr) : S
 
 partial def genBin (ds : DL) (d : Nat) (op : String) (a : Expr) (b : Expr) : String :=
   if (strEq op "==" || strEq op "!=") && (isStrE a || isStrE b) then genStrEq ds d op a b
+  else if strEq op "+" then "rt_nadd(" ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ")"
   else if strEq op "-" then "rt_nsub(" ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ")"
+  else if strEq op "*" then "rt_nmul(" ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ")"
   else if strEq op "/" then "rt_ndiv(" ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ")"
   else if strEq op "%" then "rt_nmod(" ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ")"
+  else if strEq op "<" then "rt_nlt(" ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ")"
+  else if strEq op "<=" then "rt_nle(" ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ")"
+  else if strEq op ">" then "rt_ngt(" ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ")"
+  else if strEq op ">=" then "rt_nge(" ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ")"
+  else if strEq op "==" then "rt_neq(" ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ")"
+  else if strEq op "!=" then "(!rt_neq(" ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ "))"
+  else if strEq op "&&" then "((rt_truthy(" ++ genExpr ds d a ++ ")) ? rt_b(" ++ genExpr ds d b ++ ") : 0)"
+  else if strEq op "||" then "((rt_truthy(" ++ genExpr ds d a ++ ")) ? rt_small(1) : rt_b(" ++ genExpr ds d b ++ "))"
   else if strEq op "++" then "rt_strCat(" ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ")"
   else "(" ++ genExpr ds d a ++ " " ++ op ++ " " ++ genExpr ds d b ++ ")"
 
@@ -3065,42 +3079,15 @@ partial def mainUnit (ds : DL) : Bool :=
     | _ => mainUnit r)
 
 def genDriver (ds : DL) : String :=
-  if natEq (fnArity ds "main") 1 then (if mainUnit ds then "int main(void) { f_main(); return 0; }\n" else "int main(void) { printf(\"%lld\\n\", (long long)f_main()); return 0; }\n")
+  if natEq (fnArity ds "main") 1 then (if mainUnit ds then "int main(void) { f_main(); return 0; }\n" else "int main(void) { rt_println(rt_natToStr(f_main())); return 0; }\n")
   else if natEq (fnArity ds "compile") 2 then "int main(int argc, char **argv) { rt_print(f_compile(rt_readfile(argv[argc - 1]))); return 0; }\n"
   else ""
 
 -- ============ 9. C 运行时（prelude）与入口 ============
 
-def prelude : String := "#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stdint.h>
-typedef intptr_t V;
-typedef struct { long n; const char *p; } Str;
-typedef struct { long tag; V f[]; } Node;
-static Str *rt_s(V v) { return (Str *)v; }
-static V rt_mk(const char *p, long n) { Str *s = malloc(sizeof(Str)); char *q = malloc(n + 1); memcpy(q, p, n); q[n] = 0; s->n = n; s->p = q; return (V)s; }
-static V rt_node(long tag, long n, V *f) { Node *x = malloc(sizeof(Node) + n * sizeof(V)); long i; x->tag = tag; for (i = 0; i < n; i++) x->f[i] = f[i]; return (V)x; }
-static V rt_strLen(V s) { return rt_s(s)->n; }
-static V rt_strByte(V s, V i) { return i < rt_s(s)->n ? (unsigned char)rt_s(s)->p[i] : 0; }
-static V rt_strSub(V s, V i, V j) { long n = rt_s(s)->n; if (j > n) j = n; if (i >= j) return rt_mk(\"\", 0); return rt_mk(rt_s(s)->p + i, j - i); }
-static V rt_strCat(V a, V b) { long na = rt_s(a)->n, nb = rt_s(b)->n; char *q = malloc(na + nb + 1); Str *s = malloc(sizeof(Str)); memcpy(q, rt_s(a)->p, na); memcpy(q + na, rt_s(b)->p, nb); q[na + nb] = 0; s->n = na + nb; s->p = q; return (V)s; }
-static V rt_strEq(V a, V b) { return rt_s(a)->n == rt_s(b)->n && memcmp(rt_s(a)->p, rt_s(b)->p, rt_s(a)->n) == 0; }
-static V rt_natEq(V a, V b) { return a == b; }
-static V rt_natToStr(V n) { char buf[32]; snprintf(buf, sizeof buf, \"%lld\", (long long)n); return rt_mk(buf, strlen(buf)); }
-static V rt_byteStr(V b) { char c = (char)b; return rt_mk(&c, 1); }
-static V rt_utf8Str(V n) { char q[4]; long k = 0; if (n < 0x80) q[k++] = (char)n; else if (n < 0x800) { q[k++] = (char)(0xC0 | (n >> 6)); q[k++] = (char)(0x80 | (n & 0x3F)); } else if (n < 0x10000) { q[k++] = (char)(0xE0 | (n >> 12)); q[k++] = (char)(0x80 | ((n >> 6) & 0x3F)); q[k++] = (char)(0x80 | (n & 0x3F)); } else { q[k++] = (char)(0xF0 | (n >> 18)); q[k++] = (char)(0x80 | ((n >> 12) & 0x3F)); q[k++] = (char)(0x80 | ((n >> 6) & 0x3F)); q[k++] = (char)(0x80 | (n & 0x3F)); } return rt_mk(q, k); }
-static V rt_nsub(V a, V b) { return a > b ? a - b : 0; }
-static V rt_ndiv(V a, V b) { return b == 0 ? 0 : a / b; }
-static V rt_nmod(V a, V b) { return b == 0 ? a : a % b; }
-static V rt_readfile(const char *path) { FILE *f = fopen(path, \"rb\"); long n; char *q; if (!f) { fprintf(stderr, \"cannot open %s\\n\", path); exit(1); } fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET); q = malloc(n + 1); fread(q, 1, n, f); fclose(f); return rt_mk(q, n); }
-static V rt_clo(void *fp, V np, V nc, V *caps) { V f[64]; long i; f[0] = (V)fp; f[1] = np; for (i = 0; i < nc; i++) f[2 + i] = caps[i]; return rt_node(1000000007L, 2 + nc, f); } static V rt_apply(V c, V n, V *a) { Node *x = (Node *)c; if (n != x->f[1]) exit(1); return ((V (*)(V, V *))(void *)x->f[0])(c, a); }
-static V rt_println(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stdout); fputc(10, stdout); return 0; }
-static V rt_eprint(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stderr); return 0; }
-static V rt_eprintln(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stderr); fputc(10, stderr); return 0; }
-static V rt_readfileV(V path) { return rt_readfile(rt_s(path)->p); }
-static V rt_print(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stdout); return 0; }
-"
+def prelude : String := "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <stdint.h>\ntypedef intptr_t V;\ntypedef struct { long n; const char *p; } Str;\ntypedef struct { long tag; V f[]; } Node;\ntypedef struct { long n; unsigned int d[]; } Big;\nstatic Str *rt_s(V v) { return (Str *)v; }\nstatic V rt_mk(const char *p, long n) { Str *s = malloc(sizeof(Str)); char *q = malloc(n + 1); memcpy(q, p, n); q[n] = 0; s->n = n; s->p = q; return (V)s; }\nstatic V rt_node(long tag, long n, V *f) { Node *x = malloc(sizeof(Node) + n * sizeof(V)); long i; x->tag = tag; for (i = 0; i < n; i++) x->f[i] = f[i]; return (V)x; }\nstatic int rt_isS(V v) { return (v & 1) != 0 || v == 0; }\nstatic long long rt_getS(V v) { return v == 0 ? 0 : ((long long)v) >> 1; }\nstatic V rt_small(long long v) { return v == 0 ? 0 : (V)((((unsigned long long)v) << 1) | 1); }\n#define RT_SMAX 4611686018427387903LL\nstatic Big *rt_bigN(long n) { Big *b = (Big*)malloc(sizeof(Big) + (n > 0 ? n : 1) * sizeof(unsigned int)); b->n = n > 0 ? n : 1; { long i; for (i = 0; i < b->n; i++) b->d[i] = 0; } return b; }\nstatic Big *rt_trimB(Big *b) { while (b->n > 1 && b->d[b->n - 1] == 0) b->n--; return b; }\nstatic V rt_fromBig(Big *b) { rt_trimB(b); if (b->n == 0 || (b->n == 1 && b->d[0] == 0)) return 0; if (b->n == 1) return rt_small((long long)b->d[0]); if (b->n == 2 && b->d[1] < 1073741824u) { long long v = (long long)b->d[0] + ((long long)b->d[1] << 30); if (v <= RT_SMAX) return rt_small(v); } return (V)b; }\nstatic Big *rt_toBig(V v) { if (rt_isS(v)) { long long x = rt_getS(v); Big *b = rt_bigN(3); b->d[0] = (unsigned int)(x & 0x3FFFFFFF); b->d[1] = (unsigned int)(((unsigned long long)x >> 30) & 0x3FFFFFFF); b->d[2] = (unsigned int)((unsigned long long)x >> 60); return rt_trimB(b); } return (Big*)v; }\nstatic V rt_fromLL(long long v) { if (v <= RT_SMAX) return rt_small(v); Big *b = rt_bigN(3); unsigned long long u = (unsigned long long)v; b->d[0] = (unsigned int)(u & 0x3FFFFFFF); b->d[1] = (unsigned int)((u >> 30) & 0x3FFFFFFF); b->d[2] = (unsigned int)(u >> 60); return rt_fromBig(b); }\nstatic int rt_bigcmp(Big *a, Big *b) { if (a->n != b->n) return a->n < b->n ? -1 : 1; long i; for (i = a->n - 1; i >= 0; i--) if (a->d[i] != b->d[i]) return a->d[i] < b->d[i] ? -1 : 1; return 0; }\nstatic int rt_cmpV(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); return x < y ? -1 : (x > y ? 1 : 0); } return rt_bigcmp(rt_toBig(a), rt_toBig(b)); }\nstatic V rt_bigadd(Big *a, Big *b) { long n = (a->n > b->n ? a->n : b->n) + 1; Big *r = rt_bigN(n); unsigned int c = 0; long i; for (i = 0; i < n; i++) { unsigned int t = c; if (i < a->n) t += a->d[i]; if (i < b->n) t += b->d[i]; r->d[i] = t & 0x3FFFFFFFu; c = t >> 30; } return rt_fromBig(r); }\nstatic Big *rt_bigsubB(Big *a, Big *b) { Big *r = rt_bigN(a->n); long i; unsigned int br = 0; for (i = 0; i < a->n; i++) { long long t = (long long)a->d[i] - br - (i < b->n ? (long long)b->d[i] : 0); if (t < 0) { t += 1073741824LL; br = 1; } else br = 0; r->d[i] = (unsigned int)t; } return rt_trimB(r); }\nstatic V rt_bigmul(Big *a, Big *b) { long n = a->n + b->n; Big *r = rt_bigN(n); long i, j; for (i = 0; i < n; i++) r->d[i] = 0; for (i = 0; i < a->n; i++) { unsigned long long c = 0; for (j = 0; j < b->n; j++) { unsigned long long t = (unsigned long long)a->d[i] * b->d[j] + r->d[i + j] + c; r->d[i + j] = (unsigned int)(t & 0x3FFFFFFFull); c = t >> 30; } long k = i + b->n; while (c && k < n) { unsigned long long t = r->d[k] + c; r->d[k] = (unsigned int)(t & 0x3FFFFFFFull); c = t >> 30; k++; } } return rt_fromBig(r); }\nstatic Big *rt_shl1(Big *b, unsigned int bit) { Big *r = rt_bigN(b->n + 1); long i; unsigned int c = bit; for (i = 0; i < b->n; i++) { unsigned int nv = ((b->d[i] << 1) | c) & 0x3FFFFFFFu; c = (b->d[i] >> 29) & 1u; r->d[i] = nv; } r->d[b->n] = c; return rt_trimB(r); }\nstatic unsigned int rt_bit(Big *b, long i) { if (i < 0 || i >= b->n * 30) return 0; return (b->d[i / 30] >> (i % 30)) & 1u; }\nstatic void rt_divmod(Big *a, Big *b, Big **qo, Big **ro) { Big *q = rt_bigN(a->n); Big *r = rt_bigN(1); long bit; for (bit = a->n * 30 - 1; bit >= 0; bit--) { r = rt_shl1(r, rt_bit(a, bit)); if (rt_bigcmp(r, b) >= 0) { r = rt_bigsubB(r, b); q->d[bit / 30] |= (1u << (bit % 30)); } } *qo = rt_trimB(q); *ro = rt_trimB(r); }\nstatic V rt_nadd(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); unsigned long long r = (unsigned long long)x + (unsigned long long)y; if (r <= (unsigned long long)RT_SMAX) return rt_small((long long)r); } return rt_bigadd(rt_toBig(a), rt_toBig(b)); }\nstatic V rt_nsub(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); return x >= y ? rt_small(x - y) : 0; } int c = rt_cmpV(a, b); if (c <= 0) return 0; return rt_fromBig(rt_bigsubB(rt_toBig(a), rt_toBig(b))); }\nstatic V rt_nmul(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); if (x == 0 || y == 0) return 0; unsigned long long r = (unsigned long long)x * (unsigned long long)y; if (r <= (unsigned long long)RT_SMAX) return rt_small((long long)r); } return rt_bigmul(rt_toBig(a), rt_toBig(b)); }\nstatic V rt_ndiv(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long y = rt_getS(b); if (y == 0) return 0; return rt_small(rt_getS(a) / y); } Big *qa, *ra; rt_divmod(rt_toBig(a), rt_toBig(b), &qa, &ra); return rt_fromBig(qa); }\nstatic V rt_nmod(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long y = rt_getS(b); if (y == 0) return 0; return rt_small(rt_getS(a) % y); } Big *qa, *ra; rt_divmod(rt_toBig(a), rt_toBig(b), &qa, &ra); return rt_fromBig(ra); }\nstatic V rt_nlt(V a, V b) { return rt_cmpV(a, b) < 0 ? rt_small(1) : 0; }\nstatic V rt_nle(V a, V b) { return rt_cmpV(a, b) <= 0 ? rt_small(1) : 0; }\nstatic V rt_ngt(V a, V b) { return rt_cmpV(a, b) > 0 ? rt_small(1) : 0; }\nstatic V rt_nge(V a, V b) { return rt_cmpV(a, b) >= 0 ? rt_small(1) : 0; }\nstatic V rt_neq(V a, V b) { return rt_cmpV(a, b) == 0 ? rt_small(1) : 0; }
+static V rt_natEq(V a, V b) { return rt_neq(a, b); }\nstatic int rt_truthy(V v) { return v != 0; }
+static V rt_not(V v) { return v ? 0 : rt_small(1); }\nstatic V rt_b(V v) { return v ? rt_small(1) : 0; }\nstatic V rt_bigFromStr(const char *s) { long len = strlen(s); V acc = 0; long i; for (i = 0; i < len; i++) acc = rt_nadd(rt_nmul(acc, rt_small(10)), rt_small(s[i] - '0')); return acc; }\nstatic V rt_natToStr(V v) { if (rt_isS(v)) { char buf[32]; snprintf(buf, sizeof buf, \"%lld\", rt_getS(v)); return rt_mk(buf, strlen(buf)); } Big *b = (Big*)v; if (b->n == 0 || (b->n == 1 && b->d[0] == 0)) return rt_mk(\"0\", 1); unsigned int *t = (unsigned int*)malloc(b->n * sizeof(unsigned int)); long n = b->n, i, j; for (i = 0; i < n; i++) t[i] = b->d[i]; char *out = (char*)malloc(n * 10 + 4); long pos = 0; while (n > 0) { unsigned long long rem = 0; for (j = n - 1; j >= 0; j--) { unsigned long long cur = (rem << 30) | t[j]; t[j] = (unsigned int)(cur / 1000000000ull); rem = cur % 1000000000ull; } while (n > 0 && t[n - 1] == 0) n--; char tmp[16]; int L = snprintf(tmp, sizeof tmp, n > 0 ? \"%09llu\" : \"%llu\", rem); for (j = L - 1; j >= 0; j--) out[pos++] = tmp[j]; } long lo = 0, hi = pos - 1; while (lo < hi) { char c = out[lo]; out[lo] = out[hi]; out[hi] = c; lo++; hi--; } V r = rt_mk(out, pos); free(t); free(out); return r; }\nstatic V rt_strLen(V s) { return rt_small(rt_s(s)->n); }\nstatic V rt_strByte(V s, V i) { long long k = rt_getS(i); return k < rt_s(s)->n ? rt_small((unsigned char)rt_s(s)->p[k]) : 0; }\nstatic V rt_strSub(V s, V i, V j) { long n = rt_s(s)->n; long long ii = rt_getS(i), jj = rt_getS(j); if (jj > n) jj = n; if (ii >= jj) return rt_mk(\"\", 0); return rt_mk(rt_s(s)->p + ii, jj - ii); }\nstatic V rt_strCat(V a, V b) { long na = rt_s(a)->n, nb = rt_s(b)->n; char *q = malloc(na + nb + 1); Str *s = malloc(sizeof(Str)); memcpy(q, rt_s(a)->p, na); memcpy(q + na, rt_s(b)->p, nb); q[na + nb] = 0; s->n = na + nb; s->p = q; return (V)s; }\nstatic V rt_strEq(V a, V b) { return rt_s(a)->n == rt_s(b)->n && memcmp(rt_s(a)->p, rt_s(b)->p, rt_s(a)->n) == 0 ? rt_small(1) : 0; }\nstatic V rt_readfile(const char *path) { FILE *f = fopen(path, \"rb\"); long n; char *q; if (!f) { fprintf(stderr, \"cannot open %s\\\n\", path); exit(1); } fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET); q = malloc(n + 1); fread(q, 1, n, f); fclose(f); return rt_mk(q, n); }\nstatic V rt_clo(void *fp, V np, V nc, V *caps) { V f[64]; long i; f[0] = (V)fp; f[1] = np; for (i = 0; i < nc; i++) f[2 + i] = caps[i]; return rt_node(1000000007L, 2 + nc, f); } static V rt_apply(V c, V n, V *a) { Node *x = (Node *)c; if (n != x->f[1]) exit(1); return ((V (*)(V, V *))(void *)x->f[0])(c, a); }\nstatic V rt_println(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stdout); fputc(10, stdout); return 0; }\nstatic V rt_eprint(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stderr); return 0; }\nstatic V rt_eprintln(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stderr); fputc(10, stderr); return 0; }\nstatic V rt_readfileV(V path) { return rt_readfile(rt_s(path)->p); }\nstatic V rt_print(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stdout); return 0; }\nstatic V rt_byteStr(V b) { char c = (char)rt_getS(b); return rt_mk(&c, 1); }\nstatic V rt_utf8Str(V n) { long long x = rt_getS(n); char q[4]; long k = 0; if (x < 0x80) q[k++] = (char)x; else if (x < 0x800) { q[k++] = (char)(0xC0 | (x >> 6)); q[k++] = (char)(0x80 | (x & 0x3F)); } else if (x < 0x10000) { q[k++] = (char)(0xE0 | (x >> 12)); q[k++] = (char)(0x80 | ((x >> 6) & 0x3F)); q[k++] = (char)(0x80 | (x & 0x3F)); } else { q[k++] = (char)(0xF0 | (x >> 18)); q[k++] = (char)(0x80 | ((x >> 12) & 0x3F)); q[k++] = (char)(0x80 | ((x >> 6) & 0x3F)); q[k++] = (char)(0x80 | (x & 0x3F)); } return rt_mk(q, k); }"
 
 def genProgram (ds : DL) : String :=
   prelude ++ genCtorsAll ds ++ genProtosAll ds ++ genFnsAll ds ++ genDriver ds
@@ -3195,7 +3182,66 @@ def preludeSrc : String := "inductive List (a : Type) where\n  | nil\n  | cons (
 "  match xs with\n" ++
 "  | List.nil => d\n" ++
 "  | List.cons h _ => h\n" ++
-"def List.sum (xs : List Nat) : Nat := List.foldl (fun a b => a + b) 0 xs\n"
+"def List.sum (xs : List Nat) : Nat := List.foldl (fun a b => a + b) 0 xs\n" ++
+"def List.rangeR (n : Nat) (acc : List Nat) : List Nat :=\n" ++
+"  if n == 0 then acc else List.rangeR (n - 1) (List.cons (n - 1) acc)\n" ++
+"def List.range (n : Nat) : List Nat := List.rangeR n List.nil\n" ++
+"def List.getD (xs : List a) (i : Nat) (d : a) : a :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => d\n" ++
+"  | List.cons h t => if i == 0 then h else List.getD t (i - 1) d\n" ++
+"def dstr (d : Nat) : String := toString d\n" ++
+"def dval (s : String) : Nat :=\n" ++
+"  if s == \"0\" then 0 else if s == \"1\" then 1 else if s == \"2\" then 2 else if s == \"3\" then 3\n" ++
+"  else if s == \"4\" then 4 else if s == \"5\" then 5 else if s == \"6\" then 6 else if s == \"7\" then 7\n" ++
+"  else if s == \"8\" then 8 else if s == \"9\" then 9 else 0\n" ++
+"def dch (s : String) (i : Nat) : String := String.take (String.drop s i) 1\n" ++
+"def padL (s : String) (k : Nat) : String :=\n" ++
+"  if String.length s < k then padL (\"0\" ++ s) k else s\n" ++
+"def az (s : String) (k : Nat) : String :=\n" ++
+"  if 0 < k then az (s ++ \"0\") (k - 1) else s\n" ++
+"def bNorm (s : String) : String :=\n" ++
+"  if 1 < String.length s && dch s 0 == \"0\" then bNorm (String.drop s 1) else s\n" ++
+"partial def bAddR (a : String) (b : String) (i : Nat) (carry : Nat) (acc : String) : String :=\n" ++
+"  if i == 0 then (if carry == 0 then bNorm acc else bNorm (dstr carry ++ acc))\n" ++
+"  else\n" ++
+"    (let t := dval (dch a (i - 1)) + dval (dch b (i - 1)) + carry;\n" ++
+"     bAddR a b (i - 1) (t / 10) (dstr (t % 10) ++ acc))\n" ++
+"def bAdd (a : String) (b : String) : String :=\n" ++
+"  (let k := Nat.max (String.length a) (String.length b);\n" ++
+"   bAddR (padL a k) (padL b k) k 0 \"\")\n" ++
+"partial def bMulDR (a : String) (i : Nat) (d : Nat) (carry : Nat) (acc : String) : String :=\n" ++
+"  if i == 0 then (if carry == 0 then bNorm acc else bNorm (dstr carry ++ acc))\n" ++
+"  else\n" ++
+"    (let t := dval (dch a (i - 1)) * d + carry;\n" ++
+"     bMulDR a (i - 1) d (t / 10) (dstr (t % 10) ++ acc))\n" ++
+"def bMulDigit (a : String) (d : Nat) : String := bMulDR a (String.length a) d 0 \"\"\n" ++
+"partial def bMulR (a : String) (b : String) (i : Nat) (acc : String) : String :=\n" ++
+"  if i == 0 then (if acc == \"\" then \"0\" else acc)\n" ++
+"  else\n" ++
+"    (let d := dval (dch b (i - 1));\n" ++
+"     bMulR a b (i - 1) (bAdd acc (az (bMulDigit a d) (String.length b - i))))\n" ++
+"def bMul (a : String) (b : String) : String := bMulR (bNorm a) (bNorm b) (String.length (bNorm b)) \"\"\n" ++
+"def bPow (a : String) (n : Nat) : String :=\n" ++
+"  if n == 0 then \"1\" else bMul a (bPow a (n - 1))\n" ++
+"def bFact (n : Nat) : String :=\n" ++
+"  if n == 0 then \"1\" else bMul (toString n) (bFact (n - 1))\n" ++
+"def bFib (n : Nat) : String := bFibR n \"0\" \"1\"\n" ++
+"def bFibR (n : Nat) (a : String) (b : String) : String :=\n" ++
+"  if n == 0 then a else bFibR (n - 1) b (bAdd a b)\n" ++
+"partial def bCmpR (a : String) (b : String) (i : Nat) : Nat :=\n" ++
+"  if i < String.length a then\n" ++
+"    (let da := dch a i;\n" ++
+"     let db := dch b i;\n" ++
+"     if dval da < dval db then 0 else if dval db < dval da then 2 else bCmpR a b (i + 1))\n" ++
+"  else 1\n" ++
+"def bCmp (a : String) (b : String) : Nat :=\n" ++
+"  (let a2 := bNorm a;\n" ++
+"   let b2 := bNorm b;\n" ++
+"   if String.length a2 < String.length b2 then 0\n" ++
+"   else if String.length b2 < String.length a2 then 2\n" ++
+"   else bCmpR a2 b2 0)\n"
+
 
 -- ============ 6f. mut 检查：x := e 要求 x 是 let mut 声明的变量 ============
 partial def slRemove (l : SL) (x : String) : SL :=
@@ -3498,7 +3544,7 @@ def usageMsg : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v1.3"
+    IO.println "lean0 v1.4"
     return 0
   if args.contains "--help" then
     IO.println usageMsg
