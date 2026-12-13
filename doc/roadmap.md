@@ -1,6 +1,6 @@
 # lean0 / lake0 發展藍圖
 
-本文件規劃 lean0 從目前的 v0.2.1（下一個版本為 v0.3）走到「支援完整 Lean 4
+本文件規劃 lean0 從目前的 v0.2.2（下一個版本為 v0.3）走到「支援完整 Lean 4
 語法」，再以 lake0 建置 Lean 標準函式庫（`Init`、`Std`）的路線。內容包含
 版本目標、主要工作、驗收標準、跨版本基礎工程、測試策略與風險。
 
@@ -13,7 +13,7 @@
 
 ---
 
-## 1. 現況（v0.2.1）
+## 1. 現況（v0.2.2）
 
 已發佈的版本：
 
@@ -21,9 +21,10 @@
 |---|---|
 | v0.1 | 784 行的最小自舉編譯器：基本宣告、表達式、`match`，型別只用來跳過 |
 | v0.2 | 2,525 行；加入型別檢查、型別類、lambda/閉包、純 do、IO do、`for`/`while`/`mut`、字典傳遞，測試與負面測試成形 |
-| **v0.2.1（目前）** | 前端加固：嵌套註解、進位數字與底線、Unicode 識別字與運算子、更多轉義、宣告跳過、`--tokens`/`--parse` 診斷、Unicode 名稱的 C 編碼 |
+| v0.2.1 | 前端加固：嵌套註解、進位數字與底線、Unicode 識別字與運算子、更多轉義、宣告跳過、`--tokens`/`--parse` 診斷、Unicode 名稱的 C 編碼 |
+| **v0.2.2（目前）** | `«»` 轉義識別字、raw string `r"..."`/`r#"..."#`、C 安全的名稱編碼、多行 `let` 佈局驗證 |
 
-v0.2.1 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
+v0.2.2 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
 
 | 領域 | 現況 | 對應位置 |
 |---|---|---|
@@ -69,8 +70,8 @@ v0.2.1 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
 | 版本 | 代號 | 主題 | 關鍵交付 | 粗估 |
 |---|---|---|---|---|
 | lean0 v0.2.1（已完成） | Frontend | 詞法/Unicode/字面量/診斷 | 新語法測試全過 | L |
-| lean0 **v0.2.2**（下一版） | Layout | offside layout、模組骨架、字面量收尾、oracle | `--parse` 吃多數 `Init` | L |
-| lean0 v0.3 | Syntax | 完整宣告、記法、巨集、do/match 降階 | `Init`/`Std` 100% 可解析 | XL |
+| lean0 v0.2.2（已完成） | Layout | `«»`、raw string、C 安全編碼、多行 let | 新語法測試與自舉全過 | L |
+| lean0 **v0.3**（下一版） | Syntax | 模組骨架、告示/記法覆蓋、oracle、往完整語法推進 | `--parse` 吃多數 `Init` | XL |
 | lean0 v0.4 | Elab | 依值型別、metavariable、kernel、instance | `Init` 非 tactic 部分可 elaborate | XL |
 | lean0 v0.5 | Runtime | 新 IR、C backend、RC、大數、UTF-8 | `#eval` 語料與真 Lean 一致 | XL |
 | lean0 v0.6 | Tactic | `by`、simp/rw、終止檢查、deriving | core 定理可被檢查 | XL |
@@ -84,8 +85,8 @@ v0.2.1 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
 高度不確定）。lean0 與 lake0 可部分並行：lake0 v0.1/v0.2 不依賴 lean0 的
 elaborator，可以先動工。
 
-版本編號：lean0 v0.2.1 已發佈，下一個版本是 **v0.2.2**；之後的大型里程碑以
-v0.3、v0.4…標示。lake0 獨立編號，從 v0.1 起算，可與 lean0 並行開發。
+版本編號：lean0 v0.2.2 已發佈，下一個版本是 **v0.3**；之後的大型里程碑以
+v0.4、v0.5…標示。lake0 獨立編號，從 v0.1 起算，可與 lean0 並行開發。
 
 ---
 
@@ -106,16 +107,18 @@ v0.3、v0.4…標示。lake0 獨立編號，從 v0.1 起算，可與 lean0 並�
 **尚未完成（移到 v0.2.2）**：真正的 offside/layout、模組拆分、`«»`、
 raw string、字串插值、科學記號、Oracle harness。
 
-### v0.2.2 — 佈局、模組與字面量收尾（下一版）
+### v0.2.2 — 字面量收尾與 C 安全編碼（已完成）
 
-- 以真正的 offside rule 取代目前「只在 do 區塊生效」的欄位邏輯，覆蓋
-  `let`、`match`、`where`、`do` 的續行。
-- `import`/`namespace`/`open ... in`/`export` 的模組骨架與名稱解析。
-- `«»` 轉義識別字、raw string `r#"..."#`、字串插值 `s!"..."`、科學記號、
-  `\xHH`/`\uHHHH`。
-- 將任意符號序列 token 化，為自訂記法鋪路。
-- **Oracle harness**：真 Lean 端 dump 正規化 AST，與 lean0 逐節點比對。
-- 驗收：`tests/` 全過、自舉不動點；`--parse` 可吃 `Init` 的多數檔案。
+**實際交付**：
+
+- `«...»` 轉義識別字（可含空白與符號）。
+- raw string `r"..."` 與 `r#"..."#`。
+- `mangle` 改為 C 安全：非 `[A-Za-z0-9_]` 的位元組編成 `_xHH`，修正跨字元切片。
+- 驗證多行 `let` 佈局（無需 `;`）與 `do`/`match` 續行。
+- 新測試：`tests/raw_strings.lean`（53）、`tests/layout_let.lean`（9）。
+
+**尚未完成（移到 v0.3+）**：模組拆分、完整 offside、字串插值、`\xHH`/
+`\uHHHH`、科學記號、Oracle harness。
 
 ### v0.3 — 完整語法：宣告、記法、巨集
 
@@ -371,8 +374,9 @@ doc/
 
 | 階段 | 指標 | 門檻 |
 |---|---|---|
-| v0.2.2 | `Init`/`Std` parse 成功率 | 100% / ≥99% |
-| v0.3 | `Init`/`Std` parse 成功率 | 100% / 100% |
+| v0.2.2 | `tests/` 與自舉不動點 | 全過（已完成） |
+| v0.3 | `Init`/`Std` parse 成功率 | 100% / ≥99% |
+| v0.3+ | `Init`/`Std` parse 成功率 | 100% / 100% |
 | v0.4 | `Init` 非 tactic elaboration | ≥95%（v0.6 達 100%） |
 | v0.6 | `Init` elaboration 與定理檢查 | 100% |
 | v1.0 | 自舉與 `Init` 測試 | 全過 |

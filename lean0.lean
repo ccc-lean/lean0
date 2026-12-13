@@ -175,6 +175,7 @@ def isDigit (b : Nat) : Bool := !(b < 48) && (b < 58)
 -- 高字节（UTF-8）视为标识符的一部分，让 Unicode 标识符可以被词法扫描。
 def isIdStart (b : Nat) : Bool := isLower b || isUpper b || natEq b 95 || !(b < 128)
 def isIdChar (b : Nat) : Bool := isIdStart b || isDigit b || natEq b 39
+def isSafeC (b : Nat) : Bool := isLower b || isUpper b || isDigit b || natEq b 95
 def isSpace (b : Nat) : Bool := natEq b 32 || natEq b 10 || natEq b 9 || natEq b 13
 
 def isTwoSym (s : String) : Bool :=
@@ -426,6 +427,48 @@ def unicodeTok (src : String) (pos : Nat) : TP :=
   else if cp2 src pos == 52923 then TP.mk (Tok.id "fun") (pos + 2)
   else TP.mk (Tok.id (strSub src pos (scanIdent src pos))) (scanIdent src pos)
 
+-- «...» 轉義識別字：內容可以包含空白與符號。
+partial def guillemetEnd (src : String) (pos : Nat) : Nat :=
+  if pos + 1 < strLen src then
+    (if cp2 src pos == 49851 then pos else guillemetEnd src (pos + 1))
+  else strLen src
+
+def guillemetTok (src : String) (pos : Nat) : SP :=
+  SP.mk (strSub src (pos + 2) (guillemetEnd src (pos + 2))) (guillemetEnd src (pos + 2) + 2)
+
+-- 原始字串：r"..." 或 r#"..."#（可有多個 #）。內容不處理反斜線轉義。
+structure RP where
+  ok : Bool
+  sv : String
+  np : Nat
+  deriving Inhabited
+
+partial def hashesAt (src : String) (pos : Nat) (k : Nat) : Bool :=
+  if natEq k 0 then true
+  else if natEq (strByte src pos) 35 then hashesAt src (pos + 1) (k - 1)
+  else false
+
+partial def rawEnd (src : String) (pos : Nat) (k : Nat) : Nat :=
+  if pos < strLen src then
+    (if natEq (strByte src pos) 34 && hashesAt src (pos + 1) k then pos
+     else rawEnd src (pos + 1) k)
+  else strLen src
+
+partial def countHashes (src : String) (pos : Nat) : Nat :=
+  if natEq (strByte src pos) 35 then countHashes src (pos + 1) else pos
+
+def rawHashed (src : String) (hs : Nat) (pos : Nat) : RP :=
+  if natEq (strByte src hs) 34 then
+    (let k := hs - (pos + 1);
+     RP.mk true (strSub src (hs + 1) (rawEnd src (hs + 1) k)) (rawEnd src (hs + 1) k + k + 1))
+  else RP.mk false "" pos
+
+def rawTry (src : String) (pos : Nat) : RP :=
+  if natEq (strByte src (pos + 1)) 34 then
+    RP.mk true (strSub src (pos + 2) (rawEnd src (pos + 2) 0)) (rawEnd src (pos + 2) 0 + 1)
+  else if natEq (strByte src (pos + 1)) 35 then rawHashed src (countHashes src (pos + 1)) pos
+  else RP.mk false "" pos
+
 def charCode (src : String) (pos : Nat) : Nat :=
   if natEq (strByte src (pos + 1)) 92 then
     (if natEq (strByte src (pos + 2)) 110 then 10 else if natEq (strByte src (pos + 2)) 116 then 9 else strByte src (pos + 2))
@@ -437,12 +480,18 @@ def charEnd (src : String) (pos : Nat) : Nat :=
 -- 单个自递归函数：所有分支都是对自身的尾调用，便于解释器与 C 编译器优化
 partial def lexAt (src : String) (pos : Nat) (acc : TL) : TL :=
   if !(pos < strLen src) then revTL (TL.cons Tok.eof 0 acc) TL.nil
+  else if cp2 src pos == 49835 then (match guillemetTok src pos with
+    | SP.mk s p => lexAt src p (pushT src pos (Tok.id s) acc))
   else if !(strByte src pos < 128) then (match unicodeTok src pos with
     | TP.mk tk np => lexAt src np (pushT src pos tk acc))
   else if isSpace (strByte src pos) then lexAt src (pos + 1) acc
   else if natEq (strByte src pos) 45 && natEq (strByte src (pos + 1)) 45 then lexAt src (skipLine src pos) acc
   else if natEq (strByte src pos) 47 && natEq (strByte src (pos + 1)) 45 then lexAt src (skipBlock src (pos + 2)) acc
   else if natEq (strByte src pos) 39 then lexAt src (charEnd src pos) (pushT src pos (Tok.num (charCode src pos)) acc)
+  else if natEq (strByte src pos) 114 && (natEq (strByte src (pos + 1)) 34 || natEq (strByte src (pos + 1)) 35) then
+    (match rawTry src pos with
+    | RP.mk ok s p => if ok then lexAt src p (pushT src pos (Tok.str s) acc)
+      else lexAt src (scanIdent src pos) (pushT src pos (Tok.id (strSub src pos (scanIdent src pos))) acc))
   else if isIdStart (strByte src pos) then lexAt src (scanIdent src pos) (pushT src pos (Tok.id (strSub src pos (scanIdent src pos))) acc)
   else if isDigit (strByte src pos) then (match scanNumber src pos with
     | NP.mk v p => lexAt src p (pushT src pos (Tok.num v) acc))
@@ -1122,7 +1171,7 @@ partial def hex2 (b : Nat) : String := hexDigit (b / 16) ++ hexDigit (b % 16)
 partial def mangleFrom (s : String) (i : Nat) : String :=
   if i < strLen s then
     (if natEq (strByte s i) 46 then "_"
-     else if strByte s i < 128 then strSub s i (i + 1)
+     else if isSafeC (strByte s i) then strSub s i (i + 1)
      else "_x" ++ hex2 (strByte s i))
     ++ mangleFrom s (i + 1)
   else ""
