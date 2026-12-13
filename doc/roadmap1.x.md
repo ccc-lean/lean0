@@ -48,7 +48,7 @@
 | lean0 v1.7（已完成） | Perf | 效能門檻與生成碼最佳化 | strConcat O(N) 拼接 + bench 門檻 | M |
 | lake0 v0.2（已完成） | Build II | 依賴/快取/test | path 依賴、增量建置、`lake0 test` | M |
 | lean0 v1.9（已完成） | RC | 盤點與凍結 | 覆蓋矩陣、文件同步、v1.9.x 凍結 | S |
-| lean0 v2.0+ | Research | 研究級功能 | （見 `doc/roadmap.md`） | XL |
+| lean0 v2.0+ | Research | 研究級功能 | （見 `doc/roadmap2.x.md`） | XL |
 
 排序理由：模組化（v1.1–v1.2）解鎖中大型程式與語料測試，先於 runtime
 強化；診斷（v1.3）在模組化後立即受益（多檔錯誤定位）；大數（v1.4）與
@@ -303,6 +303,6 @@
 
 ## 7. 非目標（v1.x 範圍外）
 
-- 依值型別、elaborator、tactic（v2.0+，見 `doc/roadmap.md`）。
+- 依值型別、elaborator、tactic（v2.0+，見 `doc/roadmap2.x.md`）。
 - 多執行緒、`Task` 語意；Windows 原生支援。
 - 與真 Lean 位元級 ABI 相容；olean0 二進位格式（分檔編譯落地後再議）。

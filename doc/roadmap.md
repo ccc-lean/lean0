@@ -109,8 +109,8 @@ elaborator，可以先動工。
 
 版本編號：lean0 v1.0 已發佈（穩定發佈、版本凍結）。後續工程強化
 （模組系統、診斷、大數、記憶體、lake0 v0.2 等）規劃於
-**`doc/roadmap1.x.md`**（v1.1–v1.9）；研究級工程（依值型別 elaborator、
-新 runtime、tactic、完整 `Init`）列為 v2.0+ 長期目標。
+**`doc/roadmap1.x.md`**（v1.1–v1.9，已完成）；研究級工程（依值型別 elaborator、
+新 runtime、tactic、完整 `Init`）規劃於 **`doc/roadmap2.x.md`**（v2.0+）。
 
 ### 通往 v1.0 的修正計畫（2026-12 修訂）
 
