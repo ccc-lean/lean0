@@ -99,6 +99,14 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## 文件與範例
+
+- `doc/lang.md`：子集語言參考（詞法、宣告、運算式、prelude、限制）。
+- `examples/`：`fizzbuzz.lean`（do/for/字串）、`bst.lean`（inductive/match/高階函式）、`fib.lean`（遞迴）。執行方式：
+  ```sh
+  ./build/stage2 examples/bst.lean > /tmp/bst.c && cc -w /tmp/bst.c -o /tmp/bst && /tmp/bst
+  ```
+
 ## CI
 
 - `tools/ci.sh`：本地 CI——完整自舉（預設 `FULL=1` 與真 Lean 差異比對，`--fast` 用黃金檔）+ lake0 範例建置 + 基準可跑性檢查。
