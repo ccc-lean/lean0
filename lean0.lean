@@ -464,8 +464,11 @@ partial def allBlankTo (src : String) (i : Nat) (stop : Nat) : Bool :=
 partial def layoutPos (src : String) (pos : Nat) : Nat :=
   (pos - lineStartOf src pos) * 2 + (if allBlankTo src (lineStartOf src pos) pos then 1 else 0)
 
-partial def pushT (src : String) (pos : Nat) (t : Tok) (acc : TL) : TL :=
-  TL.cons t (layoutPos src pos) acc
+partial def countNL (src : String) (a : Nat) (b : Nat) : Nat :=
+  if a < b then (if natEq (strByte src a) 10 then countNL src (a + 1) b + 1 else countNL src (a + 1) b) else 0
+
+partial def pushT (src : String) (pos : Nat) (line : Nat) (t : Tok) (acc : TL) : TL :=
+  TL.cons t (line * 1048576 + layoutPos src pos) acc
 
 partial def revTL (l : TL) (acc : TL) : TL :=
   match l with
@@ -562,32 +565,33 @@ partial def interpEnd (src : String) (pos : Nat) : Nat :=
 def interpScan (src : String) (pos : Nat) : SP :=
   SP.mk (strSub src (pos + 3) (interpEnd src (pos + 3))) (interpEnd src (pos + 3) + 1)
 
-partial def lexAt (src : String) (pos : Nat) (acc : TL) : TL :=
+partial def lexAt (src : String) (pos : Nat) (line : Nat) (acc : TL) : TL :=
   if !(pos < strLen src) then revTL (TL.cons Tok.eof 0 acc) TL.nil
   else if cp2 src pos == 49835 then (match guillemetTok src pos with
-    | SP.mk s p => lexAt src p (pushT src pos (Tok.id s) acc))
+    | SP.mk s p => lexAt src p (line + countNL src pos p) (pushT src pos line (Tok.id s) acc))
   else if !(strByte src pos < 128) then (match unicodeTok src pos with
-    | TP.mk tk np => lexAt src np (pushT src pos tk acc))
-  else if isSpace (strByte src pos) then lexAt src (pos + 1) acc
-  else if natEq (strByte src pos) 45 && natEq (strByte src (pos + 1)) 45 then lexAt src (skipLine src pos) acc
-  else if natEq (strByte src pos) 47 && natEq (strByte src (pos + 1)) 45 then lexAt src (skipBlock src (pos + 2)) acc
-  else if natEq (strByte src pos) 39 then lexAt src (charEnd src pos) (pushT src pos (Tok.num (charCode src pos)) acc)
+    | TP.mk tk np => lexAt src np (line + countNL src pos np) (pushT src pos line tk acc))
+  else if natEq (strByte src pos) 10 then lexAt src (pos + 1) (line + 1) acc
+  else if isSpace (strByte src pos) then lexAt src (pos + 1) line acc
+  else if natEq (strByte src pos) 45 && natEq (strByte src (pos + 1)) 45 then lexAt src (skipLine src pos) (line + countNL src pos (skipLine src pos)) acc
+  else if natEq (strByte src pos) 47 && natEq (strByte src (pos + 1)) 45 then lexAt src (skipBlock src (pos + 2)) (line + countNL src pos (skipBlock src (pos + 2))) acc
+  else if natEq (strByte src pos) 39 then lexAt src (charEnd src pos) (line + countNL src pos (charEnd src pos)) (pushT src pos line (Tok.num (charCode src pos)) acc)
   else if natEq (strByte src pos) 114 && (natEq (strByte src (pos + 1)) 34 || natEq (strByte src (pos + 1)) 35) then
     (match rawTry src pos with
-    | RP.mk ok s p => if ok then lexAt src p (pushT src pos (Tok.str s) acc)
-      else lexAt src (scanIdent src pos) (pushT src pos (Tok.id (strSub src pos (scanIdent src pos))) acc))
+    | RP.mk ok s p => if ok then lexAt src p (line + countNL src pos p) (pushT src pos line (Tok.str s) acc)
+      else lexAt src (scanIdent src pos) (line + countNL src pos (scanIdent src pos)) (pushT src pos line (Tok.id (strSub src pos (scanIdent src pos))) acc))
   else if natEq (strByte src pos) 115 && natEq (strByte src (pos + 1)) 33 && natEq (strByte src (pos + 2)) 34 then
     (match interpScan src pos with
-    | SP.mk raw np => lexAt src np (pushT src pos (Tok.id ("s!" ++ raw)) acc))
-  else if isIdStart (strByte src pos) then lexAt src (scanIdent src pos) (pushT src pos (Tok.id (strSub src pos (scanIdent src pos))) acc)
+    | SP.mk raw np => lexAt src np (line + countNL src pos np) (pushT src pos line (Tok.id ("s!" ++ raw)) acc))
+  else if isIdStart (strByte src pos) then lexAt src (scanIdent src pos) (line + countNL src pos (scanIdent src pos)) (pushT src pos line (Tok.id (strSub src pos (scanIdent src pos))) acc)
   else if isDigit (strByte src pos) then (match scanNumber src pos with
-    | NP.mk v p => lexAt src p (pushT src pos (Tok.num v) acc))
+    | NP.mk v p => lexAt src p (line + countNL src pos p) (pushT src pos line (Tok.num v) acc))
   else if natEq (strByte src pos) 34 then (match strBody src (pos + 1) "" with
-    | SP.mk s p => lexAt src p (pushT src pos (Tok.str s) acc))
+    | SP.mk s p => lexAt src p (line + countNL src pos p) (pushT src pos line (Tok.str s) acc))
   else (match symTok src pos with
-    | TP.mk tk np => lexAt src np (pushT src pos tk acc))
+    | TP.mk tk np => lexAt src np (line + countNL src pos np) (pushT src pos line tk acc))
 
-def lexFrom (src : String) (pos : Nat) : TL := lexAt src pos TL.nil
+def lexFrom (src : String) (pos : Nat) : TL := lexAt src pos 0 TL.nil
 
 -- ============ 3b. 类型语法分析 ============
 
@@ -1142,7 +1146,12 @@ partial def parseStmtExp (p : PE) : StOne :=
 partial def posCol (ts : TL) : Nat :=
   match ts with
   | TL.nil => 0
-  | TL.cons _ p _ => p / 2
+  | TL.cons _ p _ => (p % 1048576) / 2
+
+partial def posLine (ts : TL) : Nat :=
+  match ts with
+  | TL.nil => 0
+  | TL.cons _ p _ => p / 1048576
 
 partial def posFirst (ts : TL) : Bool :=
   match ts with
@@ -1173,7 +1182,7 @@ partial def splitGo (ts : TL) (bc : Nat) (acc : TL) : SplitT :=
   match ts with
   | TL.nil => SplitT.mk (revTL acc (TL.cons Tok.eof 0 TL.nil)) TL.nil
   | TL.cons t p r => if isEof t then SplitT.mk (revTL acc (TL.cons Tok.eof 0 TL.nil)) ts
-    else if (match acc with | TL.nil => false | TL.cons _ _ _ => true) && natEq (p % 2) 1 && p / 2 <= bc
+    else if (match acc with | TL.nil => false | TL.cons _ _ _ => true) && natEq (p % 2) 1 && (p % 1048576) / 2 <= bc
       then SplitT.mk (revTL acc (TL.cons Tok.eof 0 TL.nil)) ts
       else splitGo r bc (TL.cons t p acc)
 
@@ -1575,15 +1584,28 @@ mutual
 partial def parseProgram (ts : TL) : DL :=
   match ts with
   | TL.nil => DL.cons Decl.errD DL.nil
-  | TL.cons t _ _ => if isEof t then DL.nil else parseProgramDR (parseDecl ts)
+  | TL.cons t _ _ =>
+    if isEof t then DL.nil
+    else
+      (match parseDecl ts with
+      | DR.mk d r =>
+        (match d with
+        | Decl.errD => DL.cons (Decl.localD ("#err:" ++ natToStr (posLine ts))) DL.nil
+        | _ => parseProgramDR (DR.mk d r)))
 
 partial def parseProgramDR (p : DR) : DL :=
   match p with
   | DR.mk d r =>
-    if isKw (tokOf r) "where" then
-      (match parseWhereBlock (restOf r) with
-      | WDR.mk wd r2 => appendDL wd (DL.cons d (parseProgram r2)))
-    else DL.cons d (parseProgram r)
+    (match r with
+    | TL.nil =>
+      (match d with
+      | Decl.skipD => DL.nil
+      | _ => DL.cons (Decl.localD "#err:?") DL.nil)
+    | _ =>
+      (if isKw (tokOf r) "where" then
+        (match parseWhereBlock (restOf r) with
+        | WDR.mk wd r2 => appendDL wd (DL.cons d (parseProgram r2)))
+       else DL.cons d (parseProgram r)))
 end
 
 -- ============ 6. 代码生成：查找与字符串工具 ============
@@ -3397,10 +3419,24 @@ partial def hasErrD (ds : DL) : Bool :=
   | DL.nil => false
   | DL.cons d r => (match d with
     | Decl.errD => true
+    | Decl.localD v => isMk v "#err:"
     | _ => hasErrD r)
 
+partial def firstErrLine (ds : DL) : String :=
+  match ds with
+  | DL.nil => ""
+  | DL.cons d r =>
+    (match d with
+    | Decl.localD v => if isMk v "#err:" then mkArg v "#err:" else firstErrLine r
+    | _ => firstErrLine r)
+
 def compileDL (ds0 : DL) : String :=
-  if hasErrD ds0 then "#error syntax error\n"
+  if hasErrD ds0 then
+    (let l := firstErrLine ds0;
+     if strEq l "" || strEq l "?" then "#error syntax error\n"
+     else
+       (let off := countNL preludeSrc 0 (strLen preludeSrc);
+        "#error syntax error (行 " ++ natToStr (strToNat l 0 0 - off + 1) ++ ")\n"))
   else if strEq (mutProgErr ds0) "" then compileExp (desugarProg (expandAll (resolveNs ds0)))
   else "#error " ++ mutProgErr ds0 ++ "\n"
 
@@ -3462,7 +3498,7 @@ def usageMsg : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v1.2"
+    IO.println "lean0 v1.3"
     return 0
   if args.contains "--help" then
     IO.println usageMsg

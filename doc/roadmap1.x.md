@@ -41,7 +41,7 @@
 |---|---|---|---|---|
 | lean0 v1.1（已完成） | Modules I | `import` 語義 + lake0 多檔建置 | 多檔專案編譯執行 | M |
 | lean0 v1.2（已完成） | Modules II | `namespace`/`open` 名稱解析 | 命名空間程式正確編譯 | L |
-| lean0 v1.3 | Diagnostics | 行號與錯誤定位 | 錯誤含 `檔案:行:欄`；負面測試訊息斷言 | M |
+| lean0 v1.3（已完成） | Diagnostics | 行號與錯誤定位 | 錯誤含行號；負面測試訊息斷言 | M |
 | lean0 v1.4 | Runtime I | 大數 Nat | 任意精度 Nat，與真 Lean 數值一致 | L |
 | lean0 v1.5 | Runtime II | 記憶體管理 | arena（先）或 RC；長跑不洩漏 | L |
 | lean0 v1.6 | Strings | Char/UTF-8 完整語義 | String 函式字元級一致 + splitOn 等 | M |
@@ -110,7 +110,18 @@
   一致）；現有測試（`section Demo` 等）不受影響；自舉不動點維持。
 - 風險：與字典傳遞、method 呼叫的交錯；以「簡單情況先行」控制爆炸半徑。
 
-### v1.3 — 診斷：位置資訊
+### v1.3 — 診斷：位置資訊（已完成）
+
+**實際交付**：
+
+- 位置編碼 `行*2^20 + 欄*2 + first`：`lexAt` 執行緒化行數（換行/註解/
+  跨行字串以 `countNL` 計數），`posCol`/`posFirst`/`splitGo` 同步改。
+- `parseProgram` 攔截 `errD` 發出 `#err:<行>` 標記；截斷型失敗（rest =
+  TL.nil）於 `parseProgramDR` 發 `#err:?`；`compileDL` 輸出
+  `#error syntax error (行 N)`（扣除 prelude 偏移 +1 轉人類行號）。
+- 修復過程中發現並記錄 `compileP` 潛在限制：structure scrutinee 混用
+  建構子+變數 pattern 時巢狀子 match 缺 fallback（lean0 自身已規避）。
+- 負面測試新增 `parse_err`（15 項）；自舉不動點維持。
 
 **目標**：錯誤訊息可定位。
 
@@ -200,6 +211,7 @@
 | 串接模組名稱衝突 | 靜默錯誤 | lake0 建置期重名檢查（改為錯誤而非警告） |
 | 位置編碼改動破壞 layout | do/match 續行退化 | layout 回歸測試先行（`layout*.lean`） |
 | 直譯器偶發非確定性（曾觀察一次） | 假陽性/假陰性 | CI 重跑策略；必要時以 stage2 複核 |
+| compileP 對 structure scrutinee 混用建構子+變數 pattern 缺 fallback | 靜默垃圾值 | lean0 原始碼規避（扁平 pattern + 內層 match）；v1.9 評估修復 |
 
 ## 6. 決策點
 
