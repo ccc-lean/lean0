@@ -99,6 +99,16 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## lake0：最小建置工具（v0.5.0 起）
+
+`tools/lake0` 是 lean0 專案的最小建置工具（`lake` 的子集近似）：
+
+- `lake0 new <name>`：建立 `lakefile.toml` 与 `src/Main.lean` 骨架。
+- `lake0 build`：读取 `lakefile.toml`（字段 `name`、`src`、`main`），用 lean0 自举产生的原生编译器 `build/stage2` 把主檔编译到 `build/<name>.c`，再用 `cc -O2` 链接为 `build/<name>`。
+- `lake0 run`：build 后执行；`lake0 clean`：清除 `build/`。
+- 範例见 `examples/demo`（`cd examples/demo && ../../tools/lake0 run`）。
+- 編譯器位置可用 `LEAN0_HOME` 指定（預設以腳本位置推算，需先 `./bootstrap.sh`）。
+
 ## 编译速度
 
 - 原生编译器（stage2）编译 fib：约 6 毫秒；编译 lean0 自身：约 0.5 秒。

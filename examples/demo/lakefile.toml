@@ -1,0 +1,3 @@
+name = "demo"
+src = "src"
+main = "Main.lean"

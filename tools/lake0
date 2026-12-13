@@ -1,0 +1,70 @@
+#!/bin/bash
+# lake0 v0.1 —— lean0 專案的最小建置工具
+# 用法：
+#   lake0 new <name>   建立 lakefile.toml 與 src/Main.lean 骨架
+#   lake0 build        編譯專案（lakefile.toml + src/）→ build/<name> 執行檔
+#   lake0 run          build 後執行
+#   lake0 clean        清除 build/
+#
+# lakefile.toml 欄位：name、src（原始碼目錄，預設 src）、main（主檔，預設 Main.lean）
+# 編譯器：使用 $LEAN0_HOME/build/stage2（lean0 自舉產生的原生編譯器），
+#         LEAN0_HOME 未設定時以本腳本位置往上推算。
+set -eu
+
+SELF="$(readlink -f "$0" 2>/dev/null || echo "$0")"
+LEAN0_HOME="${LEAN0_HOME:-$(cd "$(dirname "$SELF")/.." && pwd)}"
+COMPILER="$LEAN0_HOME/build/stage2"
+
+die() { echo "lake0: $*" >&2; exit 1; }
+
+toml_get() { # toml_get <key> <file> <default>
+  local v
+  v=$(grep -E "^[[:space:]]*$1[[:space:]]*=" "$2" 2>/dev/null | head -1 | sed -E "s/^[^=]*=[[:space:]]*\"?([^\"#]*)\"?.*/\1/" | tr -d '[:space:]') || true
+  if [ -z "$v" ]; then echo "$3"; else echo "$v"; fi
+}
+
+cmd="${1:-help}"
+case "$cmd" in
+  new)
+    target="${2:?lake0 new <name>}"
+    name=$(basename "$target")
+    mkdir -p "$target/src"
+    cat > "$target/lakefile.toml" <<TOML
+name = "$name"
+src = "src"
+main = "Main.lean"
+TOML
+    cat > "$target/src/Main.lean" <<'LEAN'
+def greet (n : Nat) : Nat := n * 2
+
+def main : IO Unit := do
+  IO.println s!"hello, {greet 21}!"
+LEAN
+    echo "lake0: 已建立 $target/"
+    ;;
+  build)
+    [ -f lakefile.toml ] || die "找不到 lakefile.toml"
+    [ -x "$COMPILER" ] || die "找不到編譯器 $COMPILER（請先在 lean0 執行 ./bootstrap.sh，或設 LEAN0_HOME）"
+    name=$(toml_get name lakefile.toml "proj")
+    srcdir=$(toml_get src lakefile.toml "src")
+    mainf=$(toml_get main lakefile.toml "Main.lean")
+    [ -f "$srcdir/$mainf" ] || die "找不到原始碼 $srcdir/$mainf"
+    mkdir -p build
+    echo "lake0: 編譯 $srcdir/$mainf → build/$name.c"
+    "$COMPILER" "$srcdir/$mainf" > "build/$name.c"
+    cc -O2 -w "build/$name.c" -o "build/$name"
+    echo "lake0: 建置完成 build/$name"
+    ;;
+  run)
+    "$0" build > /dev/null
+    name=$(toml_get name lakefile.toml "proj")
+    exec "build/$name"
+    ;;
+  clean)
+    rm -rf build
+    echo "lake0: 已清除 build/"
+    ;;
+  help|*)
+    sed -n '2,10p' "$SELF" | sed 's/^# \{0,1\}//'
+    ;;
+esac
