@@ -1,0 +1,419 @@
+# lean0 / lake0 發展藍圖
+
+本文件規劃 lean0 從目前的 v0.2.1（下一個版本為 v0.3）走到「支援完整 Lean 4
+語法」，再以 lake0 建置 Lean 標準函式庫（`Init`、`Std`）的路線。內容包含
+版本目標、主要工作、驗收標準、跨版本基礎工程、測試策略與風險。
+
+> 北極星（Definition of Done）
+>
+> 1. `lean0` 能解析並 elaboration 完整的 Lean 4 語言（以某一固定 Lean 版本為基準）。
+> 2. `lean0` 能用自己編譯自己，三階段自舉得到逐位元相同的不動點。
+> 3. `lake0` 能從零建置一份 Lean 標準函式庫 fork，並通過其測試。
+> 4. 上述結果都能在 CI 重現，且與真正的 Lean 做差異測試（differential testing）。
+
+---
+
+## 1. 現況（v0.2.1）
+
+已發佈的版本：
+
+| 版本 | 內容 |
+|---|---|
+| v0.1 | 784 行的最小自舉編譯器：基本宣告、表達式、`match`，型別只用來跳過 |
+| v0.2 | 2,525 行；加入型別檢查、型別類、lambda/閉包、純 do、IO do、`for`/`while`/`mut`、字典傳遞，測試與負面測試成形 |
+| **v0.2.1（目前）** | 前端加固：嵌套註解、進位數字與底線、Unicode 識別字與運算子、更多轉義、宣告跳過、`--tokens`/`--parse` 診斷、Unicode 名稱的 C 編碼 |
+
+v0.2.1 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
+
+| 領域 | 現況 | 對應位置 |
+|---|---|---|
+| 詞法 | 手寫累加器 `lexAt`，只追蹤 do 區塊需要的欄位 | `lean0.lean:376` |
+| 語法 | Pratt 優先級爬升；部分宣告、部分表達式 | `lean0.lean:506` 起 |
+| 型別 | 統合 + HM 風格推導，主要用於型別錯誤偵測 | `lean0.lean:1215` |
+| 型別類 | 單參數、monomorphic 實例、字典傳遞（部分） | `lean0.lean:1730` |
+| do / 迴圈 | 純 do、IO do、`for`/`while`/`mut` 的降階 | `lean0.lean:1979` |
+| 閉包 | lambda lifting + 捕獲環境 | `lean0.lean:1101` |
+| 程式碼產生 | 全部值都是 `V = intptr_t`，字串/建構子靠啟發式區分 | `lean0.lean:2237` |
+| 執行時 | 極簡 C runtime，無 RC/GC、無大數 | `lean0.lean:2411` |
+| 自舉 | 真 Lean 當 stage0，三階段 `cmp` 不動點 | `bootstrap.sh` |
+
+**主要缺口**（由下而上依賴）：
+
+1. 沒有真正的模組系統與獨立編譯，無法處理多檔規模。
+2. 沒有完整 layout、Unicode、自訂記法、巨集與 `syntax`。
+3. 沒有依值型別（dependent types）、universe、metavariable 與真正的 elaboration。
+4. 沒有可信 kernel，因此證明與定理無法被檢查。
+5. 值表示法沒有型別標籤，無法支援大數、Float、Array、UTF-8 Char 等。
+6. 沒有 `.olean` 等環境序列化格式，套件與增量建置無從做起。
+
+---
+
+## 2. 指導原則
+
+1. **真 Lean 是 oracle。** 每個階段都用真正的 Lean 產生對照答案（parse tree、
+   `#check`、`#eval`、錯誤訊息），lean0 的輸出必須對得上。差異測試是一級公民。
+2. **分階段自舉。** 在 lean0 能完整編譯自己之前，允許真 Lean 當 stage0；
+   目標是在 v1.0 讓 stage0 變成可選，而不是一開始就硬碰循環依賴。
+3. **依賴順序：語法 -> elaboration -> kernel -> IR -> runtime -> stdlib。**
+   上一層沒過驗收，不推進下一層，避免在錯誤基礎上疊加。
+4. **每個階段都要有「唯讀模式」。** `--lex`、`--parse`、`--elab`、`--check`、
+   `--eval` 可獨立執行，方便大規模語料測試與除錯。
+5. **版本跟隨策略。** 固定一個 stage0 Lean 版本（目前 4.12.0），升級時以一個
+   minor 版本為單位並跑完整語料；不追 nightly。
+6. **可觀測與可重現。** bootstrap 與 lake0 建置都要能重現；快取要能清除重跑。
+
+---
+
+## 3. 版本總覽
+
+| 版本 | 代號 | 主題 | 關鍵交付 | 粗估 |
+|---|---|---|---|---|
+| lean0 v0.2.1（已完成） | Frontend | 詞法/Unicode/字面量/診斷 | 新語法測試全過 | L |
+| lean0 **v0.2.2**（下一版） | Layout | offside layout、模組骨架、字面量收尾、oracle | `--parse` 吃多數 `Init` | L |
+| lean0 v0.3 | Syntax | 完整宣告、記法、巨集、do/match 降階 | `Init`/`Std` 100% 可解析 | XL |
+| lean0 v0.4 | Elab | 依值型別、metavariable、kernel、instance | `Init` 非 tactic 部分可 elaborate | XL |
+| lean0 v0.5 | Runtime | 新 IR、C backend、RC、大數、UTF-8 | `#eval` 語料與真 Lean 一致 | XL |
+| lean0 v0.6 | Tactic | `by`、simp/rw、終止檢查、deriving | core 定理可被檢查 | XL |
+| lean0 v1.0 | Selfhost | 全自舉、建置並通過 `Init` | 三階段不動點、Init smoke 全過 | L |
+| lake0 v0.1 | Build | lakefile、目標模型、建置圖、快取 | `lake0 new/build/run` | M |
+| lake0 v0.2 | Deps | git/path 依賴、manifest、增量編譯 | 多套件專案正確重建 | L |
+| lake0 v0.3 | Packages | olean0、分開編譯、facet、pack/unpack | 套件可發佈與重用 | L |
+| lake0 v1.0 | Stdlib | 端到端建置 `Init`/`Std` | CI 從零建置成功 | L |
+
+時程僅供相對參考：S < 2 週、M 2–4 週、L 1–2 個月、XL 2–4 個月（單一全職開發者，
+高度不確定）。lean0 與 lake0 可部分並行：lake0 v0.1/v0.2 不依賴 lean0 的
+elaborator，可以先動工。
+
+版本編號：lean0 v0.2.1 已發佈，下一個版本是 **v0.2.2**；之後的大型里程碑以
+v0.3、v0.4…標示。lake0 獨立編號，從 v0.1 起算，可與 lean0 並行開發。
+
+---
+
+## 4. lean0 版本細節
+
+### v0.2.1 — 前端加固（已完成）
+
+**實際交付**：
+
+- 巢狀 `/- -/` 註解；`0x`/`0b`/`0o` 與 `_` 分隔的數字；`\r`、`\0` 轉義。
+- UTF-8 Unicode 識別字；`≤ ≥ ≠ ∧ ∨ ¬ λ ⇒` 映射到 ASCII。
+- Unicode 識別字在 C 端的 `_xHH` 編碼（含變數、參數、函式名）。
+- `import`/`theorem`/`abbrev`/`variable`/`attribute`/`noncomputable` 等
+  宣告的 parse-only 跳過。
+- 宿主診斷：`--version`、`--tokens`、`--parse`。
+- 新測試：`tests/lexer_features.lean`、`tests/unicode.lean`；自舉不動點維持。
+
+**尚未完成（移到 v0.2.2）**：真正的 offside/layout、模組拆分、`«»`、
+raw string、字串插值、科學記號、Oracle harness。
+
+### v0.2.2 — 佈局、模組與字面量收尾（下一版）
+
+- 以真正的 offside rule 取代目前「只在 do 區塊生效」的欄位邏輯，覆蓋
+  `let`、`match`、`where`、`do` 的續行。
+- `import`/`namespace`/`open ... in`/`export` 的模組骨架與名稱解析。
+- `«»` 轉義識別字、raw string `r#"..."#`、字串插值 `s!"..."`、科學記號、
+  `\xHH`/`\uHHHH`。
+- 將任意符號序列 token 化，為自訂記法鋪路。
+- **Oracle harness**：真 Lean 端 dump 正規化 AST，與 lean0 逐節點比對。
+- 驗收：`tests/` 全過、自舉不動點；`--parse` 可吃 `Init` 的多數檔案。
+
+### v0.3 — 完整語法：宣告、記法、巨集
+
+**目標**：語法面「完整 Lean 4」，parse 全部標準庫，並把語法糖降階到核心 AST。
+
+工作項目：
+
+- 全部宣告形式：`def`/`theorem`/`lemma`/`abbrev`/`opaque`/`example`/`axiom`/
+  `constant`/`instance`/`class`/`class abbrev`/`inductive`/`structure`/
+  `deriving`/`mutual`/`unsafe`/`partial`/`noncomputable`/`attribute`。
+- 全部 binder：顯式、隱式 `{α}`、instance `[C α]`、strict implicit `⦃⦄`、
+  具名引數、`@`、auto-bound implicit、`variable` 與 `section` 變數。
+- 結構語法：`{ x := e }`、`{ s with x := e }`、`⟨...⟩`、欄位記法 `.`、
+  projection、anonymous constructor。
+- `match` equation compiler：多參數、巢狀/或模式、`| pat =>`、`fun | pat =>`、
+  `where`、`let rec`、`let ... in`、`if let`。
+- 完整 `do`：`try/catch/finally`、`for`/`while`/`break`/`continue`、`let mut`、
+  `←`、`if let`，降階到核心 AST。
+- 記法系統：`infixl`/`infixr`/`prefix`/`postfix`、`notation`、scoped/local
+  notation、macro `macro_rules`/`syntax`（先做 syntax->parser、macro->AST 展開；
+  `elab` 與 tactic 留到 v0.6）。
+- 字串插值與 do/match 的降階管線，輸出與真 Lean 等價的核心 AST。
+- 依賴求值與名稱解析：hoisting、`where`、`mutual`、前置宣告。
+
+驗收：
+
+- `Init` 與 `Std` 全檔 100% 可 parse。
+- 在支援的巨集範圍內，展開後 AST 與真 Lean oracle 一致。
+- 既有測試與新增語法測試全過；`unit/neg` 擴充涵蓋語法層錯誤。
+
+### v0.4 — Elaboration 與核心型別理論
+
+**目標**：從「型別只用來跳過」進到真正依值型別的 elaboration 與可信 kernel。
+
+工作項目：
+
+- **Kernel**：`Sort`/`Const`/`App`/`Lam`/`Forall`/`Let`/`Lit`/`Proj`/`MData`；
+  universe（`0`、`succ`、`max`、`imax`、universe 參數）；inductive families 與
+  自動產生的 recursor；proof irrelevance；`Prop` 與 `Type` 區分。
+- **Environment**：宣告順序、依賴檢查、import 合併、名稱解析。
+- **Metavariable 與統合**：pattern unification、occurs check、延後解、
+  higher-order（Miller）片段、型別即值（defeq）與 reduction。
+- **Elaboration**：隱式引數插入、coercion、instance 合成（class hierarchy、
+  優先級、`outParam`、default instance）、section variable、auto-bound implicit。
+- 分離「elaborated AST」與「trusted kernel 表達式」；kernel 只信任少數建構子。
+- 基本指令：`#check`、`#print`、`#reduce`、`#eval`（先支援純函數）。
+- 錯誤訊息：位置、期望/實際型別、候選 instance。
+
+驗收：
+
+- `Init` 中所有非 tactic 宣告可 elaborate；`#check` 結果與真 Lean 一致（語料比對）。
+- 擴充 `unit/neg`：universe 違規、依值型別錯誤、instance 找不到等皆被拒絕。
+- kernel 的型別檢查可獨立執行（`--check`），且不依賴 C 端。
+
+### v0.5 — IR、執行時與 C backend
+
+**目標**：讓 lean0 產生的程式在語意與資料表示上接近真 Lean。
+
+工作項目：
+
+- **Typed IR 與降階**：核心 AST -> 中介 IR -> closure conversion / lambda
+  lifting；建構子佈局、direct call、tail call。
+- **值表示**：small int/指標 tagging；必要時 boxed/unboxed 特化。
+- **Runtime**：
+  - `Nat`/`Int` 大數（自製或捆綁 GMP/libtommath，需決定授權與靜態連結）。
+  - `UInt8/16/32/64`、`USize`、`Float`（IEEE 754）。
+  - `String`（UTF-8、codepoint 走訪）、`Char`（Unicode scalar）。
+  - `Array`、`ByteArray`、`Option`/`List` 等常用結構的最佳化表示。
+  - Reference counting，或先保守 RC 再加 cycle 處理；明確的記憶體模型文件。
+  - `IO`、`ST`；`Task`/threads 留待後續。
+- `@[extern]`、`@[implementedBy]`、C FFI 與 ABI 文件。
+- `olean0`：環境/宣告的序列化格式（供 lake0 與增量編譯使用）。
+- 可選：直譯器（方便 `#eval` 與除錯）。
+
+驗收：
+
+- `#eval` 語料（大數、UTF-8、陣列、字串操作）輸出與真 Lean 逐位元一致。
+- 以 ASan/UBSan 建置 runtime，`Init` smoke 無記憶體錯誤。
+- 效能預算：runtime 在常見 benchmark 上不超過真 Lean 的 3–10 倍；
+  編譯時間不超過真 Lean 的 5 倍（`Init` 規模）。
+- 所有舊測試與自舉仍通過。
+
+### v0.6 — 巨集、tactic 與終止檢查
+
+**目標**：把 `by`、常用 tactic、`deriving` 與終止檢查補齊，讓核心定理可被檢查。
+
+工作項目：
+
+- Tactic framework：`by` 區塊、syntax quotation、`macro_rules`、`elab`、
+  `termElab`、`TacticM` 的精簡版。
+- 常用 tactic：`intro`、`apply`、`exact`、`rfl`、`simp`（基礎 simp set）、
+  `rw`、`induction`、`cases`、`constructor`、`decide`、`native_decide`（trusted）。
+- `deriving` handler 以巨集實作（`BEq`、`Repr`、`Inhabited`、`Hashable`、
+  `DecidableEq` 等）。
+- 終止檢查：結構遞迴 + well-founded recursion、`termination_by`、
+  `decreasing_by`。
+- `mutual`/`where` 的 elaboration 與遞迴群處理。
+
+驗收：
+
+- `Init` 全數可 elaborate；一組 Lean core 定理（含歸納與 rewrite）通過 kernel。
+- 對已知錯誤證明能給出可理解的錯誤（不崩潰、不誤判）。
+- 差異測試：與真 Lean 的接受/拒絕結果一致（在支援的 tactic 範圍內）。
+
+### v1.0 — 自舉完成與 Init 建置
+
+**目標**：lean0 用自己的前端/elaborator 編譯自己，並通過標準庫子集。
+
+工作項目：
+
+- lean0 全原始碼（多模組）可由 lean0 自行編譯，移除對真 Lean stage0 的硬依賴
+  （保留為選用 oracle）。
+- 三階段自舉與不動點驗證；可重現建置腳本。
+- 以 lean0 建置 `Init` 並執行其測試；修正語意落差。
+- 發佈文件、版本標記、CI。
+
+驗收：
+
+- `./bootstrap.sh` 在不安裝真 Lean 的環境（或 `STAGE0=lean0`）可完成自舉。
+- stage1/2/3 的 C 輸出逐位元相同。
+- `Init` smoke tests 全過；`#eval` 與真 Lean 輸出一致。
+- 提供 `KNOWN_LIMITATIONS.md`，明確列出尚未支援的語意。
+
+---
+
+## 5. lake0 版本細節
+
+lake0 是 Lean 原生建置工具，目標是能建置標準庫與一般套件，並盡量與真 `lake`
+的 CLI/行為相容。
+
+### lake0 v0.1 — 建置工具骨架
+
+- CLI：`lake0 new`、`build`、`run`、`clean`、`env`、`--jobs`、`--verbose`。
+- `lakefile.toml`（優先）與 `lakefile.lean` DSL 的解析（先支援常用子集）。
+- 目標模型：`lean_lib`、`lean_exe`、`@[default_target]`。
+- 建置圖：模組依賴、topological 排序、平行建置、內容雜湊快取。
+- toolchain 選擇：`lean-toolchain` 解析與固定版本。
+- 與 lean0 driver 的介面：`lean0 --compile`、`--emit-c`、`--olean`。
+
+驗收：
+
+- `lake0 new hello && lake0 build && lake0 run` 全綠。
+- 單一 lib + exe 專案；修改一個模組只重建受影響者。
+- 快取清除後可完整重建；平行與序列結果一致。
+
+### lake0 v0.2 — 依賴與增量
+
+- `path`、`git` 依賴（含 branch/tag/rev）；`lake-manifest.json` 鎖定。
+- `lake0 update`、`lake0 build --no-cache`、facet 建置。
+- 獨立編譯：模組 -> `olean0`，跨套件 import。
+- `precompileModules`、`-o`、自訂 build script、hooks、`lake0 test`、
+  `lake0 check-build`。
+
+驗收：
+
+- 範例專案含兩個 path 依賴 + 一個 git 依賴，版本鎖定可重現。
+- 增量正確性：任意修改後重建結果與 clean build 相同（CI 隨機化測試）。
+
+### lake0 v0.3 — 套件與發佈
+
+- `olean0` 格式穩定化與版本檢查（拒絕不相容的環境）。
+- `lake0 pack`/`unpack`、套件快取、離線建置。
+- build facets、`lake0 env` 匯出環境變數給編輯器/工具。
+- 與真 `lake` 的 CLI 對照表與相容性測試套件。
+
+驗收：
+
+- 可發佈一個含 lib/exe、依賴與 script 的套件，並在乾淨機器離線重建。
+- 真 `lake` 的範例專案（選定集合）可在 lake0 上建置。
+
+### lake0 v1.0 — 端到端建置標準庫
+
+- 建置 Lean 標準庫 fork（`Init` 與 `Std` 的選定版本），包含 `--release` 與
+  測試目標。
+- 可重現建置、CI、建置時間與快取統計。
+- 版本升級流程（對齊 lean0 支援的 Lean 版本）。
+
+驗收：
+
+- CI 從零 clone + `lake0 build` 成功建置 `Init`/`Std` 並執行其測試。
+- 冷啟動與增量建置時間有基準與回歸監控。
+- 與真 `lake` 建置同一份原始碼的成品在行為上等價（測試通過率一致）。
+
+---
+
+## 6. 建議的專案結構（自 v0.2.1 起）
+
+單一 `lean0.lean`（2500+ 行）無法承載完整編譯器，需拆分。過渡期仍以真 Lean
+建置，直到 lean0 能處理多模組（v0.3/v1.0）。
+
+```
+src/
+  Lean0/
+    Basic/            -- 工具、字串、集合、錯誤
+    Syntax/
+      Token.lean
+      Lexer.lean      -- Unicode、layout
+      Parser.lean     -- 表達式/宣告
+      Notation.lean   -- infixl/r、notation
+      Macro.lean      -- syntax / macro_rules
+    Elab/
+      Meta.lean       -- metavariable、統合
+      Elab.lean       -- elaboration
+      Instance.lean   -- 型別類合成
+      Coercion.lean
+    Kernel/
+      Expr.lean
+      Env.lean
+      TypeCheck.lean  -- trusted kernel
+      Reduce.lean
+    IR/
+      Core.lean
+      Lower.lean
+      Closure.lean
+    Backend/
+      C.lean
+      Runtime/        -- C runtime 原始碼
+    CLI/
+      Main.lean
+lake0/
+  ...                 -- lake0 原始碼（可先用真 Lean 建置）
+stdlib/               -- 標準庫 fork（git submodule 或 vendor）
+tests/                -- 分層：syntax/、elab/、eval/、neg/、oracle/
+doc/
+```
+
+入口 `lean0.lean` 最終只是一個薄殼，負責呼叫 `Lean0.CLI.Main`。
+
+---
+
+## 7. 測試與驗證策略
+
+1. **差異測試（首要）**
+   - Oracle harness 以真 Lean 產生：正規化 AST、`#check` 型別、`#eval` 輸出、
+     錯誤類別。
+   - CI 分三層：`Init`（必過）、`Std`（必過）、Mathlib parse-only（延伸）。
+2. **分階段語料**
+   - `tests/syntax/`：parse 成功與 AST 比對。
+   - `tests/elab/`：`#check` 與型別錯誤比對。
+   - `tests/eval/`：程式輸出逐位元比對（含 IO、大數、UTF-8）。
+   - `tests/neg/`：必須被拒絕的程式，分成語法/型別/kernel 三類。
+3. **性質測試與 fuzz**
+   - 詞法/parser 隨機輸入不 crash。
+   - 語意 fuzz：隨機小程式，lean0 與真 Lean 的 `#eval` 一致。
+4. **自舉測試**
+   - 每個版本都維持三階段 `cmp` 不動點；v1.0 移除真 Lean stage0。
+5. **建置可重現性**
+   - 固定 toolchain、清除快取重跑、雜湊比對。
+6. **效能回歸**
+   - 建立 benchmark（編譯時間、執行時間、記憶體），每版記錄並設門檻。
+
+**「支援完整 Lean 語法」的量化門檻**：
+
+| 階段 | 指標 | 門檻 |
+|---|---|---|
+| v0.2.2 | `Init`/`Std` parse 成功率 | 100% / ≥99% |
+| v0.3 | `Init`/`Std` parse 成功率 | 100% / 100% |
+| v0.4 | `Init` 非 tactic elaboration | ≥95%（v0.6 達 100%） |
+| v0.6 | `Init` elaboration 與定理檢查 | 100% |
+| v1.0 | 自舉與 `Init` 測試 | 全過 |
+
+---
+
+## 8. 風險與對策
+
+| 風險 | 影響 | 對策 |
+|---|---|---|
+| 範圍爆炸（Lean 本體龐大） | 進度失控 | 嚴格的階段驗收；先 `Init` 再 `Std`；Mathlib 僅 parse-only |
+| 自舉循環依賴 | 卡住 | 允許真 Lean 長期當 stage0；v1.0 才要求移除 |
+| Kernel 正確性 | 證明不可信 | kernel 保持極小、可獨立測試；與真 Lean 交叉檢查 |
+| Tactic/`simp` 行為差異 | 差異測試失敗 | 差異測試涵蓋 tactic 範圍；必要時標記 `known-divergence` |
+| Unicode/記法/巨集 hygiene | 解析錯誤 | 大量語料 + fuzz；巨集展開與 oracle 比對 |
+| 記憶體管理（RC/GC） | 洩漏或崩潰 | 先保守 RC，ASan/UBSan；必要時加 cycle collector |
+| `olean0` 格式不穩 | 增量/套件失效 | 版本化格式 + 環境雜湊；不相容即重建 |
+| 標準庫版本漂移 | 無法對齊 | 固定 Lean 版本；stdlib 以 submodule 鎖定 |
+| 效能不佳 | 實用性低 | 每版 benchmark；先求正確再求最佳化 |
+
+---
+
+## 9. 待決策事項（需要專案擁有者拍板）
+
+1. **可信度**：kernel 是否要求「獨立可信」而不依賴真 Lean？若是，需要更嚴格
+   的 kernel 測試與審查流程。
+2. **後端**：只做 C，或同時規劃 LLVM/WASM？C 較易自舉，LLVM 效能較好。
+3. **標準庫來源**：fork 上游 `Init`/`Std` 當 submodule，或自行重寫相容子集？
+4. **目標 Lean 版本**：固定 4.12.0，或升級到某個較新的 LTS？升級會帶動語料更新。
+5. **`simp`/tactic 覆蓋範圍**：v1.0 只要求「能檢查 core 定理」，或要對齊常用
+   tactic 行為？後者工作量顯著增加。
+6. **大數實作**：自製或捆綁 GMP/libtommath（授權、靜態連結、跨平台）。
+7. **lake0 與真 lake 的相容層級**：CLI 相容、lakefile 相容，或僅行為等價？
+
+---
+
+## 10. 非目標（本藍圖範圍外）
+
+- Mathlib 全量編譯（僅以 parse-only 語料驗證語法）。
+- IDE/LSP、語言伺服器與編輯器整合。
+- 多執行緒 runtime、`Task` 的完整語意（可留待 v1.0 之後）。
+- 跨平台 Windows 原生支援（先以 macOS/Linux 為主）。
+- 與真 Lean 的位元級 ABI 相容（只要求行為等價與 C ABI 文件）。
+- 效能超越真 Lean（先以可接受倍率為目標）。

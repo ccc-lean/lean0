@@ -7,6 +7,14 @@
 
 依赖：Lean 4.12.0（`lean` 命令）与 C 编译器（`cc`，gcc/clang 均可）。不依赖 Mathlib。
 
+## v0.2.1 变更（前端加固）
+
+- 词法：块注释可嵌套；数字支持 `0x`、`0b`、`0o` 与 `_` 分隔；字符串新增 `\r`、`\0`。
+- Unicode：接受 Unicode 标识符（如 `αβ`），并把 `≤ ≥ ≠ ∧ ∨ ¬ λ ⇒` 映射到既有 ASCII 运算符。
+- 声明：顶层遇到 `import`、`theorem`、`lemma`、`example`、`abbrev`、`opaque`、`axiom`、`constant`、`variable`、`universe`、`set_option`、`attribute`、`export`、`noncomputable`、`unsafe` 时会跳过（parse-only）。
+- 诊断（仅 `lean --run` 宿主）：`--version`、`--tokens`、`--parse`。
+- 测试：新增 `tests/lexer_features.lean`（1060）与 `tests/unicode.lean`（12）。
+
 ## 编译速度
 
 - 原生编译器（stage2）编译 fib：约 2 毫秒；编译 lean0 自身：约 0.7 秒。
@@ -21,13 +29,21 @@
 | `lean0.lean` | 编译器（子集部分）+ Lean 专用宿主驱动 `main` |
 | `fib.lean` | 测试程序，斐波那契，结果 6765 |
 | `bootstrap.sh` | 一键自举与校验脚本 |
-| `tests/` | 测试程序：`shape.lean`（inductive + match，32）、`lang_features.lean`（let、比较与逻辑运算、块注释、section/属性/private，2287）、`lists_chars.lean`（List、Option、`::`、字符，165）、`closures.lean`（lambda、闭包、遮蔽，59）、`classes.lean`（类型类，35）、`donotation.lean`（纯 do，1018）、`layout.lean`（多行 do 与续行，1029）、`io_hello.lean`（IO 输出，逐字节比较）、`io_loops.lean`（for 与可变变量，逐字节比较）、`io_while.lean`（while 与多个可变变量）、`dict.lean`（带约束的多态函数，38）。
+| `tests/` | 测试程序：`shape.lean`（inductive + match，32）、`lang_features.lean`（let、比较与逻辑运算、块注释、section/属性/private，2287）、`lists_chars.lean`（List、Option、`::`、字符，165）、`closures.lean`（lambda、闭包、遮蔽，59）、`classes.lean`（类型类，35）、`donotation.lean`（纯 do，1018）、`layout.lean`（多行 do 与续行，1029）、`io_hello.lean`（IO 输出，逐字节比较）、`io_loops.lean`（for 与可变变量，逐字节比较）、`io_while.lean`（while 与多个可变变量）、`dict.lean`（带约束的多态函数，38）、`lexer_features.lean`（嵌套注释、进制字面量、Unicode 运算符，1060）、`unicode.lean`（Unicode 标识符，12）。
 | `unit/` | 类型解析与签名的查看工具；`unit/neg/` 是必须被拒绝的类型错误程序 |每个都会与真正的 Lean 结果比较 |
 
 运行：
 
 ```bash
 ./bootstrap.sh          # 约 7 秒，全部通过会输出 "全部通过"
+```
+
+诊断（仅解释执行模式）：
+
+```bash
+lean --run lean0.lean --version
+lean --run lean0.lean --tokens tests/fib.lean
+lean --run lean0.lean --parse tests/fib.lean
 ```
 
 ## 你指定的命令
@@ -109,9 +125,11 @@ cmp stage2.c stage3.c
 
 ## 子集语法
 
-- 声明：`inductive T where | C (x : A) ... deriving Inhabited`、`structure S where f : A ... deriving Inhabited`、`def f (a b : A) (c : B) : R := e`（多名字 binder、多 token 的类型都能跳过）、`partial def`、`mutual ... end`、`section`/`end`、`namespace`/`open`（只跳过）、`private`/`protected`、属性 `@[...]`、`#eval ...`（跳过）。
-- 注释：`-- 行注释` 与 `/- 块注释 -/`。
-- 表达式：Nat 与字符串字面量（支持 `\n \t \" \\`）、`true`/`false`（视为 1/0）、变量、函数调用（参数是原子表达式，复合表达式需要括号）、构造子 `T.C a b`、结构体字段 `x.f`、`if c then a else b`、`match e with | T.C x y => ... | _ => ...`、前缀 `!`。
+- 声明：`inductive T where | C (x : A) ... deriving Inhabited`、`structure S where f : A ... deriving Inhabited`、`def f (a b : A) (c : B) : R := e`（多名字 binder、多 token 的类型都能跳过）、`partial def`、`mutual ... end`、`section`/`end`、`namespace`/`open`（只跳过）、`private`/`protected`、属性 `@[...]`、`#eval ...`（跳过）。另外 `import`、`theorem`、`lemma`、`example`、`abbrev`、`opaque`、`axiom`、`constant`、`variable`、`universe`、`set_option`、`attribute`、`export`、`noncomputable`、`unsafe` 顶层也会跳过（parse-only）。
+- 注释：`-- 行注释` 与可嵌套的 `/- 块注释 -/`。
+- 标识符：ASCII 与 UTF-8 Unicode（如 `αβ`）；生成 C 时 Unicode 字节会编码成 `_xHH`。
+- 表达式：Nat（十进制、`0x`、`0b`、`0o`、`_` 分隔）与字符串字面量（支持 `\n \t \r \0 \" \\`）、`true`/`false`（视为 1/0）、变量、函数调用（参数是原子表达式，复合表达式需要括号）、构造子 `T.C a b`、结构体字段 `x.f`、`if c then a else b`、`match e with | T.C x y => ... | _ => ...`、前缀 `!`。
+- Unicode 运算符：`≤ ≥ ≠ ∧ ∨ ¬ λ ⇒` 会映射成 `<= >= != && || ! fun =>`。
 - `let x := v; body`：必须用 `;` 分隔（不支持依靠换行的布局），可以嵌套。`let x := x + 1; ...` 的右侧指向外层的 `x`，与 Lean 一致。
 - 二元运算符（优先级从低到高）：`||`、`&&`、`== != < > <= >=`、`++ + -`、`* / %`。`== != <` 等在 C 中直接比较数值（适用于 Nat 与 Bool），字符串比较请用内建的 `strEq`。
 - 内建函数（由 C 运行时提供）：`natEq strEq strLen strByte strSub natToStr byteStr`。

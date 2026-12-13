@@ -172,7 +172,8 @@ structure CLR where
 def isLower (b : Nat) : Bool := !(b < 97) && (b < 123)
 def isUpper (b : Nat) : Bool := !(b < 65) && (b < 91)
 def isDigit (b : Nat) : Bool := !(b < 48) && (b < 58)
-def isIdStart (b : Nat) : Bool := isLower b || isUpper b || natEq b 95
+-- 高字节（UTF-8）视为标识符的一部分，让 Unicode 标识符可以被词法扫描。
+def isIdStart (b : Nat) : Bool := isLower b || isUpper b || natEq b 95 || !(b < 128)
 def isIdChar (b : Nat) : Bool := isIdStart b || isDigit b || natEq b 39
 def isSpace (b : Nat) : Bool := natEq b 32 || natEq b 10 || natEq b 9 || natEq b 13
 
@@ -181,6 +182,7 @@ def isTwoSym (s : String) : Bool :=
 
 def isReserved (s : String) : Bool :=
   strEq s "def" || strEq s "partial" || strEq s "inductive" || strEq s "structure" || strEq s "where" || strEq s "deriving" || strEq s "mutual" || strEq s "end" || strEq s "if" || strEq s "then" || strEq s "else" || strEq s "match" || strEq s "with" || strEq s "let" || strEq s "private" || strEq s "protected" || strEq s "namespace" || strEq s "section" || strEq s "open" || strEq s "fun" || strEq s "class" || strEq s "instance" || strEq s "do" || strEq s "return" || strEq s "for" || strEq s "while"
+  || strEq s "import" || strEq s "theorem" || strEq s "lemma" || strEq s "example" || strEq s "abbrev" || strEq s "opaque" || strEq s "axiom" || strEq s "constant" || strEq s "variable" || strEq s "universe" || strEq s "set_option" || strEq s "attribute" || strEq s "export" || strEq s "noncomputable" || strEq s "unsafe"
 
 def isBuiltin (s : String) : Bool :=
   strEq s "natEq" || strEq s "strEq" || strEq s "strLen" || strEq s "strByte" || strEq s "strSub" || strEq s "natToStr" || strEq s "byteStr"
@@ -227,6 +229,7 @@ def isEof (t : Tok) : Bool :=
 
 def isTopKw (t : Tok) : Bool :=
   isEof t || isKw t "class" || isKw t "instance" || isKw t "def" || isKw t "partial" || isKw t "inductive" || isKw t "structure" || isKw t "mutual" || isKw t "end"
+  || isKw t "import" || isKw t "theorem" || isKw t "lemma" || isKw t "example" || isKw t "abbrev" || isKw t "opaque" || isKw t "axiom" || isKw t "constant" || isKw t "variable" || isKw t "universe" || isKw t "set_option" || isKw t "attribute" || isKw t "export" || isKw t "noncomputable" || isKw t "unsafe"
 
 def eofTL : TL := TL.cons Tok.eof 0 TL.nil
 
@@ -306,21 +309,60 @@ partial def scanIdent (src : String) (pos : Nat) : Nat :=
   else if natEq (strByte src pos) 46 && isIdStart (strByte src (pos + 1)) then scanIdent src (pos + 1)
   else pos
 
-partial def scanDigits (src : String) (pos : Nat) : Nat :=
-  if isDigit (strByte src pos) then scanDigits src (pos + 1) else pos
+def digitVal (b : Nat) : Nat :=
+  if b < 58 then b - 48 else if b < 71 then b - 55 else b - 87
 
-partial def numVal (src : String) (pos : Nat) (stop : Nat) (acc : Nat) : Nat :=
-  if pos < stop then numVal src (pos + 1) stop (acc * 10 + (strByte src pos - 48)) else acc
+def isDigitR (b : Nat) (radix : Nat) : Bool :=
+  if natEq radix 16 then isDigit b || (!(b < 97) && b < 103) || (!(b < 65) && b < 71)
+  else if natEq radix 8 then !(b < 48) && b < 56
+  else if natEq radix 2 then natEq b 48 || natEq b 49
+  else isDigit b
 
-partial def skipBlock (src : String) (pos : Nat) : Nat :=
-  if pos + 1 < strLen src then (if natEq (strByte src pos) 45 && natEq (strByte src (pos + 1)) 47 then pos + 2 else skipBlock src (pos + 1))
+partial def scanDigitsR (src : String) (pos : Nat) (radix : Nat) : Nat :=
+  if isDigitR (strByte src pos) radix || natEq (strByte src pos) 95 then scanDigitsR src (pos + 1) radix
+  else pos
+
+partial def numValR (src : String) (pos : Nat) (stop : Nat) (radix : Nat) (acc : Nat) : Nat :=
+  if pos < stop then
+    (if natEq (strByte src pos) 95 then numValR src (pos + 1) stop radix acc
+     else numValR src (pos + 1) stop radix (acc * radix + digitVal (strByte src pos)))
+  else acc
+
+structure NP where
+  nv : Nat
+  np : Nat
+  deriving Inhabited
+
+-- 支持十進位、0x、0b、0o 與底線分隔。
+def scanNumber (src : String) (pos : Nat) : NP :=
+  if natEq (strByte src pos) 48 && (natEq (strByte src (pos + 1)) 120 || natEq (strByte src (pos + 1)) 88) then
+    NP.mk (numValR src (pos + 2) (scanDigitsR src (pos + 2) 16) 16 0) (scanDigitsR src (pos + 2) 16)
+  else if natEq (strByte src pos) 48 && (natEq (strByte src (pos + 1)) 98 || natEq (strByte src (pos + 1)) 66) then
+    NP.mk (numValR src (pos + 2) (scanDigitsR src (pos + 2) 2) 2 0) (scanDigitsR src (pos + 2) 2)
+  else if natEq (strByte src pos) 48 && (natEq (strByte src (pos + 1)) 111 || natEq (strByte src (pos + 1)) 79) then
+    NP.mk (numValR src (pos + 2) (scanDigitsR src (pos + 2) 8) 8 0) (scanDigitsR src (pos + 2) 8)
+  else NP.mk (numValR src pos (scanDigitsR src pos 10) 10 0) (scanDigitsR src pos 10)
+
+-- Lean 的块注释可以嵌套：/- ... /- ... -/ ... -/
+partial def skipBlockD (src : String) (pos : Nat) (depth : Nat) : Nat :=
+  if pos + 1 < strLen src then
+    (if natEq (strByte src pos) 47 && natEq (strByte src (pos + 1)) 45 then skipBlockD src (pos + 2) (depth + 1)
+     else if natEq (strByte src pos) 45 && natEq (strByte src (pos + 1)) 47 then
+       (if natEq depth 1 then pos + 2 else skipBlockD src (pos + 2) (depth - 1))
+     else skipBlockD src (pos + 1) depth)
   else strLen src
+
+def skipBlock (src : String) (pos : Nat) : Nat := skipBlockD src pos 1
 
 partial def skipLine (src : String) (pos : Nat) : Nat :=
   if pos < strLen src then (if natEq (strByte src pos) 10 then pos else skipLine src (pos + 1)) else pos
 
 def unesc (b : Nat) : String :=
-  if natEq b 110 then "\n" else if natEq b 116 then "\t" else byteStr b
+  if natEq b 110 then "\n"
+  else if natEq b 116 then "\t"
+  else if natEq b 114 then "\r"
+  else if natEq b 48 then byteStr 0
+  else byteStr b
 
 partial def plainEnd (src : String) (pos : Nat) : Nat :=
   if pos < strLen src then (if natEq (strByte src pos) 34 || natEq (strByte src pos) 92 then pos else plainEnd src (pos + 1))
@@ -364,6 +406,26 @@ def symTok (src : String) (pos : Nat) : TP :=
   if isTwoAt src pos then TP.mk (Tok.sym (strSub src pos (pos + 2))) (pos + 2)
   else TP.mk (Tok.sym (strSub src pos (pos + 1))) (pos + 1)
 
+def cp2 (src : String) (pos : Nat) : Nat :=
+  strByte src pos * 256 + strByte src (pos + 1)
+
+def cp3 (src : String) (pos : Nat) : Nat :=
+  strByte src pos * 65536 + strByte src (pos + 1) * 256 + strByte src (pos + 2)
+
+-- 把常見的 Unicode 記法映射成子集已有的 ASCII 符號；其餘非 ASCII 視為識別字。
+def unicodeTok (src : String) (pos : Nat) : TP :=
+  if cp3 src pos == 14845586 then TP.mk (Tok.sym "->") (pos + 3)
+  else if cp3 src pos == 14845584 then TP.mk (Tok.sym "<-") (pos + 3)
+  else if cp3 src pos == 14846372 then TP.mk (Tok.sym "<=") (pos + 3)
+  else if cp3 src pos == 14846373 then TP.mk (Tok.sym ">=") (pos + 3)
+  else if cp3 src pos == 14846368 then TP.mk (Tok.sym "!=") (pos + 3)
+  else if cp3 src pos == 14846119 then TP.mk (Tok.sym "&&") (pos + 3)
+  else if cp3 src pos == 14846120 then TP.mk (Tok.sym "||") (pos + 3)
+  else if cp3 src pos == 14845842 then TP.mk (Tok.sym "=>") (pos + 3)
+  else if cp2 src pos == 49836 then TP.mk (Tok.sym "!") (pos + 2)
+  else if cp2 src pos == 52923 then TP.mk (Tok.id "fun") (pos + 2)
+  else TP.mk (Tok.id (strSub src pos (scanIdent src pos))) (scanIdent src pos)
+
 def charCode (src : String) (pos : Nat) : Nat :=
   if natEq (strByte src (pos + 1)) 92 then
     (if natEq (strByte src (pos + 2)) 110 then 10 else if natEq (strByte src (pos + 2)) 116 then 9 else strByte src (pos + 2))
@@ -375,15 +437,15 @@ def charEnd (src : String) (pos : Nat) : Nat :=
 -- 单个自递归函数：所有分支都是对自身的尾调用，便于解释器与 C 编译器优化
 partial def lexAt (src : String) (pos : Nat) (acc : TL) : TL :=
   if !(pos < strLen src) then revTL (TL.cons Tok.eof 0 acc) TL.nil
-  else if natEq (strByte src pos) 226 && natEq (strByte src (pos + 1)) 134 && natEq (strByte src (pos + 2)) 146 then lexAt src (pos + 3) (pushT src pos (Tok.sym "->") acc)
-  else if natEq (strByte src pos) 226 && natEq (strByte src (pos + 1)) 134 && natEq (strByte src (pos + 2)) 144 then lexAt src (pos + 3) (pushT src pos (Tok.sym "<-") acc)
-  else if !(strByte src pos < 128) then lexAt src (pos + 1) (pushT src pos (Tok.sym "?") acc)
+  else if !(strByte src pos < 128) then (match unicodeTok src pos with
+    | TP.mk tk np => lexAt src np (pushT src pos tk acc))
   else if isSpace (strByte src pos) then lexAt src (pos + 1) acc
   else if natEq (strByte src pos) 45 && natEq (strByte src (pos + 1)) 45 then lexAt src (skipLine src pos) acc
   else if natEq (strByte src pos) 47 && natEq (strByte src (pos + 1)) 45 then lexAt src (skipBlock src (pos + 2)) acc
   else if natEq (strByte src pos) 39 then lexAt src (charEnd src pos) (pushT src pos (Tok.num (charCode src pos)) acc)
   else if isIdStart (strByte src pos) then lexAt src (scanIdent src pos) (pushT src pos (Tok.id (strSub src pos (scanIdent src pos))) acc)
-  else if isDigit (strByte src pos) then lexAt src (scanDigits src pos) (pushT src pos (Tok.num (numVal src pos (scanDigits src pos) 0)) acc)
+  else if isDigit (strByte src pos) then (match scanNumber src pos with
+    | NP.mk v p => lexAt src p (pushT src pos (Tok.num v) acc))
   else if natEq (strByte src pos) 34 then (match strBody src (pos + 1) "" with
     | SP.mk s p => lexAt src p (pushT src pos (Tok.str s) acc))
   else (match symTok src pos with
@@ -975,6 +1037,7 @@ def parseDecl (ts : TL) : DR :=
   else if isKw (tokOf ts) "partial" then parseDef (restOf (restOf ts))
   else if isKw (tokOf ts) "def" then parseDef (restOf ts)
   else if isKw (tokOf ts) "mutual" || isKw (tokOf ts) "end" || isKw (tokOf ts) "section" || isKw (tokOf ts) "namespace" || isKw (tokOf ts) "open" then DR.mk Decl.skipD (skipToTop (restOf ts))
+  else if isKw (tokOf ts) "import" || isKw (tokOf ts) "theorem" || isKw (tokOf ts) "lemma" || isKw (tokOf ts) "example" || isKw (tokOf ts) "abbrev" || isKw (tokOf ts) "opaque" || isKw (tokOf ts) "axiom" || isKw (tokOf ts) "constant" || isKw (tokOf ts) "variable" || isKw (tokOf ts) "universe" || isKw (tokOf ts) "set_option" || isKw (tokOf ts) "attribute" || isKw (tokOf ts) "export" || isKw (tokOf ts) "noncomputable" || isKw (tokOf ts) "unsafe" then DR.mk Decl.skipD (skipToTop (restOf ts))
   else if isKw (tokOf ts) "private" || isKw (tokOf ts) "protected" then DR.mk Decl.skipD (restOf ts)
   else if isSym (tokOf ts) "@" then DR.mk Decl.skipD (skipAttr (restOf ts))
   else if isSym (tokOf ts) "#" then DR.mk Decl.skipD (skipToTop (restOf ts))
@@ -1049,9 +1112,24 @@ def hasDot (s : String) : Bool := slMulti (splitDot s 0 0)
 
 def isUpperStart (s : String) : Bool := isUpper (strByte s 0)
 
-partial def mangle (s : String) : String :=
-  if strLen s < 1 then ""
-  else (if natEq (strByte s 0) 46 then "_" else strSub s 0 1) ++ mangle (strSub s 1 (strLen s))
+def hexDigit (b : Nat) : String :=
+  if b < 10 then byteStr (48 + b) else byteStr (87 + b)
+
+partial def hex2 (b : Nat) : String := hexDigit (b / 16) ++ hexDigit (b % 16)
+
+-- 逐位元組改寫：ASCII 保持原樣，點換成底線，非 ASCII 位元組編成 _xHH。
+-- 這樣不需要對多位元組字元做切片，也能避免 Unicode 名稱互相碰撞。
+partial def mangleFrom (s : String) (i : Nat) : String :=
+  if i < strLen s then
+    (if natEq (strByte s i) 46 then "_"
+     else if strByte s i < 128 then strSub s i (i + 1)
+     else "_x" ++ hex2 (strByte s i))
+    ++ mangleFrom s (i + 1)
+  else ""
+
+def mangle (s : String) : String := mangleFrom s 0
+
+def cvar (x : String) : String := "v_" ++ mangle x
 
 partial def projChain (ds : DL) (cur : String) (fs : SL) : String :=
   match fs with
@@ -1062,8 +1140,8 @@ partial def projChain (ds : DL) (cur : String) (fs : SL) : String :=
 
 def genProj (ds : DL) (x : String) : String :=
   match splitDot x 0 0 with
-  | SL.cons h t => projChain ds ("v_" ++ h) t
-  | SL.nil => "v_" ++ x
+  | SL.cons h t => projChain ds (cvar h) t
+  | SL.nil => cvar x
 
 def octal (b : Nat) : String :=
   "\\" ++ natToStr (b / 64) ++ natToStr ((b / 8) % 8) ++ natToStr (b % 8)
@@ -1082,18 +1160,18 @@ def cstr (s : String) : String := "\"" ++ escBytes s 0 "" ++ "\""
 partial def paramsRest (ps : SL) : String :=
   match ps with
   | SL.nil => ""
-  | SL.cons p rest => ", V v_" ++ p ++ paramsRest rest
+  | SL.cons p rest => ", V " ++ cvar p ++ paramsRest rest
 
 def paramsDecl (ps : SL) : String :=
   match ps with
   | SL.nil => "void"
-  | SL.cons p rest => "V v_" ++ p ++ paramsRest rest
+  | SL.cons p rest => "V " ++ cvar p ++ paramsRest rest
 
 partial def bindVars (d : Nat) (vs : SL) (i : Nat) : String :=
   match vs with
   | SL.nil => ""
   | SL.cons v rest =>
-    (if strEq v "_" then "" else "V v_" ++ v ++ " = ((Node*)_s" ++ natToStr d ++ ")->f[" ++ natToStr i ++ "]; ") ++ bindVars d rest (i + 1)
+    (if strEq v "_" then "" else "V " ++ cvar v ++ " = ((Node*)_s" ++ natToStr d ++ ")->f[" ++ natToStr i ++ "]; ") ++ bindVars d rest (i + 1)
 
 def caseTag (ds : DL) (cname : String) : String :=
   if 0 < ctorTag ds cname then natToStr (ctorTag ds cname - 1) else "__undefined_" ++ mangle cname
@@ -1625,7 +1703,8 @@ partial def inferCall (env : TEnv) (ds : DL) (f : String) (xs : EL) (st : TSt) :
     | TyS.mk ft s1 => (match peelDicts ft s1 with
       | TyS.mk ft2 s2 => inferArgs env ds ft2 xs s2))
 
-partial def headIs (e : String) (c : String) : Bool := strEq (strSub e 0 1) c
+partial def headIs (e : String) (c : String) : Bool :=
+  if strLen e < 1 then false else natEq (strByte e 0) (strByte c 0)
 
 partial def dictName (cn : String) (tn : String) : String := "dict_" ++ cn ++ "_" ++ tn
 
@@ -2258,19 +2337,19 @@ partial def genExpr (ds : DL) (d : Nat) (e : Expr) : String :=
   | Expr.lam _ _ => "((V)0)"
   | Expr.dob _ => "((V)0)"
   | Expr.clo nm np caps => "rt_clo((void*)clo_" ++ mangle nm ++ ", " ++ natToStr np ++ ", " ++ natToStr (elLen caps) ++ ", " ++ capsArr ds d caps ++ ")"
-  | Expr.letE x v b => "({ V _l" ++ natToStr d ++ " = " ++ genExpr ds d v ++ "; V v_" ++ x ++ " = _l" ++ natToStr d ++ "; " ++ genExpr (DL.cons (Decl.localD x) ds) d b ++ "; })"
+  | Expr.letE x v b => "({ V _l" ++ natToStr d ++ " = " ++ genExpr ds d v ++ "; V " ++ cvar x ++ " = _l" ++ natToStr d ++ "; " ++ genExpr (DL.cons (Decl.localD x) ds) d b ++ "; })"
 
 partial def genVar (ds : DL) (d : Nat) (x : String) : String :=
-  if isLocalIn ds x then "v_" ++ x
+  if isLocalIn ds x then cvar x
   else if hasDot x then (if isUpperStart x then genCall ds d x EL.nil else genProj ds x)
   else if isUpperStart x then genCall ds d x EL.nil
   else if natEq (fnArity ds x) 1 then genCall ds d x EL.nil
-  else "v_" ++ x
+  else cvar x
 
 partial def genCall (ds : DL) (d : Nat) (f : String) (xs : EL) : String :=
   if strEq f "Bool.true" then "((V)1)"
   else if strEq f "Bool.false" then "((V)0)"
-  else if isLocalIn ds f && !(elNil xs) then "rt_apply(v_" ++ f ++ ", " ++ natToStr (elLen xs) ++ ", (V[]){" ++ genArgs ds d xs ++ "})"
+  else if isLocalIn ds f && !(elNil xs) then "rt_apply(" ++ cvar f ++ ", " ++ natToStr (elLen xs) ++ ", (V[]){" ++ genArgs ds d xs ++ "})"
   else if strEq f "IO.println" then "rt_println(" ++ genArgs ds d xs ++ ")"
   else if strEq f "toString" then "rt_natToStr(" ++ genArgs ds d xs ++ ")"
   else if strEq f "pure" then genIdArg ds d xs
@@ -2326,7 +2405,7 @@ partial def genArms (ds : DL) (d : Nat) (arms : AL) : String :=
 partial def scrutBind (d : Nat) (vs : SL) : String :=
   match vs with
   | SL.nil => ""
-  | SL.cons v _ => "V v_" ++ v ++ " = (V)_s" ++ natToStr d ++ "; "
+  | SL.cons v _ => "V " ++ cvar v ++ " = (V)_s" ++ natToStr d ++ "; "
 
 partial def genArm (ds : DL) (d : Nat) (cn : String) (vs : SL) (body : Expr) : String :=
   if strEq cn "_" then "default: { " ++ scrutBind d vs ++ "_r" ++ natToStr d ++ " = " ++ genExpr (addLocals vs ds) (d + 1) body ++ "; break; } "
@@ -2514,12 +2593,51 @@ def compile (src : String) : String :=
 
 -- ============ 10. 宿主驱动（Lean 专用，子集编译器不处理） ============
 
+partial def dumpTL (ts : TL) : String :=
+  match ts with
+  | TL.nil => ""
+  | TL.cons t _ r =>
+    (match t with
+    | Tok.eof => "<eof>\n"
+    | Tok.id s => "id " ++ s ++ "\n" ++ dumpTL r
+    | Tok.num n => "num " ++ toString n ++ "\n" ++ dumpTL r
+    | Tok.str s => "str " ++ s ++ "\n" ++ dumpTL r
+    | Tok.sym s => "sym " ++ s ++ "\n" ++ dumpTL r)
+
+def declLine (d : Decl) : String :=
+  match d with
+  | Decl.inductiveD n _ _ => "inductive " ++ n
+  | Decl.structD n _ _ => "structure " ++ n
+  | Decl.funcD n _ _ _ _ => "def " ++ n
+  | Decl.classD n _ _ _ => "class " ++ n
+  | Decl.instD c _ _ => "instance " ++ c
+  | Decl.localD n => "local " ++ n
+  | Decl.lamD n _ _ _ => "lambda " ++ n
+  | Decl.skipD => "skip"
+  | Decl.stopD => "stop"
+  | Decl.errD => "ERROR"
+
+partial def dumpDL (ds : DL) : String :=
+  match ds with
+  | DL.nil => ""
+  | DL.cons d r => declLine d ++ "\n" ++ dumpDL r
+
 def main (args : List String) : IO UInt32 := do
+  if args.contains "--version" then
+    IO.println "lean0 v0.2.1"
+    return 0
   match args.getLast? with
   | none =>
-    IO.eprintln "usage: lean --run lean0.lean [lean0.lean] <file.lean>"
+    IO.eprintln "usage: lean --run lean0.lean [--tokens|--parse] <file.lean>"
     return 1
   | some path =>
     let src ← IO.FS.readFile path
-    IO.print (compile src)
-    return 0
+    if args.contains "--tokens" then
+      IO.print (dumpTL (lexFrom src 0))
+      return 0
+    else if args.contains "--parse" then
+      IO.print (dumpDL (parseProgram (lexFrom src 0)))
+      return 0
+    else
+      IO.print (compile src)
+      return 0
