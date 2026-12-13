@@ -1,6 +1,6 @@
 # lean0 / lake0 發展藍圖
 
-本文件規劃 lean0 從目前的 v0.2.2（下一個版本為 v0.3）走到「支援完整 Lean 4
+本文件規劃 lean0 從目前的 v0.3（下一個版本為 v0.3.1）走到「支援完整 Lean 4
 語法」，再以 lake0 建置 Lean 標準函式庫（`Init`、`Std`）的路線。內容包含
 版本目標、主要工作、驗收標準、跨版本基礎工程、測試策略與風險。
 
@@ -13,7 +13,7 @@
 
 ---
 
-## 1. 現況（v0.2.2）
+## 1. 現況（v0.3）
 
 已發佈的版本：
 
@@ -22,9 +22,10 @@
 | v0.1 | 784 行的最小自舉編譯器：基本宣告、表達式、`match`，型別只用來跳過 |
 | v0.2 | 2,525 行；加入型別檢查、型別類、lambda/閉包、純 do、IO do、`for`/`while`/`mut`、字典傳遞，測試與負面測試成形 |
 | v0.2.1 | 前端加固：嵌套註解、進位數字與底線、Unicode 識別字與運算子、更多轉義、宣告跳過、`--tokens`/`--parse` 診斷、Unicode 名稱的 C 編碼 |
-| **v0.2.2（目前）** | `«»` 轉義識別字、raw string `r"..."`/`r#"..."#`、C 安全的名稱編碼、多行 `let` 佈局驗證 |
+| v0.2.2 | `«»` 轉義識別字、raw string `r"..."`/`r#"..."#`、C 安全的名稱編碼、多行 `let` 佈局驗證 |
+| **v0.3（目前）** | 表達式語法擴展：typed lambda、`@`、`if let`、`have`/`show` |
 
-v0.2.2 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
+v0.3 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
 
 | 領域 | 現況 | 對應位置 |
 |---|---|---|
@@ -71,7 +72,8 @@ v0.2.2 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
 |---|---|---|---|---|
 | lean0 v0.2.1（已完成） | Frontend | 詞法/Unicode/字面量/診斷 | 新語法測試全過 | L |
 | lean0 v0.2.2（已完成） | Layout | `«»`、raw string、C 安全編碼、多行 let | 新語法測試與自舉全過 | L |
-| lean0 **v0.3**（下一版） | Syntax | 模組骨架、告示/記法覆蓋、oracle、往完整語法推進 | `--parse` 吃多數 `Init` | XL |
+| lean0 v0.3（已完成第一階段） | Syntax | typed lambda、`@`、`if let`、`have`/`show` | 新語法測試與自舉全過 | L |
+| lean0 **v0.3.1**（下一版） | Layout | 完整 offside、模組骨架、oracle、告示/記法覆蓋 | `--parse` 吃多數 `Init` | XL |
 | lean0 v0.4 | Elab | 依值型別、metavariable、kernel、instance | `Init` 非 tactic 部分可 elaborate | XL |
 | lean0 v0.5 | Runtime | 新 IR、C backend、RC、大數、UTF-8 | `#eval` 語料與真 Lean 一致 | XL |
 | lean0 v0.6 | Tactic | `by`、simp/rw、終止檢查、deriving | core 定理可被檢查 | XL |
@@ -85,8 +87,8 @@ v0.2.2 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
 高度不確定）。lean0 與 lake0 可部分並行：lake0 v0.1/v0.2 不依賴 lean0 的
 elaborator，可以先動工。
 
-版本編號：lean0 v0.2.2 已發佈，下一個版本是 **v0.3**；之後的大型里程碑以
-v0.4、v0.5…標示。lake0 獨立編號，從 v0.1 起算，可與 lean0 並行開發。
+版本編號：lean0 v0.3 已發佈（語法擴展第一階段），下一個版本是 **v0.3.1**；
+之後的大型里程碑以 v0.4、v0.5…標示。lake0 獨立編號，從 v0.1 起算，可與 lean0 並行開發。
 
 ---
 
@@ -117,10 +119,24 @@ raw string、字串插值、科學記號、Oracle harness。
 - 驗證多行 `let` 佈局（無需 `;`）與 `do`/`match` 續行。
 - 新測試：`tests/raw_strings.lean`（53）、`tests/layout_let.lean`（9）。
 
-**尚未完成（移到 v0.3+）**：模組拆分、完整 offside、字串插值、`\xHH`/
+**尚未完成（移到 v0.3.1+）**：模組拆分、完整 offside、字串插值、`\xHH`/
 `\uHHHH`、科學記號、Oracle harness。
 
-### v0.3 — 完整語法：宣告、記法、巨集
+### v0.3 — 表達式語法擴展（第一階段完成）
+
+**實際交付**：
+
+- typed lambda binder：`fun (x : Nat) (y : Nat) => ...`。
+- `@f` 顯式應用（目前無隱式參數，等價於 `f`）。
+- `if let pat := e then a else b`（降階為 `match`）。
+- `have x : T := v; body`、匿名 `have : T := v; body`（綁定 `this`）、
+  `show T from e`。
+- 新測試：`tests/syntax_v3.lean`（52）；自舉不動點維持。
+
+**尚未完成（移到 v0.3.1+）**：完整 offside layout、模組拆分、字串插值、
+`\xHH`/`\uHHHH`、科學記號、自訂記法、巨集、Oracle harness。
+
+### v0.3.1 — 完整語法：宣告、記法、巨集
 
 **目標**：語法面「完整 Lean 4」，parse 全部標準庫，並把語法糖降階到核心 AST。
 
@@ -375,8 +391,9 @@ doc/
 | 階段 | 指標 | 門檻 |
 |---|---|---|
 | v0.2.2 | `tests/` 與自舉不動點 | 全過（已完成） |
-| v0.3 | `Init`/`Std` parse 成功率 | 100% / ≥99% |
-| v0.3+ | `Init`/`Std` parse 成功率 | 100% / 100% |
+| v0.3 | `tests/` 與自舉不動點 | 全過（已完成第一階段） |
+| v0.3.1 | `Init`/`Std` parse 成功率 | 100% / ≥99% |
+| v0.3.2 | `Init`/`Std` parse 成功率 | 100% / 100% |
 | v0.4 | `Init` 非 tactic elaboration | ≥95%（v0.6 達 100%） |
 | v0.6 | `Init` elaboration 與定理檢查 | 100% |
 | v1.0 | 自舉與 `Init` 測試 | 全過 |

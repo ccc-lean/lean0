@@ -182,7 +182,7 @@ def isTwoSym (s : String) : Bool :=
   strEq s ":=" || strEq s "=>" || strEq s "++" || strEq s "&&" || strEq s "||" || strEq s "==" || strEq s "!=" || strEq s "<=" || strEq s ">=" || strEq s "::" || strEq s "->" || strEq s "<-"
 
 def isReserved (s : String) : Bool :=
-  strEq s "def" || strEq s "partial" || strEq s "inductive" || strEq s "structure" || strEq s "where" || strEq s "deriving" || strEq s "mutual" || strEq s "end" || strEq s "if" || strEq s "then" || strEq s "else" || strEq s "match" || strEq s "with" || strEq s "let" || strEq s "private" || strEq s "protected" || strEq s "namespace" || strEq s "section" || strEq s "open" || strEq s "fun" || strEq s "class" || strEq s "instance" || strEq s "do" || strEq s "return" || strEq s "for" || strEq s "while"
+  strEq s "def" || strEq s "partial" || strEq s "inductive" || strEq s "structure" || strEq s "where" || strEq s "deriving" || strEq s "mutual" || strEq s "end" || strEq s "if" || strEq s "then" || strEq s "else" || strEq s "match" || strEq s "with" || strEq s "let" || strEq s "private" || strEq s "protected" || strEq s "namespace" || strEq s "section" || strEq s "open" || strEq s "fun" || strEq s "class" || strEq s "instance" || strEq s "do" || strEq s "return" || strEq s "for" || strEq s "while" || strEq s "have" || strEq s "show" || strEq s "from"
   || strEq s "import" || strEq s "theorem" || strEq s "lemma" || strEq s "example" || strEq s "abbrev" || strEq s "opaque" || strEq s "axiom" || strEq s "constant" || strEq s "variable" || strEq s "universe" || strEq s "set_option" || strEq s "attribute" || strEq s "export" || strEq s "noncomputable" || strEq s "unsafe"
 
 def isBuiltin (s : String) : Bool :=
@@ -591,9 +591,44 @@ structure SplitT where
   sr : TL
   deriving Inhabited
 
+def slAppend (a : SL) (b : SL) : SL :=
+  match a with
+  | SL.nil => b
+  | SL.cons h r => SL.cons h (slAppend r b)
+
+def headName (sl : SL) : String :=
+  match sl with
+  | SL.nil => "this"
+  | SL.cons h _ => h
+
+partial def skipParen (d : Nat) (ts : TL) : TL :=
+  if natEq d 0 then ts
+  else if isSym (tokOf ts) "(" then skipParen (d + 1) (restOf ts)
+  else if isSym (tokOf ts) ")" then skipParen (d - 1) (restOf ts)
+  else if isEof (tokOf ts) then ts
+  else skipParen d (restOf ts)
+
+partial def collectNames (ts : TL) : SR :=
+  if isIdTok (tokOf ts) then consSR (idText (tokOf ts)) (collectNames (restOf ts))
+  else SR.mk SL.nil ts
+
+def lamCat (names : SL) (p : SR) : SR :=
+  match p with
+  | SR.mk ps r => SR.mk (slAppend names ps) r
+
+mutual
+partial def parseLamParen (ts : TL) : SR :=
+  match collectNames (restOf ts) with
+  | SR.mk names r =>
+    if isSym (tokOf r) ":" then lamCat names (parseLamPs (skipParen 1 (restOf r)))
+    else if isSym (tokOf r) ")" then lamCat names (parseLamPs (restOf r))
+    else SR.mk SL.nil TL.nil
+
 partial def parseLamPs (ts : TL) : SR :=
   if isIdTok (tokOf ts) then consSR (idText (tokOf ts)) (parseLamPs (restOf ts))
+  else if isSym (tokOf ts) "(" then parseLamParen ts
   else SR.mk SL.nil ts
+end
 
 partial def parsePatVars (ts : TL) : SR :=
   if isIdTok (tokOf ts) then consSR (idText (tokOf ts)) (parsePatVars (restOf ts))
@@ -616,6 +651,8 @@ def consArg (e : Expr) (ar : AR) : AR := consAR e ar
 mutual
 partial def parseExpr (ts : TL) : PE :=
   if isKw (tokOf ts) "let" then parseLet (restOf ts)
+  else if isKw (tokOf ts) "have" then parseHave (restOf ts)
+  else if isKw (tokOf ts) "show" then parseShow (restOf ts)
   else if isKw (tokOf ts) "if" then parseIf (restOf ts)
   else if isKw (tokOf ts) "match" then parseMatch (restOf ts)
   else parseExprAtom (parseAtom ts)
@@ -627,6 +664,7 @@ partial def parseExprAtom (p : PE) : PE :=
 partial def parseAtom (ts : TL) : PE :=
   match tokOf ts with
   | Tok.id s => if strEq s "Id.run" then parseSimple (restOf ts) else if isHeadId s then parseCall s (restOf ts) else parseSimple ts
+  | Tok.sym s => if strEq s "@" then parseAtom (restOf ts) else parseSimple ts
   | _ => parseSimple ts
 
 partial def parseCall (s : String) (ts : TL) : PE :=
@@ -708,6 +746,28 @@ partial def parseLetBody (name : String) (v : Expr) (ts : TL) : PE :=
 partial def parseLetFin (name : String) (v : Expr) (p : PE) : PE :=
   match p with
   | PE.mk b r => PE.mk (Expr.letE name v b) r
+
+partial def skipToColonEq (ts : TL) : TL :=
+  if isSym (tokOf ts) ":=" then ts
+  else if isEof (tokOf ts) then ts
+  else if isTopKw (tokOf ts) then ts
+  else skipToColonEq (restOf ts)
+
+partial def parseHave (ts : TL) : PE :=
+  match collectNames ts with
+  | SR.mk names r =>
+    (match skipToColonEq r with
+    | r2 => if isSym (tokOf r2) ":=" then parseLetVal (headName names) (parseExpr (restOf r2))
+      else PE.mk (Expr.nat 0) TL.nil)
+
+partial def skipToFrom (ts : TL) : TL :=
+  if isKw (tokOf ts) "from" then restOf ts
+  else if isEof (tokOf ts) then ts
+  else if isTopKw (tokOf ts) then ts
+  else skipToFrom (restOf ts)
+
+partial def parseShow (ts : TL) : PE :=
+  parseExpr (skipToFrom ts)
 
 partial def parseListLit (ts : TL) : PE :=
   if isSym (tokOf ts) "]" then PE.mk nilE (restOf ts)
@@ -858,7 +918,24 @@ partial def parseLamBody (ps : SL) (p : PE) : PE :=
   | PE.mk b r => PE.mk (Expr.lam ps b) r
 
 partial def parseIf (ts : TL) : PE :=
-  parseIfCond (parseExpr ts)
+  if isKw (tokOf ts) "let" then parseIfLet (restOf ts)
+  else parseIfCond (parseExpr ts)
+
+partial def parseIfLet (ts : TL) : PE :=
+  match parsePat ts with
+  | PT.mk c vs r1 =>
+    if isSym (tokOf r1) ":=" then
+      (match parseExpr (restOf r1) with
+      | PE.mk e r2 =>
+        if isKw (tokOf r2) "then" then
+          (match parseExpr (restOf r2) with
+          | PE.mk t r3 =>
+            if isKw (tokOf r3) "else" then
+              (match parseExpr (restOf r3) with
+              | PE.mk f r4 => PE.mk (Expr.mat e (AL.cons c vs t (AL.cons "_" SL.nil f AL.nil))) r4)
+            else PE.mk (Expr.nat 0) TL.nil)
+        else PE.mk (Expr.nat 0) TL.nil)
+    else PE.mk (Expr.nat 0) TL.nil
 
 partial def parseIfCond (p : PE) : PE :=
   match p with
@@ -903,15 +980,6 @@ partial def parseArmRest (c : String) (vs : SL) (body : Expr) (aa : AA) : AA :=
 end
 
 -- ============ 5. 语法分析：声明 ============
-
-partial def slAppend (a : SL) (b : SL) : SL :=
-  match a with
-  | SL.nil => b
-  | SL.cons h r => SL.cons h (slAppend r b)
-
-partial def collectNames (ts : TL) : SR :=
-  if isIdTok (tokOf ts) then consSR (idText (tokOf ts)) (collectNames (restOf ts))
-  else SR.mk SL.nil ts
 
 partial def tyRepHead (names : SL) (t : Ty) (rest : TyL) : TyL :=
   match names with
@@ -2673,7 +2741,7 @@ partial def dumpDL (ds : DL) : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v0.2.1"
+    IO.println "lean0 v0.3"
     return 0
   match args.getLast? with
   | none =>
