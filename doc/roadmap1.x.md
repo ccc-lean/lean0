@@ -1,0 +1,195 @@
+# lean0 / lake0 v1.x 發展藍圖
+
+本文件銜接 `doc/roadmap.md`：v1.0 已定版（單檔、自舉、子集 Lean 4 → C
+編譯器）。v1.x 的定位是**工程強化**——讓 lean0 從「能自舉的示範」走向
+「可用的工具」，並為 v2.0+（依值型別 elaborator、新 runtime、tactic、
+完整 `Init` 建置）鋪路。
+
+> 原則（沿用 roadmap.md 並加嚴）
+>
+> 1. 每一版都維持三階段自舉不動點與全部測試綠燈；新語法必須能被子集
+>    本身表達（自舉涵蓋）。
+> 2. 與真 Lean 的差異測試（`FULL=1`）為主要驗收手段。
+> 3. 每版交付「小而完整」；計畫隨時可修正，但修正需記錄於本文件。
+> 4. 優先序：正確性 > 語義一致性 > 模組化 > 效能 > 研究功能。
+
+---
+
+## 1. 現況（v1.0）與已知缺口
+
+已具備：單檔自舉編譯器、35 功能測試 + 14 負面測試、prelude 函式庫
+（List/Option/String/Nat/IO）、工具鏈（ci/bench/lake0/CLI 診斷）、
+巢狀 pattern、多 scrutinee match、do（for/while/mut）、插值與轉義。
+
+已知缺口（v1.x 的靶子）：
+
+| 缺口 | 現況 | 影響 |
+|---|---|---|
+| 模組系統 | `import`/`namespace`/`open` 只跳過；單檔編譯 | 無法組織中大型程式；與真 Lean 語料脫節 |
+| 錯誤診斷 | 無行號；parse 錯誤只有 `syntax error` | 除錯成本高 |
+| Nat | 64 位整數，溢出靜默繞回 | 與真 Lean 數值語義分歧 |
+| 記憶體 | `malloc` 不回收 | 長跑程式洩漏 |
+| 字串 | 位元組導向，部分函式字元級 | 語義與真 Lean 不完全一致 |
+| 效能 | 無回歸門檻 | 改動可能無感退化 |
+| lake0 | 單主檔、無依賴/快取/測試命令 | 專案工作流原始 |
+
+---
+
+## 2. 版本總覽
+
+| 版本 | 代號 | 主題 | 關鍵交付 | 粗估 |
+|---|---|---|---|---|
+| lean0 v1.1 | Modules I | `import` 語義 + lake0 多檔建置 | 多檔專案編譯執行 | M |
+| lean0 v1.2 | Modules II | `namespace`/`open` 名稱解析 | 命名空間程式正確編譯 | L |
+| lean0 v1.3 | Diagnostics | 行號與錯誤定位 | 錯誤含 `檔案:行:欄`；負面測試訊息斷言 | M |
+| lean0 v1.4 | Runtime I | 大數 Nat | 任意精度 Nat，與真 Lean 數值一致 | L |
+| lean0 v1.5 | Runtime II | 記憶體管理 | arena（先）或 RC；長跑不洩漏 | L |
+| lean0 v1.6 | Strings | Char/UTF-8 完整語義 | String 函式字元級一致 + splitOn 等 | M |
+| lean0 v1.7 | Perf | 效能門檻與生成碼最佳化 | bench 回歸門檻；尾遞迴候選 | M |
+| lake0 v0.2 | Build II | 依賴/快取/test | path 依賴、增量建置、`lake0 test` | M |
+| lean0 v1.9 | RC | 盤點與凍結 | 覆蓋矩陣、文件同步、v1.9.x 凍結 | S |
+| lean0 v2.0+ | Research | 研究級功能 | （見 `doc/roadmap.md`） | XL |
+
+排序理由：模組化（v1.1–v1.2）解鎖中大型程式與語料測試，先於 runtime
+強化；診斷（v1.3）在模組化後立即受益（多檔錯誤定位）；大數（v1.4）與
+記憶體（v1.5）是語義一致性的兩大缺口；字串（v1.6）與效能（v1.7）收尾。
+
+---
+
+## 3. 版本細節
+
+### v1.1 — 模組系統 I：import 與多檔建置
+
+**目標**：一個執行檔由多個 `.lean` 組成。
+
+- 語義：`import Foo` 由 lake0 解析（編譯器端維持跳過），建立模組依賴圖：
+  拓撲排序、重複 import 去重、循環 import 報錯、模組名 ↔ 檔名映射
+  （`Foo.lean` 於 `src/`）。
+- 實作策略（兩階段）：
+  - A（本版）：**串接**——依拓撲序串接原始碼（剝除 import 行）後單次
+    編譯。約束：跨模組 top-level 名稱不得重複（lake0 建置期檢查）。
+  - B（v1.2+ 視需要）：分檔編譯 + 跨模組 prototype 生成。
+- lake0：`lake0 build` 編譯 src/ 全部模組（入口 `main` 欄位指定）；
+  `lake0 new` 樣板加入第二模組。
+- 驗收：`examples/multi`（三模組：util/list/main）建置執行，輸出與
+  真 Lean 手動串接版一致；單檔行為完全不變；自舉不動點維持。
+- 風險：串接的名稱衝突（以建置期重名檢查把關）；含 `main` 的模組唯一性。
+
+### v1.2 — 模組系統 II：namespace/open 名稱解析
+
+**目標**：`namespace`/`open` 有真語義，帶命名空間的程式可編譯。
+
+- 解析階段：新增 `resolveNs` pass（在 `expandAll` 之前）：
+  - namespace 堆疊；宣告全名前綴（`def bar` 於 `namespace Foo` → `Foo.bar`）。
+  - 引用改寫：unqualified 引用優先當前命名空間，其次全域；
+    qualified 引用 `T.C` 若 `Foo.T.C` 存在則前綴。
+  - `open Foo` 記錄別名集合；`end` 配對堆疊。
+- 約束：先不與 typeclass 字典/方法解析互動（字典名稱已帶前綴者除外）。
+- 驗收：namespace + open + 跨命名空間引用的正面測試（與真 Lean 行為
+  一致）；現有測試（`section Demo` 等）不受影響；自舉不動點維持。
+- 風險：與字典傳遞、method 呼叫的交錯；以「簡單情況先行」控制爆炸半徑。
+
+### v1.3 — 診斷：位置資訊
+
+**目標**：錯誤訊息可定位。
+
+- 詞法：`layoutPos` 編碼加入行號（`lexAt` 執行緒化行數），`posCol`/
+  `posFirst`/`splitGo` 同步改編碼（`行*2^20 + 欄*2 + first`）。
+- 錯誤：`checkFn`/parse 錯誤至少帶「宣告名 + 行號」；`--parse` 顯示
+  `errD` 位置。
+- 負面測試升級：可斷言訊息子字串（如 `重複的參數`、行號）。
+- 驗收：全部 `unit/neg` 錯誤含位置；bootstrap 全綠；直譯與原生編譯
+  輸出一致（不動點）。
+- 風險：位置編碼改動觸碰 layout（`splitGo`/do 區塊）；以回歸測試保護。
+
+### v1.4 — Runtime I：大數 Nat
+
+**目標**：Nat 與真 Lean 數值語義一致（任意精度）。
+
+- C 端：小整數 fast path（tagged int64），超出即 heap bignum；
+  `rt_natEq/rt_nsub/rt_ndiv/rt_nmod/rt_natToStr` 重寫。
+- 編譯器自身大量用 Nat（長度/位置/雜湊），fast path 必須維持效能：
+  bench 門檻「stage2 編譯 lean0 自身 < 1s」。
+- 驗收：`fib 100`、`2^100`、`100!` 與真 Lean `#eval` 一致；現有測試
+  全綠；bench 無 >10% 回歸。
+- 風險：效能回歸——先量測現況（bench）再實作；實作後以門檻把關。
+  決策點：自製 bignum 或捆綁 libtommath（見 roadmap.md 待決策 6）。
+
+### v1.5 — Runtime II：記憶體管理
+
+**目標**：長跑程式不洩漏。
+
+- 方案 A（先做）：**arena/region**——一次配置、程式結束釋放；適合
+  CLI 批處理語義。改動小、無效能損耗。
+- 方案 B：**引用計數**——Node 加計數，clo/node/str 統一釋放；
+  需驗證閉包捕獲是否成環（成環則需弱引用或接受洩漏）。
+- 驗收：記憶體計數器（自製 rt 統計）顯示 fib/編譯 lean0 的配置量
+  有界；方案 B 時長跑 RSS 穩定。
+- 風險：RC 效能開銷（每一賦值計數）；arena 與 Lean 語義不同但對
+  命令列工具可接受——決策點記錄於本文件。
+
+### v1.6 — 字串與 Char
+
+**目標**：字串語義與真 Lean 對齊。
+
+- `String.split`/`splitOn`、`String.rev`、`String.map`、`String.dropRight`/
+  `takeRight`、`String.trim`（字元級，`utf8Seek`/`utf8Count` 為基礎）。
+- `String.push`/`foldl` 與多位元組輸出（IO 層 UTF-8 驗證）。
+- 驗收：每個函式與真 Lean `#eval` 比對（含 αβγ 多位元組案例）。
+
+### v1.7 — 效能門檻與生成碼
+
+**目標**：效能可回歸防護，並擇優落地 1–2 項最佳化。
+
+- 制度：bench 結果（stage2 編譯 lean0 自身、fib 執行）記錄於 README，
+  回歸 >10% 阻擋合併。
+- 候選（擇優）：自尾遞迴 → C 迴圈；match 多 arm → 跳躍表；
+  `rt_apply` 熱路徑特化；cc 旗標檢討（-O2 現況）。
+- 驗收：門檻入 CI（`tools/ci.sh` 加 bench 比對）；自舉不動點維持。
+
+### lake0 v0.2 — 依賴、快取與測試
+
+- `lakefile.toml` 新增 `deps = [...]`（path 依賴）；`lake0 test`
+  （執行專案 tests/）；建置快取（原始碼 hash → 跳過重編）；
+  `lake0 new` 多模組樣板（配合 v1.1）。
+- 驗收：修改單一模組僅重建受影響產物（串接模式下為「全重建但快取
+  C 與鏈結」）；`lake0 test` 於 examples 運作。
+
+### v1.9 — RC：盤點與凍結
+
+- 語法覆蓋矩陣（支援/部分/跳過）入 `doc/lang.md`；負面測試補齊；
+  README/roadmap 同步；版本凍結 v1.9.x，僅收 bug。
+- 驗收：`tools/ci.sh` 完整模式綠燈；文件與實作一致抽查。
+
+---
+
+## 4. 跨版本基礎工程（每一版都要）
+
+- 三階段自舉不動點；`FULL=1` 差異測試；`tools/ci.sh` 綠燈。
+- 每版：正面測試（與真 Lean 比對）+ 至少一項負面測試 + 文件同步
+  （README 變更節、`doc/lang.md` 若涉語法）。
+- bench 記錄（v1.7 起為門檻）。
+
+## 5. 風險與對策
+
+| 風險 | 影響 | 對策 |
+|---|---|---|
+| namespace 解析與字典/method 交錯 | 名稱錯綁 | 簡單情況先行；以真 Lean 比對測試保護 |
+| 大數/RC 效能回歸 | 編譯器自舉變慢 | fast path + bench 門檻；先量測後實作 |
+| 串接模組名稱衝突 | 靜默錯誤 | lake0 建置期重名檢查（改為錯誤而非警告） |
+| 位置編碼改動破壞 layout | do/match 續行退化 | layout 回歸測試先行（`layout*.lean`） |
+| 直譯器偶發非確定性（曾觀察一次） | 假陽性/假陰性 | CI 重跑策略；必要時以 stage2 複核 |
+
+## 6. 決策點
+
+1. v1.1 串接（A）何時升級分檔（B）——當重名檢查成為負擔或編譯時間
+   超門檻。
+2. v1.4 大數：自製 vs libtommath。
+3. v1.5 記憶體：arena vs RC（RC 是否需要 cycle collector）。
+4. v1.6 Char 是否升為一等型別（影響 pattern/codegen）。
+
+## 7. 非目標（v1.x 範圍外）
+
+- 依值型別、elaborator、tactic（v2.0+，見 `doc/roadmap.md`）。
+- 多執行緒、`Task` 語意；Windows 原生支援。
+- 與真 Lean 位元級 ABI 相容；olean0 二進位格式（分檔編譯落地後再議）。
