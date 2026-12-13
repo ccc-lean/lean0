@@ -1,0 +1,10 @@
+def main : Nat :=
+  (if String.length "abc" == 3 then 1 else 0)
+  + (if String.length "αβ" == 2 then 2 else 0)
+  + (if String.drop "hello" 2 == "llo" then 4 else 0)
+  + (if String.take "hello" 3 == "hel" then 8 else 0)
+  + (if String.drop "αβγ" 1 == "βγ" then 16 else 0)
+  + (if String.take "αβγ" 2 == "αβ" then 32 else 0)
+  + (if String.push "a" 'b' == "ab" then 64 else 0)
+  + (if String.startsWith "hello" "hel" then 128 else 0)
+  + (if String.startsWith "hel" "hello" then 0 else 256)

@@ -3026,7 +3026,30 @@ def preludeSrc : String := "inductive List (a : Type) where\n  | nil\n  | cons (
 "def Option.getD (o : Option a) (d : a) : a :=\n" ++
 "  match o with\n" ++
 "  | Option.none => d\n" ++
-"  | Option.some x => x\n"
+"  | Option.some x => x\n" ++
+"partial def utf8Count (s : String) (i : Nat) (acc : Nat) : Nat :=\n" ++
+"  if i < strLen s then\n" ++
+"    (let b := strByte s i;\n" ++
+"     if b < 128 || 192 <= b then utf8Count s (i + 1) (acc + 1) else utf8Count s (i + 1) acc)\n" ++
+"  else acc\n" ++
+"partial def utf8Seek (s : String) (k : Nat) (i : Nat) : Nat :=\n" ++
+"  if !(i < strLen s) then i\n" ++
+"  else\n" ++
+"    (let b := strByte s i;\n" ++
+"     if 0 < k then\n" ++
+"       (if b < 128 || 192 <= b then utf8Seek s (k - 1) (i + 1) else utf8Seek s k (i + 1))\n" ++
+"     else if b < 128 || 192 <= b then i\n" ++
+"     else utf8Seek s 0 (i + 1))\n" ++
+"def String.length (s : String) : Nat := utf8Count s 0 0\n" ++
+"def String.drop (s : String) (n : Nat) : String := strSub s (utf8Seek s n 0) (strLen s)\n" ++
+"def String.take (s : String) (n : Nat) : String := strSub s 0 (utf8Seek s n 0)\n" ++
+"def String.push (s : String) (c : Nat) : String := s ++ utf8Str c\n" ++
+"def String.startsWith (s : String) (p : String) : Bool :=\n" ++
+"  if strLen p <= strLen s && strEq (strSub s 0 (strLen p)) p then true else false\n" ++
+"def Nat.min (a b : Nat) : Nat := if a < b then a else b\n" ++
+"def Nat.max (a b : Nat) : Nat := if a < b then b else a\n" ++
+"def Nat.pow (a b : Nat) : Nat := if b == 0 then 1 else a * Nat.pow a (b - 1)\n" ++
+"def Nat.gcd (a b : Nat) : Nat := if b == 0 then a else Nat.gcd b (a % b)\n"
 
 -- ============ 6f. mut 检查：x := e 要求 x 是 let mut 声明的变量 ============
 partial def slRemove (l : SL) (x : String) : SL :=
@@ -3132,7 +3155,7 @@ partial def dumpDL (ds : DL) : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v0.3.7"
+    IO.println "lean0 v0.3.8"
     return 0
   match args.getLast? with
   | none =>
