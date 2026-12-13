@@ -42,6 +42,8 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
   `if let pat := e then a else b`、`match e with | pat => ... | _ => ...`、
   具名 `match h : e with ...`、多 scrutinee `match a, b with | p, q => ...`、
   Nat 常量模式 `| 0 => ...`。
+- 模式（可巢狀）：`_`、變數、Nat 字面量、構造子（`some x`、`T.C (D x) y`）、
+  串列（`[]`、`[a, b]`、`x :: y :: rest`）。
 - 繫結：`let x := v`、`let x : T := v`、`let rec` 不支援；`have x : T := v`、
   匿名 `have : T := v`（綁定 `this`）；`show T from e`；`@f` 顯式應用。
 - lambda：`fun x y => e`、`fun (x : T) (y : U) => e`；閉包捕獲所有可見局部
@@ -52,8 +54,7 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
   `for x in xs do ...`（List）、`while c do ...`、`return e`、
   `Id.run do ...`（純 do）。
 - 限制：函式呼叫參數須為原子運算式（複雜運算式加括號）；跨行參數建議
-  加括號（無完整 offside layout）；pattern 不可巢狀；插值內不可含未轉義
-  的 `"`/`{`/`}`。
+  加括號（無完整 offside layout）；插值內不可含未轉義的 `"`/`{`/`}`。
 
 ## 4. prelude 函式庫
 
