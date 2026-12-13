@@ -40,7 +40,7 @@
 | 版本 | 代號 | 主題 | 關鍵交付 | 粗估 |
 |---|---|---|---|---|
 | lean0 v1.1（已完成） | Modules I | `import` 語義 + lake0 多檔建置 | 多檔專案編譯執行 | M |
-| lean0 v1.2 | Modules II | `namespace`/`open` 名稱解析 | 命名空間程式正確編譯 | L |
+| lean0 v1.2（已完成） | Modules II | `namespace`/`open` 名稱解析 | 命名空間程式正確編譯 | L |
 | lean0 v1.3 | Diagnostics | 行號與錯誤定位 | 錯誤含 `檔案:行:欄`；負面測試訊息斷言 | M |
 | lean0 v1.4 | Runtime I | 大數 Nat | 任意精度 Nat，與真 Lean 數值一致 | L |
 | lean0 v1.5 | Runtime II | 記憶體管理 | arena（先）或 RC；長跑不洩漏 | L |
@@ -85,7 +85,18 @@
   真 Lean 手動串接版一致；單檔行為完全不變；自舉不動點維持。
 - 風險：串接的名稱衝突（以建置期重名檢查把關）；含 `main` 的模組唯一性。
 
-### v1.2 — 模組系統 II：namespace/open 名稱解析
+### v1.2 — 模組系統 II：namespace/open 名稱解析（已完成）
+
+**實際交付**：
+
+- parseDecl 發出 `#ns:`/`#end`/`#open:` 標記（`end` 後為宣告關鍵字時
+  不消耗名稱——修正 mutual-inductive `end` 誤吞）。
+- `resolveNs` 兩段 pass：`nsCollect` 收集全名（funcD/inductiveD+ctors/
+  structD+mk/classD；類別方法不收集以維持字典分派）、`nsRewrite` 前綴
+  宣告並改寫引用與型別（rwNsE/rwNsSts/rwNsTy 執行緒化 locals）。
+- 解析序：當前命名空間（內層優先）→ `open` 集合 → 全域。
+- 新測試：`tests/namespace1.lean`（18）、`tests/namespace2.lean`（143，
+  含參數遮蔽與嵌套命名空間）；自舉與既有 typeclass 測試不受影響。
 
 **目標**：`namespace`/`open` 有真語義，帶命名空間的程式可編譯。
 

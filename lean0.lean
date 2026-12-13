@@ -1536,7 +1536,14 @@ def parseDecl (ts : TL) : DR :=
   else if isKw (tokOf ts) "structure" then parseStructure (restOf ts)
   else if isKw (tokOf ts) "partial" then parseDef (restOf (restOf ts))
   else if isKw (tokOf ts) "def" then parseDef (restOf ts)
-  else if isKw (tokOf ts) "mutual" || isKw (tokOf ts) "end" || isKw (tokOf ts) "section" || isKw (tokOf ts) "namespace" || isKw (tokOf ts) "open" then DR.mk Decl.skipD (skipToTop (restOf ts))
+  else if isKw (tokOf ts) "namespace" then DR.mk (Decl.localD ("#ns:" ++ idText (tokOf (restOf ts)))) (restOf (restOf ts))
+  else if isKw (tokOf ts) "open" then DR.mk (Decl.localD ("#open:" ++ idText (tokOf (restOf ts)))) (skipToTop (restOf (restOf ts)))
+  else if isKw (tokOf ts) "end" then
+    (match tokOf (restOf ts) with
+    | Tok.id nm => if isTopKw (Tok.id nm) then DR.mk (Decl.localD "#end") (restOf ts)
+      else DR.mk (Decl.localD "#end") (restOf (restOf ts))
+    | _ => DR.mk (Decl.localD "#end") (restOf ts))
+  else if isKw (tokOf ts) "mutual" || isKw (tokOf ts) "section" then DR.mk Decl.skipD (skipToTop (restOf ts))
   else if isKw (tokOf ts) "import" || isKw (tokOf ts) "theorem" || isKw (tokOf ts) "lemma" || isKw (tokOf ts) "example" || isKw (tokOf ts) "abbrev" || isKw (tokOf ts) "opaque" || isKw (tokOf ts) "axiom" || isKw (tokOf ts) "constant" || isKw (tokOf ts) "variable" || isKw (tokOf ts) "universe" || isKw (tokOf ts) "set_option" || isKw (tokOf ts) "attribute" || isKw (tokOf ts) "export" || isKw (tokOf ts) "noncomputable" || isKw (tokOf ts) "unsafe" then DR.mk Decl.skipD (skipToTop (restOf ts))
   else if isKw (tokOf ts) "private" || isKw (tokOf ts) "protected" then DR.mk Decl.skipD (restOf ts)
   else if isSym (tokOf ts) "@" then DR.mk Decl.skipD (skipAttr (restOf ts))
@@ -3230,6 +3237,161 @@ def compileExp (ds : DL) : String :=
   | SD.mk st out => (match st with
     | TSt.mk _ _ e _ => if strEq e "" then genProgram (liftProg out) else "#error " ++ e ++ "\n")
 
+-- ============ 5b. namespace/open 名稱解析（v1.2） ============
+-- parseDecl 以 localD "#ns:x" / "#end" / "#open:x" 標記作用域；
+-- resolveNs 兩段：nsCollect 收集全名，nsRewrite 前綴宣告並改寫引用。
+def nsHead (stack : SL) : String :=
+  match stack with
+  | SL.nil => ""
+  | SL.cons h _ => h
+
+def nsJoin (p : String) (x : String) : String :=
+  if strEq p "" then x else p ++ "." ++ x
+
+def nsPush (stack : SL) (x : String) : SL :=
+  match stack with
+  | SL.nil => SL.cons x SL.nil
+  | SL.cons h _ => SL.cons (nsJoin h x) stack
+
+def isMk (v : String) (pfx : String) : Bool :=
+  strLen pfx < strLen v && strEq (strSub v 0 (strLen pfx)) pfx
+
+def mkArg (v : String) (pfx : String) : String :=
+  strSub v (strLen pfx) (strLen v)
+
+partial def nsAddCtors (tn : String) (cl : CL) (acc : SL) : SL :=
+  match cl with
+  | CL.nil => acc
+  | CL.cons cn _ _ rest => nsAddCtors tn rest (SL.cons (tn ++ "." ++ cn) acc)
+
+partial def nsCollect (cur : DL) (stack : SL) (acc : SL) : SL :=
+  match cur with
+  | DL.nil => acc
+  | DL.cons d r =>
+    (match d with
+    | Decl.localD v =>
+      (if isMk v "#ns:" then nsCollect r (nsPush stack (mkArg v "#ns:")) acc
+       else if strEq v "#end" then
+        (match stack with
+        | SL.nil => nsCollect r SL.nil acc
+        | SL.cons _ t => nsCollect r t acc)
+       else nsCollect r stack acc)
+    | Decl.funcD n _ _ _ _ => nsCollect r stack (SL.cons (nsJoin (nsHead stack) n) acc)
+    | Decl.inductiveD tn _ cl => nsCollect r stack (nsAddCtors (nsJoin (nsHead stack) tn) cl (SL.cons (nsJoin (nsHead stack) tn) acc))
+    | Decl.structD sn _ _ => nsCollect r stack (SL.cons (nsJoin (nsHead stack) sn ++ ".mk") (SL.cons (nsJoin (nsHead stack) sn) acc))
+    | Decl.classD cn _ _ _ => nsCollect r stack (SL.cons (nsJoin (nsHead stack) cn) acc)
+    | _ => nsCollect r stack acc)
+
+partial def nsResolveCands (cands : SL) (x : String) (names : SL) : String :=
+  match cands with
+  | SL.nil => x
+  | SL.cons p rest => (let full := nsJoin p x; if slHas names full then full else nsResolveCands rest x names)
+
+partial def nsResolve (x : String) (stack : SL) (opened : SL) (names : SL) : String :=
+  nsResolveCands (slAppend stack opened) x names
+
+def nsDeclName (x : String) (stack : SL) : String := nsJoin (nsHead stack) x
+
+mutual
+partial def rwNsEL (xs : EL) (stack : SL) (opened : SL) (names : SL) (locs : SL) : EL :=
+  match xs with
+  | EL.nil => EL.nil
+  | EL.cons h t => EL.cons (rwNsE h stack opened names locs) (rwNsEL t stack opened names locs)
+
+partial def rwNsAL (arms : AL) (stack : SL) (opened : SL) (names : SL) (locs : SL) : AL :=
+  match arms with
+  | AL.nil => AL.nil
+  | AL.cons c vs body rest =>
+    AL.cons (nsResolve c stack opened names) vs (rwNsE body stack opened names (slAppend vs locs)) (rwNsAL rest stack opened names locs)
+
+partial def rwNsSts (ss : StL) (stack : SL) (opened : SL) (names : SL) (locs : SL) : StL :=
+  match ss with
+  | StL.nil => StL.nil
+  | StL.cons st rest =>
+    (match st with
+    | St.sbind x e => StL.cons (St.sbind x (rwNsE e stack opened names locs)) (rwNsSts rest stack opened names (SL.cons x locs))
+    | St.slet x e => StL.cons (St.slet x (rwNsE e stack opened names locs)) (rwNsSts rest stack opened names (SL.cons x locs))
+    | St.smut x e => StL.cons (St.smut x (rwNsE e stack opened names locs)) (rwNsSts rest stack opened names (SL.cons x locs))
+    | St.sset x e => StL.cons (St.sset x (rwNsE e stack opened names locs)) (rwNsSts rest stack opened names (SL.cons x locs))
+    | St.sret e => StL.cons (St.sret (rwNsE e stack opened names locs)) (rwNsSts rest stack opened names locs)
+    | St.sexp e => StL.cons (St.sexp (rwNsE e stack opened names locs)) (rwNsSts rest stack opened names locs)
+    | St.swhile c body => StL.cons (St.swhile (rwNsE c stack opened names locs) (rwNsSts body stack opened names locs)) (rwNsSts rest stack opened names locs)
+    | St.sfor x a b body => StL.cons (St.sfor x (rwNsE a stack opened names locs) (rwNsE b stack opened names locs) (rwNsSts body stack opened names (SL.cons x locs))) (rwNsSts rest stack opened names (SL.cons x locs))
+    | St.sforl x e body => StL.cons (St.sforl x (rwNsE e stack opened names locs) (rwNsSts body stack opened names (SL.cons x locs))) (rwNsSts rest stack opened names (SL.cons x locs)))
+
+partial def rwNsE (e : Expr) (stack : SL) (opened : SL) (names : SL) (locs : SL) : Expr :=
+  match e with
+  | Expr.nat _ => e
+  | Expr.str _ => e
+  | Expr.var x => if slHas locs x then e else Expr.var (nsResolve x stack opened names)
+  | Expr.call f xs => if slHas locs f then Expr.call f (rwNsEL xs stack opened names locs)
+    else Expr.call (nsResolve f stack opened names) (rwNsEL xs stack opened names locs)
+  | Expr.bin op a b => Expr.bin op (rwNsE a stack opened names locs) (rwNsE b stack opened names locs)
+  | Expr.bnot a => Expr.bnot (rwNsE a stack opened names locs)
+  | Expr.ifE c t f => Expr.ifE (rwNsE c stack opened names locs) (rwNsE t stack opened names locs) (rwNsE f stack opened names locs)
+  | Expr.mat sc arms => Expr.mat (rwNsE sc stack opened names locs) (rwNsAL arms stack opened names locs)
+  | Expr.letE x v b => Expr.letE x (rwNsE v stack opened names locs) (rwNsE b stack opened names (SL.cons x locs))
+  | Expr.lam ps b => Expr.lam ps (rwNsE b stack opened names (slAppend ps locs))
+  | Expr.clo _ _ _ => e
+  | Expr.dob ss => Expr.dob (rwNsSts ss stack opened names locs)
+end
+
+mutual
+partial def rwNsTyL (tys : TyL) (stack : SL) (opened : SL) (names : SL) : TyL :=
+  match tys with
+  | TyL.nil => TyL.nil
+  | TyL.cons h t => TyL.cons (rwNsTy h stack opened names) (rwNsTyL t stack opened names)
+
+partial def rwNsTy (t : Ty) (stack : SL) (opened : SL) (names : SL) : Ty :=
+  match t with
+  | Ty.con n args => Ty.con (nsResolve n stack opened names) (rwNsTyL args stack opened names)
+  | Ty.fn a b => Ty.fn (rwNsTy a stack opened names) (rwNsTy b stack opened names)
+  | _ => t
+end
+
+partial def nsRewriteInst (cur : DL) (stack : SL) (opened : SL) (names : SL) : DL :=
+  match cur with
+  | DL.nil => DL.nil
+  | DL.cons d r =>
+    (match d with
+    | Decl.funcD n ps ptys ret body =>
+      DL.cons (Decl.funcD n ps (rwNsTyL ptys stack opened names) (rwNsTy ret stack opened names) (rwNsE body stack opened names ps)) (nsRewriteInst r stack opened names)
+    | _ => DL.cons d (nsRewriteInst r stack opened names))
+
+partial def rwNsCL (cl : CL) (stack : SL) (opened : SL) (names : SL) : CL :=
+  match cl with
+  | CL.nil => CL.nil
+  | CL.cons cn ar tys rest => CL.cons cn ar (rwNsTyL tys stack opened names) (rwNsCL rest stack opened names)
+
+partial def nsRewrite (cur : DL) (stack : SL) (opened : SL) (names : SL) : DL :=
+  match cur with
+  | DL.nil => DL.nil
+  | DL.cons d r =>
+    (match d with
+    | Decl.localD v =>
+      (if isMk v "#ns:" then DL.cons d (nsRewrite r (nsPush stack (mkArg v "#ns:")) opened names)
+       else if isMk v "#open:" then DL.cons d (nsRewrite r stack (SL.cons (mkArg v "#open:") opened) names)
+       else if strEq v "#end" then
+        (match stack with
+        | SL.nil => DL.cons d (nsRewrite r SL.nil opened names)
+        | SL.cons _ t => DL.cons d (nsRewrite r t opened names))
+       else DL.cons d (nsRewrite r stack opened names))
+    | Decl.funcD n ps ptys ret body =>
+      DL.cons (Decl.funcD (nsDeclName n stack) ps (rwNsTyL ptys stack opened names) (rwNsTy ret stack opened names) (rwNsE body stack opened names ps)) (nsRewrite r stack opened names)
+    | Decl.inductiveD tn ps cl =>
+      DL.cons (Decl.inductiveD (nsDeclName tn stack) ps (rwNsCL cl stack opened names)) (nsRewrite r stack opened names)
+    | Decl.structD sn fl ftys =>
+      DL.cons (Decl.structD (nsDeclName sn stack) fl (rwNsTyL ftys stack opened names)) (nsRewrite r stack opened names)
+    | Decl.classD cn p ms mtys =>
+      DL.cons (Decl.classD (nsDeclName cn stack) p ms (rwNsTyL mtys stack opened names)) (nsRewrite r stack opened names)
+    | Decl.instD cls ity ms =>
+      DL.cons (Decl.instD (nsResolve cls stack opened names) (rwNsTy ity stack opened names) (nsRewriteInst ms stack opened names)) (nsRewrite r stack opened names)
+    | _ => DL.cons d (nsRewrite r stack opened names))
+
+def resolveNs (ds : DL) : DL :=
+  (let names := nsCollect ds SL.nil SL.nil;
+   nsRewrite ds SL.nil SL.nil names)
+
 partial def hasErrD (ds : DL) : Bool :=
   match ds with
   | DL.nil => false
@@ -3239,7 +3401,7 @@ partial def hasErrD (ds : DL) : Bool :=
 
 def compileDL (ds0 : DL) : String :=
   if hasErrD ds0 then "#error syntax error\n"
-  else if strEq (mutProgErr ds0) "" then compileExp (desugarProg (expandAll ds0))
+  else if strEq (mutProgErr ds0) "" then compileExp (desugarProg (expandAll (resolveNs ds0)))
   else "#error " ++ mutProgErr ds0 ++ "\n"
 
 def compile (src : String) : String :=
@@ -3300,7 +3462,7 @@ def usageMsg : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v1.0"
+    IO.println "lean0 v1.2"
     return 0
   if args.contains "--help" then
     IO.println usageMsg

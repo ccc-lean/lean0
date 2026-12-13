@@ -25,7 +25,9 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 - 函式：`def f (a b : A) (c : B) : R := e`、`partial def`、`mutual ... end`。
 - `where` 子句：主定義後的局部定義展開為頂層定義。
 - 型別類：`class C (a : Type) where ...`、`instance ...`（字典傳遞）。
-- 跳過（parse-only）：`import`、`namespace`/`open`、`section`/`end`、
+- 命名空間：`namespace Foo ... end Foo` 有名稱解析語義（宣告前綴、
+  unqualified 引用優先本命名空間與 `open` 集合）；`section`/`end` 跳過。
+- 跳過（parse-only）：`import`、
   `theorem`、`lemma`、`example`、`abbrev`、`axiom`、`variable`、`universe`、
   `set_option`、`attribute`、`@[...]`、`#eval` 等、`private`/`protected`、
   `noncomputable`、`unsafe`。
