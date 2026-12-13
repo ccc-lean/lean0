@@ -39,7 +39,7 @@
 
 | 版本 | 代號 | 主題 | 關鍵交付 | 粗估 |
 |---|---|---|---|---|
-| lean0 v1.1 | Modules I | `import` 語義 + lake0 多檔建置 | 多檔專案編譯執行 | M |
+| lean0 v1.1（已完成） | Modules I | `import` 語義 + lake0 多檔建置 | 多檔專案編譯執行 | M |
 | lean0 v1.2 | Modules II | `namespace`/`open` 名稱解析 | 命名空間程式正確編譯 | L |
 | lean0 v1.3 | Diagnostics | 行號與錯誤定位 | 錯誤含 `檔案:行:欄`；負面測試訊息斷言 | M |
 | lean0 v1.4 | Runtime I | 大數 Nat | 任意精度 Nat，與真 Lean 數值一致 | L |
@@ -58,7 +58,17 @@
 
 ## 3. 版本細節
 
-### v1.1 — 模組系統 I：import 與多檔建置
+### v1.1 — 模組系統 I：import 與多檔建置（已完成）
+
+**實際交付**：
+
+- lake0 從主模組沿 `import` 拓撲排序（依賴在前），循環 import 與缺模組
+  報錯；跨模組 top-level 重名建置期檢查（發現 lean0 對重名宣告靜默
+  接受，故此檢查為必要保護）；串接編譯（剝除 import 行）。
+- `lake0 new` 升級雙模組樣板；新增 `examples/multi`（Util/List2/Main），
+  輸出與真 Lean 手動串接版一致。
+- 修正 bash 3.2 相容性：無關聯陣列改字串清單；全形括號併入變數名問題
+  加花括號。
 
 **目標**：一個執行檔由多個 `.lean` 組成。
 

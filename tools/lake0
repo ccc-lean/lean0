@@ -1,5 +1,5 @@
 #!/bin/bash
-# lake0 v0.1 —— lean0 專案的最小建置工具
+# lake0 v0.2 —— lean0 專案建置工具（v1.1：多模組 import）
 # 用法：
 #   lake0 new <name>   建立 lakefile.toml 與 src/Main.lean 骨架
 #   lake0 build        編譯專案（lakefile.toml + src/）→ build/<name> 執行檔
@@ -34,8 +34,11 @@ name = "$name"
 src = "src"
 main = "Main.lean"
 TOML
-    cat > "$target/src/Main.lean" <<'LEAN'
+    cat > "$target/src/Util.lean" <<'LEAN'
 def greet (n : Nat) : Nat := n * 2
+LEAN
+    cat > "$target/src/Main.lean" <<'LEAN'
+import Util
 
 def main : IO Unit := do
   IO.println s!"hello, {greet 21}!"
@@ -50,8 +53,48 @@ LEAN
     mainf=$(toml_get main lakefile.toml "Main.lean")
     [ -f "$srcdir/$mainf" ] || die "找不到原始碼 $srcdir/$mainf"
     mkdir -p build
-    echo "lake0: 編譯 $srcdir/$mainf → build/$name.c"
-    "$COMPILER" "$srcdir/$mainf" > "build/$name.c"
+
+    # --- 模組解析：從主模組沿 import 拓撲排序（依賴在前），偵測循環 ---
+    # （bash 3.2 無關聯陣列，以空格分隔字串清單代替）
+    VISITED=" "; INPROG=" "; ORDER=()
+    collect() {
+      local f="$1"
+      case "$VISITED" in *" $f "*) return 0;; esac
+      case "$INPROG" in *" $f "*) die "循環 import：$f";; esac
+      [ -f "$f" ] || die "找不到模組檔 $f"
+      INPROG="$INPROG$f "
+      local imp
+      while IFS= read -r imp; do
+        [ -z "$imp" ] && continue
+        collect "$srcdir/$imp.lean"
+      done < <(grep -E '^import[[:space:]]' "$f" | awk '{print $2}' | tr -d '\r')
+      VISITED="$VISITED$f "
+      ORDER+=("$f")
+    }
+    collect "$srcdir/$mainf"
+
+    # --- 跨模組 top-level 重名檢查（串接策略的語義保護） ---
+    NAMES=" "
+    for f in "${ORDER[@]}"; do
+      while IFS= read -r n; do
+        [ -z "$n" ] && continue
+        case "$NAMES" in *" $n "*) die "重名宣告 ${n}（${f} 與其他模組）";; esac
+        NAMES="$NAMES$n "
+      done < <(grep -E '^(def|partial def|inductive|structure|class|instance|theorem|lemma|abbrev|opaque|axiom|constant|unsafe) ' "$f" \
+        | awk '{ if ($1=="partial"||$1=="private"||$1=="protected"||$1=="unsafe"||$1=="noncomputable") print $3; else print $2 }')
+    done
+
+    # --- 串接（剝除 import 行；依賴在前） ---
+    CONCAT="build/$name.concat.lean"
+    : > "$CONCAT"
+    for f in "${ORDER[@]}"; do
+      grep -vE '^import[[:space:]]' "$f" >> "$CONCAT"
+      echo "" >> "$CONCAT"
+    done
+
+    echo "lake0: 模組順序: ${ORDER[*]}"
+    echo "lake0: 編譯 ${#ORDER[@]} 個模組 → build/$name.c"
+    "$COMPILER" "$CONCAT" > "build/$name.c"
     cc -O2 -w "build/$name.c" -o "build/$name"
     echo "lake0: 建置完成 build/$name"
     ;;

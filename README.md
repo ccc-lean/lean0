@@ -116,8 +116,9 @@
 
 `tools/lake0` 是 lean0 專案的最小建置工具（`lake` 的子集近似）：
 
-- `lake0 new <name>`：建立 `lakefile.toml` 与 `src/Main.lean` 骨架。
-- `lake0 build`：读取 `lakefile.toml`（字段 `name`、`src`、`main`），用 lean0 自举产生的原生编译器 `build/stage2` 把主檔编译到 `build/<name>.c`，再用 `cc -O2` 链接为 `build/<name>`。
+- `lake0 new <name>`：建立 `lakefile.toml`、`src/Util.lean` 与 `src/Main.lean`（双模块）骨架。
+- `lake0 build`：读取 `lakefile.toml`（字段 `name`、`src`、`main`），从主模块沿 `import` 拓扑排序（依赖在前、循环 import 报错、缺模块报错），做跨模块顶层重名检查，串接（剥离 import 行）后用 lean0 自举产生的原生编译器 `build/stage2` 编译到 `build/<name>.c`，再用 `cc -O2` 链接为 `build/<name>`。
+- 多模块示例见 `examples/multi`（Util/List2/Main 三模块）。
 - `lake0 run`：build 后执行；`lake0 clean`：清除 `build/`。
 - 範例见 `examples/demo`（`cd examples/demo && ../../tools/lake0 run`）。
 - 編譯器位置可用 `LEAN0_HOME` 指定（預設以腳本位置推算，需先 `./bootstrap.sh`）。
