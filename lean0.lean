@@ -2025,6 +2025,8 @@ partial def builtinTy (name : String) : Ty :=
   else if strEq name "Char.toNat" || strEq name "Char.ofNat" then fnChain (TyL.cons tNat TyL.nil) tNat
   else if strEq name "Bool.true" || strEq name "Bool.false" then tBool
   else if strEq name "IO.println" then fnChain (TyL.cons tStr TyL.nil) (Ty.con "Unit" TyL.nil)
+  else if strEq name "IO.print" || strEq name "IO.eprint" || strEq name "IO.eprintln" then fnChain (TyL.cons tStr TyL.nil) (Ty.con "Unit" TyL.nil)
+  else if strEq name "IO.FS.readFile" then fnChain (TyL.cons tStr TyL.nil) tStr
   else if strEq name "toString" then fnChain (TyL.cons tNat TyL.nil) tStr
   else if strEq name "pure" then fnChain (TyL.cons (Ty.gen "a") TyL.nil) (Ty.gen "a")
   else if strEq name "Unit.unit" then Ty.con "Unit" TyL.nil
@@ -2823,6 +2825,10 @@ partial def genCall (ds : DL) (d : Nat) (f : String) (xs : EL) : String :=
   else if strEq f "Bool.false" then "((V)0)"
   else if isLocalIn ds f && !(elNil xs) then "rt_apply(" ++ cvar f ++ ", " ++ natToStr (elLen xs) ++ ", (V[]){" ++ genArgs ds d xs ++ "})"
   else if strEq f "IO.println" then "rt_println(" ++ genArgs ds d xs ++ ")"
+  else if strEq f "IO.print" then "rt_print(" ++ genArgs ds d xs ++ ")"
+  else if strEq f "IO.eprint" then "rt_eprint(" ++ genArgs ds d xs ++ ")"
+  else if strEq f "IO.eprintln" then "rt_eprintln(" ++ genArgs ds d xs ++ ")"
+  else if strEq f "IO.FS.readFile" then "rt_readfileV(" ++ genArgs ds d xs ++ ")"
   else if strEq f "toString" then "rt_natToStr(" ++ genArgs ds d xs ++ ")"
   else if strEq f "pure" then genIdArg ds d xs
   else if strEq f "Unit.unit" then "((V)0)"
@@ -2986,7 +2992,10 @@ static V rt_nmod(V a, V b) { return b == 0 ? a : a % b; }
 static V rt_readfile(const char *path) { FILE *f = fopen(path, \"rb\"); long n; char *q; if (!f) { fprintf(stderr, \"cannot open %s\\n\", path); exit(1); } fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET); q = malloc(n + 1); fread(q, 1, n, f); fclose(f); return rt_mk(q, n); }
 static V rt_clo(void *fp, V np, V nc, V *caps) { V f[64]; long i; f[0] = (V)fp; f[1] = np; for (i = 0; i < nc; i++) f[2 + i] = caps[i]; return rt_node(1000000007L, 2 + nc, f); } static V rt_apply(V c, V n, V *a) { Node *x = (Node *)c; if (n != x->f[1]) exit(1); return ((V (*)(V, V *))(void *)x->f[0])(c, a); }
 static V rt_println(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stdout); fputc(10, stdout); return 0; }
-static void rt_print(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stdout); }
+static V rt_eprint(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stderr); return 0; }
+static V rt_eprintln(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stderr); fputc(10, stderr); return 0; }
+static V rt_readfileV(V path) { return rt_readfile(rt_s(path)->p); }
+static V rt_print(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stdout); return 0; }
 "
 
 def genProgram (ds : DL) : String :=
@@ -3188,7 +3197,7 @@ partial def dumpDL (ds : DL) : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v0.3.9"
+    IO.println "lean0 v0.3.10"
     return 0
   match args.getLast? with
   | none =>

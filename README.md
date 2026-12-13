@@ -89,6 +89,11 @@
 - 新增 `List.filter`、`List.take`、`List.drop`、`List.foldr`、`List.all`（list 在前）、`List.any`（list 在前）、`List.isEmpty`、`List.headD`、`List.sum`。
 - 测试：新增 `tests/prelude_list2.lean`（2047）。
 
+## v0.3.10 变更（IO API 扩充）
+
+- 新增 `IO.print`、`IO.eprint`、`IO.eprintln`（输出到 stderr）与 `IO.FS.readFile`（读整个文件为字符串）。
+- 测试：新增 `tests/io_print.lean`、`tests/io_read.lean`（读 `tests/data_io.txt`）。
+
 ## 编译速度
 
 - 原生编译器（stage2）编译 fib：约 2 毫秒；编译 lean0 自身：约 0.7 秒。
@@ -103,7 +108,7 @@
 | `lean0.lean` | 编译器（子集部分）+ Lean 专用宿主驱动 `main` |
 | `fib.lean` | 测试程序，斐波那契，结果 6765 |
 | `bootstrap.sh` | 一键自举与校验脚本 |
-| `tests/` | 测试程序：`shape.lean`（inductive + match，32）、`lang_features.lean`（let、比较与逻辑运算、块注释、section/属性/private，2287）、`lists_chars.lean`（List、Option、`::`、字符，165）、`closures.lean`（lambda、闭包、遮蔽，59）、`classes.lean`（类型类，35）、`donotation.lean`（纯 do，1018）、`layout.lean`（多行 do 与续行，1029）、`io_hello.lean`（IO 输出，逐字节比较）、`io_loops.lean`（for 与可变变量，逐字节比较）、`io_while.lean`（while 与多个可变变量）、`dict.lean`（带约束的多态函数，38）、`lexer_features.lean`（嵌套注释、进制字面量、Unicode 运算符，1060）、`unicode.lean`（Unicode 标识符，12）、`raw_strings.lean`（raw string 与 `«»`，53）、`layout_let.lean`（多行 let，9）、`syntax_v3.lean`（typed lambda、`@`、`if let`、`have`/`show`，52）、`where.lean`（where 子句，8）、`nat_patterns.lean`（Nat 常量模式，68）、`typed_let.lean`（类型标注 let、具名 if/match，27）、`io_typed_mut.lean`（类型标注 let mut）、`escapes.lean`（`\xHH`/`\uHHHH` 转义，11）、`interp.lean`（字符串插值，1）、`io_interp.lean`（插值输出）、`match_multi.lean`（多 scrutinee match，127）、`for_list.lean`（List 迭代，10）、`io_for_list.lean`（List 迭代输出）、`prelude_list.lean`（List 函数库，63）、`prelude_option.lean`（Option 函数库，61）、`prelude_string.lean`（String 函数库，511）、`prelude_nat.lean`（Nat 函数库，31）、`prelude_list2.lean`（List 高阶函数，2047）。
+| `tests/` | 测试程序：`shape.lean`（inductive + match，32）、`lang_features.lean`（let、比较与逻辑运算、块注释、section/属性/private，2287）、`lists_chars.lean`（List、Option、`::`、字符，165）、`closures.lean`（lambda、闭包、遮蔽，59）、`classes.lean`（类型类，35）、`donotation.lean`（纯 do，1018）、`layout.lean`（多行 do 与续行，1029）、`io_hello.lean`（IO 输出，逐字节比较）、`io_loops.lean`（for 与可变变量，逐字节比较）、`io_while.lean`（while 与多个可变变量）、`dict.lean`（带约束的多态函数，38）、`lexer_features.lean`（嵌套注释、进制字面量、Unicode 运算符，1060）、`unicode.lean`（Unicode 标识符，12）、`raw_strings.lean`（raw string 与 `«»`，53）、`layout_let.lean`（多行 let，9）、`syntax_v3.lean`（typed lambda、`@`、`if let`、`have`/`show`，52）、`where.lean`（where 子句，8）、`nat_patterns.lean`（Nat 常量模式，68）、`typed_let.lean`（类型标注 let、具名 if/match，27）、`io_typed_mut.lean`（类型标注 let mut）、`escapes.lean`（`\xHH`/`\uHHHH` 转义，11）、`interp.lean`（字符串插值，1）、`io_interp.lean`（插值输出）、`match_multi.lean`（多 scrutinee match，127）、`for_list.lean`（List 迭代，10）、`io_for_list.lean`（List 迭代输出）、`prelude_list.lean`（List 函数库，63）、`prelude_option.lean`（Option 函数库，61）、`prelude_string.lean`（String 函数库，511）、`prelude_nat.lean`（Nat 函数库，31）、`prelude_list2.lean`（List 高阶函数，2047）、`io_print.lean`/`io_read.lean`（IO API）。
 | `unit/` | 类型解析与签名的查看工具；`unit/neg/` 是必须被拒绝的类型错误程序 |每个都会与真正的 Lean 结果比较 |
 
 运行：

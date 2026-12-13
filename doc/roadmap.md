@@ -1,6 +1,6 @@
 # lean0 / lake0 發展藍圖
 
-本文件規劃 lean0 從目前的 v0.3.9（下一個版本為 v0.3.10）走到「支援完整 Lean 4
+本文件規劃 lean0 從目前的 v0.3.10（下一個版本為 v0.3.11）走到「支援完整 Lean 4
 語法」，再以 lake0 建置 Lean 標準函式庫（`Init`、`Std`）的路線。內容包含
 版本目標、主要工作、驗收標準、跨版本基礎工程、測試策略與風險。
 
@@ -13,7 +13,7 @@
 
 ---
 
-## 1. 現況（v0.3.9）
+## 1. 現況（v0.3.10）
 
 已發佈的版本：
 
@@ -32,9 +32,10 @@
 | v0.3.6 | `for x in xs do`（List 迭代）、`--ds` 診斷 |
 | v0.3.7 | prelude 基礎函式庫（List/Option） |
 | v0.3.8 | prelude 擴充（String 字元級、Nat） |
-| **v0.3.9（目前）** | prelude List 高階函式 |
+| v0.3.9 | prelude List 高階函式 |
+| **v0.3.10（目前）** | IO API 擴充（print/eprint/eprintln/readFile） |
 
-v0.3.9 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
+v0.3.10 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
 
 | 領域 | 現況 | 對應位置 |
 |---|---|---|
@@ -91,7 +92,8 @@ v0.3.9 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
 | lean0 v0.3.7（已完成） | Std-lite | prelude 函式庫（List/Option） | 新語法測試與自舉全過 | L |
 | lean0 v0.3.8（已完成） | Std-lite | prelude 擴充（String/Nat） | 新語法測試與自舉全過 | L |
 | lean0 v0.3.9（已完成） | Std-lite | prelude List 高階函式 | 新語法測試與自舉全過 | L |
-| lean0 **v0.3.10**（下一版） | Layout | 完整 offside、模組骨架、oracle、告示/記法覆蓋 | `--parse` 吃多數 `Init` | XL |
+| lean0 v0.3.10（已完成） | Runtime | IO API 擴充 | 新語法測試與自舉全過 | L |
+| lean0 **v0.3.11**（下一版） | Layout | 完整 offside、模組骨架、oracle、告示/記法覆蓋 | `--parse` 吃多數 `Init` | XL |
 | lean0 v0.4 | Elab | 依值型別、metavariable、kernel、instance | `Init` 非 tactic 部分可 elaborate | XL |
 | lean0 v0.5 | Runtime | 新 IR、C backend、RC、大數、UTF-8 | `#eval` 語料與真 Lean 一致 | XL |
 | lean0 v0.6 | Tactic | `by`、simp/rw、終止檢查、deriving | core 定理可被檢查 | XL |
@@ -105,7 +107,7 @@ v0.3.9 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
 高度不確定）。lean0 與 lake0 可部分並行：lake0 v0.1/v0.2 不依賴 lean0 的
 elaborator，可以先動工。
 
-版本編號：lean0 v0.3.9 已發佈，下一個版本是 **v0.3.10**；之後的大型里程碑以
+版本編號：lean0 v0.3.10 已發佈，下一個版本是 **v0.3.11**；之後的大型里程碑以
 v0.4、v0.5…標示。lake0 獨立編號，從 v0.1 起算，可與 lean0 並行開發。
 
 ---
@@ -274,7 +276,20 @@ raw string、字串插值、科學記號、Oracle harness。
 **尚未完成（移到 v0.3.10）**：完整 offside layout、模組拆分、巢狀 pattern、
 自訂記法、巨集、Oracle harness。
 
-### v0.3.10 — 完整語法：宣告、記法、巨集
+### v0.3.10 — IO API 擴充（已完成）
+
+**實際交付**：
+
+- `IO.print`（無換行）、`IO.eprint`、`IO.eprintln`（stderr）、
+  `IO.FS.readFile`（讀整檔為字串；`rt_readfileV` 包裝）。
+- 修正 `rt_print` 簽名為回傳 `V`（do 區塊需要值語義）。
+- 新測試：`tests/io_print.lean`、`tests/io_read.lean`（讀
+  `tests/data_io.txt`）；自舉不動點維持。
+
+**尚未完成（移到 v0.3.11）**：完整 offside layout、模組拆分、巢狀 pattern、
+自訂記法、巨集、Oracle harness。
+
+### v0.3.11 — 完整語法：宣告、記法、巨集
 
 **目標**：語法面「完整 Lean 4」，parse 全部標準庫，並把語法糖降階到核心 AST。
 
@@ -539,8 +554,9 @@ doc/
 | v0.3.7 | `tests/` 與自舉不動點 | 全過（已完成） |
 | v0.3.8 | `tests/` 與自舉不動點 | 全過（已完成） |
 | v0.3.9 | `tests/` 與自舉不動點 | 全過（已完成） |
-| v0.3.10 | `Init`/`Std` parse 成功率 | 100% / ≥99% |
-| v0.3.11 | `Init`/`Std` parse 成功率 | 100% / 100% |
+| v0.3.10 | `tests/` 與自舉不動點 | 全過（已完成） |
+| v0.3.11 | `Init`/`Std` parse 成功率 | 100% / ≥99% |
+| v0.3.12 | `Init`/`Std` parse 成功率 | 100% / 100% |
 | v0.4 | `Init` 非 tactic elaboration | ≥95%（v0.6 達 100%） |
 | v0.6 | `Init` elaboration 與定理檢查 | 100% |
 | v1.0 | 自舉與 `Init` 測試 | 全過 |
