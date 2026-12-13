@@ -131,6 +131,18 @@
 - 基准测量：`tools/bench.sh [N]`（重复 N 次取最佳，v0.4.0 起提供）。
 - `FULL=1 ./bootstrap.sh`：额外用真正的 Lean 做即时比对，并更新黄金檔 `tests/expected/`。
 
+## 内存统计（v1.5）
+
+- 生成的程式支援环境变量 `LEAN0_MEM=1`：结束时在 stderr 印出
+  `[lean0-mem] total=<累计配置位元组> chunks=<arena 区块数>`，用于观察配置量。
+  ```sh
+  LEAN0_MEM=1 ./build/stage2 fib.lean > /dev/null      # 约 5.8 MB / 2 区块
+  LEAN0_MEM=1 ./build/stage2 lean0.lean > /dev/null    # 约 696 MB / 168 区块
+  ```
+- arena 区块原先以 4 MiB 起跳并按 2 的幂次成长；区块满后换新，旧区块保留
+  （既存指标仍有效），程式结束由作业系统一次回收。`bootstrap.sh` 的 [3b] 步骤
+  会验证 fib 与编译 lean0 都输出统计。
+
 ## 文件
 
 | 文件 | 说明 |
@@ -267,13 +279,14 @@ cmp stage2.c stage3.c
 - 语法分析：Pratt 风格的优先级爬升；错误时把剩余 token 置为 `TL.nil`，上层据此报告 `#error syntax error`。
 - 代码生成：每个值都是 `V`（`intptr_t`）。构造子在堆上分配 `Node { long tag; V f[]; }`。`match` 生成 GNU 语句表达式 `({ ... })` 加 `switch`。`match` 的嵌套深度用来生成不重名的 `_s<d>`、`_r<d>`。
 - 运行时（prelude）是一段多行字符串字面量，编译器把它原样输出到每个生成的 C 文件的开头。Lean 侧的内建函数与它的 C 实现语义一致（如 Nat 减法截断、除以零为 0）。
+- 堆上对象（`Str`／`Node`／`Big`）由 arena 配置器 `rt_alloc` 提供：16-byte 对齐、以 4 MiB 起跳的区塊、位移式配置；不逐个释放，程式結束由作业系统回收。
 
 ## 已知限制
 
 - 错误信息很弱：未知名字会生成 `__undefined_xxx`，C 编译阶段会失败。语法错误会生成 `#error syntax error`。
 - 没有类型检查，类型错误只会在运行时或生成的 C 中暴露。
 - 没有闭包、高阶函数与多态。
-- 性能未优化：每次构造都 `malloc`，字符串拼接是复制，没有内存回收。
+- 性能未优化：字符串拼接是复制；arena 不逐个回收，短命暂存直到程式结束才释放，长跑回圈仍会成长（v1.5 已知取舍，RC 延后）。
 - 解释执行 lean0 需要解释器有足够的栈；大文件的词法分析依赖尾递归优化。
 
 ## 怎样确认它确实是自举的

@@ -39,6 +39,14 @@ $CC -w build/fib_lean.c -o build/fib
 RESULT=$(./build/fib)
 [ "$RESULT" = "6765" ] || { echo "fib 结果错误: $RESULT"; exit 1; }
 
+echo "[3b] LEAN0_MEM：記憶體統計（arena）"
+LEAN0_MEM=1 ./build/stage2 fib.lean > /dev/null 2> build/mem_fib.txt
+grep -q '\[lean0-mem\] total=' build/mem_fib.txt || { echo "fib 未輸出記憶體統計"; exit 1; }
+LEAN0_MEM=1 ./build/stage2 lean0.lean > /dev/null 2> build/mem_lean0.txt
+grep -q '\[lean0-mem\] total=' build/mem_lean0.txt || { echo "編譯 lean0 未輸出記憶體統計"; exit 1; }
+echo "  fib: $(cat build/mem_fib.txt)"
+echo "  lean0: $(cat build/mem_lean0.txt)"
+
 echo "[4] 用户指定的两种命令形式输出必须一致（解释执行）"
 $LEAN --run lean0.lean lean0.lean fib.lean > build/fibX.c
 $CC -w build/fibX.c -o build/fibX

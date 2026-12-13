@@ -43,7 +43,7 @@
 | lean0 v1.2（已完成） | Modules II | `namespace`/`open` 名稱解析 | 命名空間程式正確編譯 | L |
 | lean0 v1.3（已完成） | Diagnostics | 行號與錯誤定位 | 錯誤含行號；負面測試訊息斷言 | M |
 | lean0 v1.4（已完成） | Runtime I | 大數 Nat（word boxing + base-2^30 bignum） | 任意精度 Nat，與真 Lean 一致 | L |
-| lean0 v1.5 | Runtime II | 記憶體管理 | arena（先）或 RC；長跑不洩漏 | L |
+| lean0 v1.5（已完成） | Runtime II | 記憶體管理 | arena + 記憶體統計；RC 延後 | L |
 | lean0 v1.6 | Strings | Char/UTF-8 完整語義 | String 函式字元級一致 + splitOn 等 | M |
 | lean0 v1.7 | Perf | 效能門檻與生成碼最佳化 | bench 回歸門檻；尾遞迴候選 | M |
 | lake0 v0.2 | Build II | 依賴/快取/test | path 依賴、增量建置、`lake0 test` | M |
@@ -161,7 +161,22 @@
 - 風險：效能回歸——先量測現況（bench）再實作；實作後以門檻把關。
   決策點：自製 bignum 或捆綁 libtommath（見 roadmap.md 待決策 6）。
 
-### v1.5 — Runtime II：記憶體管理
+### v1.5 — Runtime II：記憶體管理（已完成）
+
+**實際交付**（採方案 A：arena；RC 延後）：
+
+- 新增 bump allocator `rt_alloc`：16-byte 對齊、單一區塊至少 4 MiB、
+  容量以 2 的冪次成長；區塊滿即配置新區塊並重設位移，舊區塊保留
+  （既有指標仍有效），程式結束由 OS 一次回收。
+- 所有 `Str`／`Node`／`Big` 改走 `rt_alloc`；`rt_natToStr` 的暫存
+  buffer 仍以 `malloc`／`free` 配對，避免短命配置在 arena 中累積。
+- `rt_memstat` 與環境變數 `LEAN0_MEM=1`：driver 於 `atexit` 印出
+  `[lean0-mem] total=<累計位元組> chunks=<區塊數>`；不設變數則零輸出。
+- `bootstrap.sh` 新增步驟 [3b]：驗證 fib 與「編譯 lean0 自身」皆輸出統計。
+- 實測：fib 5.8 MB／2 區塊；編譯 lean0 約 696 MB／168 區塊；
+  stage2 編譯 lean0 0.67 s（<1 s 門檻維持）。
+- 已知取捨：arena 無生命周期資訊，不回收短命暫存；長跑迴圈的配置量
+  仍會成長（與 v1.4 的純 `malloc` 不回收相同），真解為方案 B（RC）。
 
 **目標**：長跑程式不洩漏。
 
@@ -226,13 +241,15 @@
 | 位置編碼改動破壞 layout | do/match 續行退化 | layout 回歸測試先行（`layout*.lean`） |
 | 直譯器偶發非確定性（曾觀察一次） | 假陽性/假陰性 | CI 重跑策略；必要時以 stage2 複核 |
 | compileP 對 structure scrutinee 混用建構子+變數 pattern 缺 fallback | 靜默垃圾值 | lean0 原始碼規避（扁平 pattern + 內層 match）；v1.9 評估修復 |
+| arena 不回收短命暫存 | 長跑迴圈配置量仍成長 | 已記錄；方案 B（RC／region reset）於後續版本評估 |
 
 ## 6. 決策點
 
 1. v1.1 串接（A）何時升級分檔（B）——當重名檢查成為負擔或編譯時間
    超門檻。
 2. v1.4 大數：自製 vs libtommath。
-3. v1.5 記憶體：arena vs RC（RC 是否需要 cycle collector）。
+3. v1.5 記憶體：已先採 arena（方案 A）；RC（方案 B）延後，屆時再定
+   是否需要 cycle collector。
 4. v1.6 Char 是否升為一等型別（影響 pattern/codegen）。
 
 ## 7. 非目標（v1.x 範圍外）
