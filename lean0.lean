@@ -17,6 +17,7 @@ def strSub (s : String) (i j : Nat) : String :=
   String.fromUTF8! (s.toUTF8.extract i (min j s.utf8ByteSize))
 def natToStr (n : Nat) : String := toString n
 def byteStr (b : Nat) : String := String.singleton (Char.ofNat b)
+def utf8Str (n : Nat) : String := String.singleton (Char.ofNat n)
 
 -- ============ 1. 数据类型 ============
 
@@ -186,7 +187,7 @@ def isReserved (s : String) : Bool :=
   || strEq s "import" || strEq s "theorem" || strEq s "lemma" || strEq s "example" || strEq s "abbrev" || strEq s "opaque" || strEq s "axiom" || strEq s "constant" || strEq s "variable" || strEq s "universe" || strEq s "set_option" || strEq s "attribute" || strEq s "export" || strEq s "noncomputable" || strEq s "unsafe"
 
 def isBuiltin (s : String) : Bool :=
-  strEq s "natEq" || strEq s "strEq" || strEq s "strLen" || strEq s "strByte" || strEq s "strSub" || strEq s "natToStr" || strEq s "byteStr"
+  strEq s "natEq" || strEq s "strEq" || strEq s "strLen" || strEq s "strByte" || strEq s "strSub" || strEq s "natToStr" || strEq s "byteStr" || strEq s "utf8Str"
 
 def tokOf (ts : TL) : Tok :=
   match ts with
@@ -378,6 +379,15 @@ def unesc (b : Nat) : String :=
   else if natEq b 48 then byteStr 0
   else byteStr b
 
+partial def readHex (src : String) (pos : Nat) (k : Nat) (acc : Nat) : Nat :=
+  if natEq k 0 then acc else readHex src (pos + 1) (k - 1) (acc * 16 + digitVal (strByte src pos))
+
+def escTok (src : String) (pos : Nat) : SP :=
+  (let b := strByte src (pos + 1);
+   if natEq b 120 then SP.mk (utf8Str (readHex src (pos + 2) 2 0)) (pos + 4)
+   else if natEq b 117 then SP.mk (utf8Str (readHex src (pos + 2) 4 0)) (pos + 6)
+   else SP.mk (unesc b) (pos + 2))
+
 partial def plainEnd (src : String) (pos : Nat) : Nat :=
   if pos < strLen src then (if natEq (strByte src pos) 34 || natEq (strByte src pos) 92 then pos else plainEnd src (pos + 1))
   else pos
@@ -386,7 +396,9 @@ partial def plainEnd (src : String) (pos : Nat) : Nat :=
 partial def strBody (src : String) (pos : Nat) (acc : String) : SP :=
   if natEq (strByte src pos) 34 then SP.mk acc (pos + 1)
   else if !(pos < strLen src) then SP.mk acc pos
-  else if natEq (strByte src pos) 92 then strBody src (pos + 2) (acc ++ unesc (strByte src (pos + 1)))
+  else if natEq (strByte src pos) 92 then
+    (match escTok src pos with
+    | SP.mk e np => strBody src np (acc ++ e))
   else strBody src (plainEnd src pos) (acc ++ strSub src pos (plainEnd src pos))
 
 def isTwoAt (src : String) (pos : Nat) : Bool :=
@@ -1756,7 +1768,7 @@ partial def builtinTy (name : String) : Ty :=
   else if strEq name "strByte" then fnChain (TyL.cons tStr (TyL.cons tNat TyL.nil)) tNat
   else if strEq name "strSub" then fnChain (TyL.cons tStr (TyL.cons tNat (TyL.cons tNat TyL.nil))) tStr
   else if strEq name "natToStr" then fnChain (TyL.cons tNat TyL.nil) tStr
-  else if strEq name "byteStr" then fnChain (TyL.cons tNat TyL.nil) tStr
+  else if strEq name "byteStr" || strEq name "utf8Str" then fnChain (TyL.cons tNat TyL.nil) tStr
   else if strEq name "Char.toNat" || strEq name "Char.ofNat" then fnChain (TyL.cons tNat TyL.nil) tNat
   else if strEq name "Bool.true" || strEq name "Bool.false" then tBool
   else if strEq name "IO.println" then fnChain (TyL.cons tStr TyL.nil) (Ty.con "Unit" TyL.nil)
@@ -2504,7 +2516,7 @@ def isStrE (e : Expr) : Bool :=
   match e with
   | Expr.str _ => true
   | Expr.bin op _ _ => strEq op "++"
-  | Expr.call f _ => strEq f "strSub" || strEq f "natToStr" || strEq f "byteStr"
+  | Expr.call f _ => strEq f "strSub" || strEq f "natToStr" || strEq f "byteStr" || strEq f "utf8Str"
   | _ => false
 
 mutual
@@ -2691,6 +2703,7 @@ static V rt_strEq(V a, V b) { return rt_s(a)->n == rt_s(b)->n && memcmp(rt_s(a)-
 static V rt_natEq(V a, V b) { return a == b; }
 static V rt_natToStr(V n) { char buf[32]; snprintf(buf, sizeof buf, \"%lld\", (long long)n); return rt_mk(buf, strlen(buf)); }
 static V rt_byteStr(V b) { char c = (char)b; return rt_mk(&c, 1); }
+static V rt_utf8Str(V n) { char q[4]; long k = 0; if (n < 0x80) q[k++] = (char)n; else if (n < 0x800) { q[k++] = (char)(0xC0 | (n >> 6)); q[k++] = (char)(0x80 | (n & 0x3F)); } else if (n < 0x10000) { q[k++] = (char)(0xE0 | (n >> 12)); q[k++] = (char)(0x80 | ((n >> 6) & 0x3F)); q[k++] = (char)(0x80 | (n & 0x3F)); } else { q[k++] = (char)(0xF0 | (n >> 18)); q[k++] = (char)(0x80 | ((n >> 12) & 0x3F)); q[k++] = (char)(0x80 | ((n >> 6) & 0x3F)); q[k++] = (char)(0x80 | (n & 0x3F)); } return rt_mk(q, k); }
 static V rt_nsub(V a, V b) { return a > b ? a - b : 0; }
 static V rt_ndiv(V a, V b) { return b == 0 ? 0 : a / b; }
 static V rt_nmod(V a, V b) { return b == 0 ? a : a % b; }
@@ -2808,7 +2821,7 @@ partial def dumpDL (ds : DL) : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v0.3.2"
+    IO.println "lean0 v0.3.3"
     return 0
   match args.getLast? with
   | none =>

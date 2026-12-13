@@ -45,6 +45,12 @@
 - 具名条件：`if h : c then a else b`、`match h : e with ...`（名字本身目前不参与运算）。
 - 测试：新增 `tests/typed_let.lean`（27）与 `tests/io_typed_mut.lean`（输出 4）。
 
+## v0.3.3 变更（字符串转义）
+
+- 字符串转义新增 `\xHH`（2 位十六进制码点）与 `\uHHHH`（4 位十六进制码点），均按 Unicode 码点编码为 UTF-8（与真 Lean 一致，如 `"\xFF"` 是 `ÿ` 而非原始字节）。
+- 新内建 `utf8Str : Nat → String`：宿主端 `String.singleton (Char.ofNat n)`，C 端 `rt_utf8Str` 编码 UTF-8。
+- 测试：新增 `tests/escapes.lean`（11）。
+
 ## 编译速度
 
 - 原生编译器（stage2）编译 fib：约 2 毫秒；编译 lean0 自身：约 0.7 秒。
@@ -59,7 +65,7 @@
 | `lean0.lean` | 编译器（子集部分）+ Lean 专用宿主驱动 `main` |
 | `fib.lean` | 测试程序，斐波那契，结果 6765 |
 | `bootstrap.sh` | 一键自举与校验脚本 |
-| `tests/` | 测试程序：`shape.lean`（inductive + match，32）、`lang_features.lean`（let、比较与逻辑运算、块注释、section/属性/private，2287）、`lists_chars.lean`（List、Option、`::`、字符，165）、`closures.lean`（lambda、闭包、遮蔽，59）、`classes.lean`（类型类，35）、`donotation.lean`（纯 do，1018）、`layout.lean`（多行 do 与续行，1029）、`io_hello.lean`（IO 输出，逐字节比较）、`io_loops.lean`（for 与可变变量，逐字节比较）、`io_while.lean`（while 与多个可变变量）、`dict.lean`（带约束的多态函数，38）、`lexer_features.lean`（嵌套注释、进制字面量、Unicode 运算符，1060）、`unicode.lean`（Unicode 标识符，12）、`raw_strings.lean`（raw string 与 `«»`，53）、`layout_let.lean`（多行 let，9）、`syntax_v3.lean`（typed lambda、`@`、`if let`、`have`/`show`，52）、`where.lean`（where 子句，8）、`nat_patterns.lean`（Nat 常量模式，68）、`typed_let.lean`（类型标注 let、具名 if/match，27）、`io_typed_mut.lean`（类型标注 let mut）。
+| `tests/` | 测试程序：`shape.lean`（inductive + match，32）、`lang_features.lean`（let、比较与逻辑运算、块注释、section/属性/private，2287）、`lists_chars.lean`（List、Option、`::`、字符，165）、`closures.lean`（lambda、闭包、遮蔽，59）、`classes.lean`（类型类，35）、`donotation.lean`（纯 do，1018）、`layout.lean`（多行 do 与续行，1029）、`io_hello.lean`（IO 输出，逐字节比较）、`io_loops.lean`（for 与可变变量，逐字节比较）、`io_while.lean`（while 与多个可变变量）、`dict.lean`（带约束的多态函数，38）、`lexer_features.lean`（嵌套注释、进制字面量、Unicode 运算符，1060）、`unicode.lean`（Unicode 标识符，12）、`raw_strings.lean`（raw string 与 `«»`，53）、`layout_let.lean`（多行 let，9）、`syntax_v3.lean`（typed lambda、`@`、`if let`、`have`/`show`，52）、`where.lean`（where 子句，8）、`nat_patterns.lean`（Nat 常量模式，68）、`typed_let.lean`（类型标注 let、具名 if/match，27）、`io_typed_mut.lean`（类型标注 let mut）、`escapes.lean`（`\xHH`/`\uHHHH` 转义，11）。
 | `unit/` | 类型解析与签名的查看工具；`unit/neg/` 是必须被拒绝的类型错误程序 |每个都会与真正的 Lean 结果比较 |
 
 运行：
@@ -158,11 +164,11 @@ cmp stage2.c stage3.c
 - 声明：`inductive T where | C (x : A) ... deriving Inhabited`、`structure S where f : A ... deriving Inhabited`、`def f (a b : A) (c : B) : R := e`（多名字 binder、多 token 的类型都能跳过）、`where` 子句、`partial def`、`mutual ... end`、`section`/`end`、`namespace`/`open`（只跳过）、`private`/`protected`、属性 `@[...]`、`#eval ...`（跳过）。另外 `import`、`theorem`、`lemma`、`example`、`abbrev`、`opaque`、`axiom`、`constant`、`variable`、`universe`、`set_option`、`attribute`、`export`、`noncomputable`、`unsafe` 顶层也会跳过（parse-only）。
 - 注释：`-- 行注释` 与可嵌套的 `/- 块注释 -/`。
 - 标识符：ASCII 与 UTF-8 Unicode（如 `αβ`）、`«...»` 转义标识符；生成 C 时非安全字节会编码成 `_xHH`。
-- 表达式：Nat（十进制、`0x`、`0b`、`0o`、`_` 分隔）与字符串字面量（支持 `\n \t \r \0 \" \\`，以及 raw string `r"..."`/`r#"..."#`）、`true`/`false`（视为 1/0）、变量、函数调用（参数是原子表达式，复合表达式需要括号）、构造子 `T.C a b`、结构体字段 `x.f`、`if c then a else b`、`if h : c then a else b`、`if let pat := e then a else b`、`match e with | T.C x y => ... | _ => ...`（也支持 Nat 常量模式 `| 0 => ...`、具名 `match h : e with`）、前缀 `!`、`@f`、`have`/`show`。
+- 表达式：Nat（十进制、`0x`、`0b`、`0o`、`_` 分隔）与字符串字面量（支持 `\n \t \r \0 \" \\ \xHH \uHHHH`，以及 raw string `r"..."`/`r#"..."#`）、`true`/`false`（视为 1/0）、变量、函数调用（参数是原子表达式，复合表达式需要括号）、构造子 `T.C a b`、结构体字段 `x.f`、`if c then a else b`、`if h : c then a else b`、`if let pat := e then a else b`、`match e with | T.C x y => ... | _ => ...`（也支持 Nat 常量模式 `| 0 => ...`、具名 `match h : e with`）、前缀 `!`、`@f`、`have`/`show`。
 - Unicode 运算符：`≤ ≥ ≠ ∧ ∨ ¬ λ ⇒` 会映射成 `<= >= != && || ! fun =>`。
 - `let x := v` 或 `let x : T := v; body`：可用 `;` 分隔，也可直接换行接续（v0.2.2 起验证多行 `let`）。可以嵌套。`have x : T := v; body` 与 `show T from e` 亦可用于 term。`let x := x + 1; ...` 的右侧指向外层的 `x`，与 Lean 一致。
 - 二元运算符（优先级从低到高）：`||`、`&&`、`== != < > <= >=`、`++ + -`、`* / %`。`== != <` 等在 C 中直接比较数值（适用于 Nat 与 Bool），字符串比较请用内建的 `strEq`。
-- 内建函数（由 C 运行时提供）：`natEq strEq strLen strByte strSub natToStr byteStr`。
+- 内建函数（由 C 运行时提供）：`natEq strEq strLen strByte strSub natToStr byteStr utf8Str`。
 - 列表与 Option：`[a, b]`、`[]`、`x :: xs`、`some x`、`none`，以及对应的模式（`[]`、`x :: xs`、`some x`、`none`）。它们由编译器前置的 prelude 定义（`inductive List`、`inductive Option`），是普通的构造子，所以它们与用户自定义的 inductive 走同样的代码路径。
 - 字符字面量 `'a'`、`'\n'`（仅 ASCII），表示为 Nat 码点；`Char.toNat`/`Char.ofNat` 为恒等。
 - `==`/`!=` 对字符串（字面量、`++`、`strSub`/`natToStr`/`byteStr` 的结果）使用字符串比较；其余情况按数值比较。
