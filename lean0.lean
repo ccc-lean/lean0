@@ -88,6 +88,7 @@ inductive St where
   | smut (x : String) (e : Expr)
   | sset (x : String) (e : Expr)
   | sfor (x : String) (a : Expr) (b : Expr) (body : StL)
+  | sforl (x : String) (e : Expr) (body : StL)
   | swhile (c : Expr) (body : StL)
   deriving Inhabited
 
@@ -1081,10 +1082,28 @@ partial def parseWhileStmt (ts : TL) : StOne :=
     | StsR.mk body rr => StOne.mk (St.swhile c body) rr)
     else StOne.mk (St.sexp (Expr.nat 0)) TL.nil
 
+-- `[a:b]` 是範圍、`[a, b]` 是串列：在 `[` 內深度 0 找 `:` 判別
+partial def colonInBracket (d : Nat) (ts : TL) : Bool :=
+  if isEof (tokOf ts) then false
+  else if natEq d 0 then false
+  else if isSym (tokOf ts) ":" then true
+  else if isSym (tokOf ts) "[" then colonInBracket (d + 1) (restOf ts)
+  else if isSym (tokOf ts) "]" then colonInBracket (d - 1) (restOf ts)
+  else colonInBracket d (restOf ts)
+
 partial def parseForStmt (ts : TL) : StOne :=
-  if isIdTok (tokOf ts) && isKw (tokOf (restOf ts)) "in" && isSym (tokOf (restOf (restOf ts))) "[" then
+  if isIdTok (tokOf ts) && isKw (tokOf (restOf ts)) "in" && isSym (tokOf (restOf (restOf ts))) "[" && colonInBracket 1 (restOf (restOf (restOf ts))) then
     parseForRange (idText (tokOf ts)) (restOf (restOf (restOf ts)))
+  else if isIdTok (tokOf ts) && isKw (tokOf (restOf ts)) "in" then
+    parseForList (idText (tokOf ts)) (restOf (restOf ts))
   else StOne.mk (St.sexp (Expr.nat 0)) TL.nil
+
+partial def parseForList (x : String) (ts : TL) : StOne :=
+  match parseExpr ts with
+  | PE.mk e r => if isKw (tokOf r) "do" then
+    (match parseBlock (restOf r) (posCol (restOf r)) with
+    | StsR.mk body rr => StOne.mk (St.sforl x e body) rr)
+    else StOne.mk (St.sexp (Expr.nat 0)) TL.nil
 
 partial def parseForRange (x : String) (ts : TL) : StOne :=
   match parseExpr ts with
@@ -2551,6 +2570,16 @@ partial def argsInit (ps : SL) (x : String) (a : Expr) (b : Expr) : EL :=
   | SL.nil => EL.nil
   | SL.cons p r => EL.cons (if strEq p x then a else if strEq p "_stop" then b else Expr.var p) (argsInit r x a b)
 
+partial def argsRecL (ps : SL) (x : String) : EL :=
+  match ps with
+  | SL.nil => EL.nil
+  | SL.cons p r => EL.cons (if strEq p x then Expr.var "_tl" else Expr.var p) (argsRecL r x)
+
+partial def argsInitL (ps : SL) (x : String) (e : Expr) : EL :=
+  match ps with
+  | SL.nil => EL.nil
+  | SL.cons p r => EL.cons (if strEq p x then e else Expr.var p) (argsInitL r x e)
+
 -- 循环退出时的返回值
 partial def ctorVal (vs : SL) (sname : String) : Expr :=
   match vs with
@@ -2649,6 +2678,9 @@ partial def dsStmt (o : Bool) (fname : String) (sc : SL) (st : St) (rest : StL) 
   | St.sfor x a b body => (match dsForLoop o fname sc x a b body with
     | DE2.mk callE vs dl => (match dsStmts o fname sc rest with
       | DE.mk rd d2 => DE.mk (letLoopK vs (loopNameOf fname x vs ++ "_st") callE (loopTail rest rd)) (appendDL dl d2)))
+  | St.sforl x e body => (match dsForLoopList o fname sc x e body with
+    | DE2.mk callE vs dl => (match dsStmts o fname sc rest with
+      | DE.mk rd d2 => DE.mk (letLoopK vs (loopNameOf fname x vs ++ "_st") callE (loopTail rest rd)) (appendDL dl d2)))
   | St.swhile c body => (match dsWhileLoop o fname sc c body with
     | DE2.mk callE vs dl => (match dsStmts o fname sc rest with
       | DE.mk rd d2 => DE.mk (letLoopK vs (loopNameOfW fname vs ++ "_st") callE (loopTail rest rd)) (appendDL dl d2)))
@@ -2674,6 +2706,16 @@ partial def dsForLoop (o : Bool) (fname : String) (sc : SL) (x : String) (a : Ex
         | DE.mk lb d1 => DE2.mk (Expr.call lname (argsInit ps x a b)) vs
           (appendDL (loopStructs vs (lname ++ "_st")) (DL.cons (Decl.funcD lname ps (anyTysL ps) anyTy
             (Expr.ifE (Expr.bin "<" (Expr.var x) (Expr.var "_stop")) lb (ctorVal vs (lname ++ "_st")))) d1)))))
+
+partial def dsForLoopList (o : Bool) (fname : String) (sc : SL) (x : String) (e : Expr) (body : StL) : DE2 :=
+  match dedupSL (slAppend sc (SL.cons x SL.nil)) SL.nil with
+  | ps => (match carriedL body sc with
+    | vs => (match loopNameOf fname x vs with
+      | lname => (match dsStmts o fname ps (appendStL body (StL.cons (St.sexp (Expr.call lname (argsRecL ps x))) StL.nil)) with
+        | DE.mk lb d1 => DE2.mk (Expr.call lname (argsInitL ps x e)) vs
+          (appendDL (loopStructs vs (lname ++ "_st")) (DL.cons (Decl.funcD lname ps (anyTysL ps) anyTy
+            (Expr.mat (Expr.var x) (AL.cons "List.cons" (SL.cons x (SL.cons "_tl" SL.nil)) lb
+              (AL.cons "List.nil" SL.nil (ctorVal vs (lname ++ "_st")) AL.nil)))) d1)))))
 
 partial def dsWhileLoop (o : Bool) (fname : String) (sc : SL) (c : Expr) (body : StL) : DE2 :=
   match dedupSL sc SL.nil with
@@ -3000,6 +3042,7 @@ partial def mutS (ss : StL) (ms : SL) : String :=
     | St.sset x e => if slHas ms x then firstErr (mutE e ms) (mutS r ms)
       else "变量 " ++ x ++ " 不是 mut（需要 let mut 声明）"
     | St.sfor x a b body => firstErr (mutE a ms) (firstErr (mutE b ms) (firstErr (mutS body (slRemove ms x)) (mutS r ms)))
+    | St.sforl x e body => firstErr (mutE e ms) (firstErr (mutS body (slRemove ms x)) (mutS r ms))
     | St.swhile c body => firstErr (mutE c ms) (firstErr (mutS body ms) (mutS r ms)))
 end
 
@@ -3055,7 +3098,7 @@ partial def dumpDL (ds : DL) : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v0.3.5"
+    IO.println "lean0 v0.3.6"
     return 0
   match args.getLast? with
   | none =>
@@ -3068,6 +3111,9 @@ def main (args : List String) : IO UInt32 := do
       return 0
     else if args.contains "--parse" then
       IO.print (dumpDL (parseProgram (lexFrom src 0)))
+      return 0
+    else if args.contains "--ds" then
+      IO.print (dumpDL (desugarProg (expandAll (parseProgram (lexFrom (preludeSrc ++ src) 0)))))
       return 0
     else
       IO.print (compile src)

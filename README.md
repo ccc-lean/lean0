@@ -64,6 +64,12 @@
 - 限制：pattern 仍不可嵌套（如 `some (some x)`）；同组改名不处理 let/lambda 遮蔽。
 - 测试：新增 `tests/match_multi.lean`（127）。
 
+## v0.3.6 变更（List 迭代）
+
+- 支持 `for x in xs do ...`（xs 为 List）：降阶为递归辅助函数，对串列做 match 递归；`for i in [a:b] do`（range）不受影响（以 `[` 内深度 0 是否有 `:` 判别）。
+- 诊断新增 `--ds`：打印降阶（desugar）后的声明列表。
+- 测试：新增 `tests/for_list.lean`（10）与 `tests/io_for_list.lean`。
+
 ## 编译速度
 
 - 原生编译器（stage2）编译 fib：约 2 毫秒；编译 lean0 自身：约 0.7 秒。
@@ -78,7 +84,7 @@
 | `lean0.lean` | 编译器（子集部分）+ Lean 专用宿主驱动 `main` |
 | `fib.lean` | 测试程序，斐波那契，结果 6765 |
 | `bootstrap.sh` | 一键自举与校验脚本 |
-| `tests/` | 测试程序：`shape.lean`（inductive + match，32）、`lang_features.lean`（let、比较与逻辑运算、块注释、section/属性/private，2287）、`lists_chars.lean`（List、Option、`::`、字符，165）、`closures.lean`（lambda、闭包、遮蔽，59）、`classes.lean`（类型类，35）、`donotation.lean`（纯 do，1018）、`layout.lean`（多行 do 与续行，1029）、`io_hello.lean`（IO 输出，逐字节比较）、`io_loops.lean`（for 与可变变量，逐字节比较）、`io_while.lean`（while 与多个可变变量）、`dict.lean`（带约束的多态函数，38）、`lexer_features.lean`（嵌套注释、进制字面量、Unicode 运算符，1060）、`unicode.lean`（Unicode 标识符，12）、`raw_strings.lean`（raw string 与 `«»`，53）、`layout_let.lean`（多行 let，9）、`syntax_v3.lean`（typed lambda、`@`、`if let`、`have`/`show`，52）、`where.lean`（where 子句，8）、`nat_patterns.lean`（Nat 常量模式，68）、`typed_let.lean`（类型标注 let、具名 if/match，27）、`io_typed_mut.lean`（类型标注 let mut）、`escapes.lean`（`\xHH`/`\uHHHH` 转义，11）、`interp.lean`（字符串插值，1）、`io_interp.lean`（插值输出）、`match_multi.lean`（多 scrutinee match，127）。
+| `tests/` | 测试程序：`shape.lean`（inductive + match，32）、`lang_features.lean`（let、比较与逻辑运算、块注释、section/属性/private，2287）、`lists_chars.lean`（List、Option、`::`、字符，165）、`closures.lean`（lambda、闭包、遮蔽，59）、`classes.lean`（类型类，35）、`donotation.lean`（纯 do，1018）、`layout.lean`（多行 do 与续行，1029）、`io_hello.lean`（IO 输出，逐字节比较）、`io_loops.lean`（for 与可变变量，逐字节比较）、`io_while.lean`（while 与多个可变变量）、`dict.lean`（带约束的多态函数，38）、`lexer_features.lean`（嵌套注释、进制字面量、Unicode 运算符，1060）、`unicode.lean`（Unicode 标识符，12）、`raw_strings.lean`（raw string 与 `«»`，53）、`layout_let.lean`（多行 let，9）、`syntax_v3.lean`（typed lambda、`@`、`if let`、`have`/`show`，52）、`where.lean`（where 子句，8）、`nat_patterns.lean`（Nat 常量模式，68）、`typed_let.lean`（类型标注 let、具名 if/match，27）、`io_typed_mut.lean`（类型标注 let mut）、`escapes.lean`（`\xHH`/`\uHHHH` 转义，11）、`interp.lean`（字符串插值，1）、`io_interp.lean`（插值输出）、`match_multi.lean`（多 scrutinee match，127）、`for_list.lean`（List 迭代，10）、`io_for_list.lean`（List 迭代输出）。
 | `unit/` | 类型解析与签名的查看工具；`unit/neg/` 是必须被拒绝的类型错误程序 |每个都会与真正的 Lean 结果比较 |
 
 运行：
