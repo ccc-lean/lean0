@@ -3049,7 +3049,40 @@ def preludeSrc : String := "inductive List (a : Type) where\n  | nil\n  | cons (
 "def Nat.min (a b : Nat) : Nat := if a < b then a else b\n" ++
 "def Nat.max (a b : Nat) : Nat := if a < b then b else a\n" ++
 "def Nat.pow (a b : Nat) : Nat := if b == 0 then 1 else a * Nat.pow a (b - 1)\n" ++
-"def Nat.gcd (a b : Nat) : Nat := if b == 0 then a else Nat.gcd b (a % b)\n"
+"def Nat.gcd (a b : Nat) : Nat := if b == 0 then a else Nat.gcd b (a % b)\n" ++
+"def List.filter (p : a -> Bool) (xs : List a) : List a :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => List.nil\n" ++
+"  | List.cons h t => if p h then List.cons h (List.filter p t) else List.filter p t\n" ++
+"def List.take (n : Nat) (xs : List a) : List a :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => List.nil\n" ++
+"  | List.cons h t => if 0 < n then List.cons h (List.take (n - 1) t) else List.nil\n" ++
+"def List.drop (n : Nat) (xs : List a) : List a :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => List.nil\n" ++
+"  | List.cons h t => if 0 < n then List.drop (n - 1) t else xs\n" ++
+"def List.foldr (f : a -> b -> b) (z : b) (xs : List a) : b :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => z\n" ++
+"  | List.cons h t => f h (List.foldr f z t)\n" ++
+"def List.all (xs : List a) (p : a -> Bool) : Bool :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => true\n" ++
+"  | List.cons h t => if p h then List.all t p else false\n" ++
+"def List.any (xs : List a) (p : a -> Bool) : Bool :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => false\n" ++
+"  | List.cons h t => if p h then true else List.any t p\n" ++
+"def List.isEmpty (xs : List a) : Bool :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => true\n" ++
+"  | List.cons _ _ => false\n" ++
+"def List.headD (xs : List a) (d : a) : a :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => d\n" ++
+"  | List.cons h _ => h\n" ++
+"def List.sum (xs : List Nat) : Nat := List.foldl (fun a b => a + b) 0 xs\n"
 
 -- ============ 6f. mut 检查：x := e 要求 x 是 let mut 声明的变量 ============
 partial def slRemove (l : SL) (x : String) : SL :=
@@ -3155,7 +3188,7 @@ partial def dumpDL (ds : DL) : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v0.3.8"
+    IO.println "lean0 v0.3.9"
     return 0
   match args.getLast? with
   | none =>
