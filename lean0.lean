@@ -158,6 +158,53 @@ structure AA where
   ra : TL
   deriving Inhabited
 
+-- 多 scrutinee match：一列 = 數個 pattern + body
+structure Pat where
+  pc : String
+  pv : SL
+  deriving Inhabited
+
+inductive PL where
+  | nil
+  | cons (h : Pat) (t : PL)
+  deriving Inhabited
+
+structure MRow where
+  mps : PL
+  mbody : Expr
+  deriving Inhabited
+
+inductive MRL where
+  | nil
+  | cons (h : MRow) (t : MRL)
+  deriving Inhabited
+
+structure MGrp where
+  gk : String
+  gv : SL
+  gs : MRL
+  deriving Inhabited
+
+inductive MGL where
+  | nil
+  | cons (h : MGrp) (t : MGL)
+  deriving Inhabited
+
+structure PLR where
+  ppl : PL
+  pr : TL
+  deriving Inhabited
+
+structure MRLR where
+  mrl : MRL
+  mr : TL
+  deriving Inhabited
+
+structure ELR where
+  eel : EL
+  er : TL
+  deriving Inhabited
+
 structure CR where
   cn : Nat
   cr : TL
@@ -687,15 +734,127 @@ def parsePat (ts : TL) : PT :=
 
 def consArg (e : Expr) (ar : AR) : AR := consAR e ar
 
-partial def allLitArms (arms : AL) : Bool :=
-  match arms with
-  | AL.nil => true
-  | AL.cons c _ _ rest => (strEq c "#lit" || strEq c "_") && allLitArms rest
-
+-- ============ 4b. 多 scrutinee match 降階 ============
+-- 依第一個 pattern 分組成巢狀 match；同組不同 binder 名用位置改名統一。
 def bindLitVars (vs : SL) (s : Expr) (body : Expr) : Expr :=
   match vs with
   | SL.nil => body
   | SL.cons v rest => if strEq v "_" then bindLitVars rest s body else Expr.letE v s (bindLitVars rest s body)
+
+def headStr (l : SL) : String :=
+  match l with
+  | SL.nil => ""
+  | SL.cons h _ => h
+
+def patKey (p : Pat) : String :=
+  if strEq p.pc "#lit" then "#lit:" ++ headStr p.pv else p.pc
+
+partial def isLitKey (k : String) : Bool := 5 < strLen k && strEq (strSub k 0 5) "#lit:"
+
+partial def allWildLit (g : MGL) : Bool :=
+  match g with
+  | MGL.nil => true
+  | MGL.cons grp rest => (match grp with
+    | MGrp.mk k _ _ => (strEq k "_" || isLitKey k) && allWildLit rest)
+
+mutual
+partial def renameEL (xs : EL) (a : String) (b : String) : EL :=
+  match xs with
+  | EL.nil => EL.nil
+  | EL.cons h t => EL.cons (renameE h a b) (renameEL t a b)
+
+partial def renameAL (arms : AL) (a : String) (b : String) : AL :=
+  match arms with
+  | AL.nil => AL.nil
+  | AL.cons c vs body rest => AL.cons c vs (renameE body a b) (renameAL rest a b)
+
+partial def renameE (e : Expr) (a : String) (b : String) : Expr :=
+  if strEq a b then e
+  else
+    (match e with
+    | Expr.nat _ => e
+    | Expr.str _ => e
+    | Expr.var x => if strEq x a then Expr.var b else e
+    | Expr.call f xs => Expr.call f (renameEL xs a b)
+    | Expr.bin op x y => Expr.bin op (renameE x a b) (renameE y a b)
+    | Expr.bnot x => Expr.bnot (renameE x a b)
+    | Expr.ifE c t f => Expr.ifE (renameE c a b) (renameE t a b) (renameE f a b)
+    | Expr.mat sc arms => Expr.mat (renameE sc a b) (renameAL arms a b)
+    | Expr.letE x v body => Expr.letE x (renameE v a b) (renameE body a b)
+    | Expr.lam ps body => Expr.lam ps (renameE body a b)
+    | Expr.clo nm np caps => Expr.clo nm np (renameEL caps a b)
+    | Expr.dob _ => e)
+end
+
+partial def renameRow (r : MRow) (a : String) (b : String) : MRow :=
+  MRow.mk r.mps (renameE r.mbody a b)
+
+partial def zipRename (r : MRow) (src : SL) (dst : SL) : MRow :=
+  match src with
+  | SL.nil => r
+  | SL.cons h t =>
+    (match dst with
+    | SL.cons h2 t2 => renameRow (zipRename r t t2) h h2
+    | SL.nil => r)
+
+partial def appendMRL (a : MRL) (b : MRL) : MRL :=
+  match a with
+  | MRL.nil => b
+  | MRL.cons h t => MRL.cons h (appendMRL t b)
+
+partial def addToGrps (g : MGL) (key : String) (p : Pat) (row : MRL) : MGL :=
+  match g with
+  | MGL.nil => MGL.cons (MGrp.mk key p.pv row) MGL.nil
+  | MGL.cons grp rest =>
+    (match grp with
+    | MGrp.mk k vs sub =>
+      (if strEq k key then
+        (match vs with
+        | SL.nil => MGL.cons (MGrp.mk k p.pv (appendMRL sub row)) rest
+        | _ => MGL.cons (MGrp.mk k vs (appendMRL sub (match row with
+          | MRL.cons r _ => MRL.cons (zipRename r p.pv vs) MRL.nil
+          | MRL.nil => row))) rest)
+       else MGL.cons grp (addToGrps rest key p row)))
+
+partial def groupRows (rows : MRL) (acc : MGL) : MGL :=
+  match rows with
+  | MRL.nil => acc
+  | MRL.cons r rest =>
+    (match r.mps with
+    | PL.nil => groupRows rest acc
+    | PL.cons p pret => groupRows rest (addToGrps acc (patKey p) p (MRL.cons (MRow.mk pret r.mbody) MRL.nil)))
+
+mutual
+partial def alOf (rest : EL) (g : MGL) : AL :=
+  match g with
+  | MGL.nil => AL.nil
+  | MGL.cons grp rst => (match grp with
+    | MGrp.mk k vs sub => AL.cons k vs (nest rest sub) (alOf rest rst))
+
+partial def litLevel (s : Expr) (rest : EL) (g : MGL) : Expr :=
+  match g with
+  | MGL.nil => Expr.nat 0
+  | MGL.cons grp rst =>
+    (match grp with
+    | MGrp.mk k vs sub =>
+      (if strEq k "_" then bindLitVars vs s (nest rest sub)
+       else Expr.ifE (Expr.bin "==" s (Expr.nat (strToNat (strSub k 5 (strLen k)) 0 0))) (nest rest sub) (litLevel s rest rst)))
+
+partial def nest (ss : EL) (rows : MRL) : Expr :=
+  match ss with
+  | EL.nil => (match rows with | MRL.cons r _ => r.mbody | MRL.nil => Expr.nat 0)
+  | EL.cons s rest =>
+    (match rows with
+    | MRL.nil => Expr.nat 0
+    | _ =>
+      (let g := groupRows rows MGL.nil;
+       if allWildLit g then litLevel s rest g else Expr.mat s (alOf rest g)))
+end
+
+partial def allLitArms (arms : AL) : Bool :=
+  match arms with
+  | AL.nil => true
+  | AL.cons c _ _ rest => (strEq c "#lit" || strEq c "_") && allLitArms rest
 
 partial def litChain (s : Expr) (arms : AL) : Expr :=
   match arms with
@@ -1052,19 +1211,47 @@ partial def parseIfElse (c : Expr) (t : Expr) (p : PE) : PE :=
   match p with
   | PE.mk e r3 => PE.mk (Expr.ifE c t e) r3
 
+partial def parseMatchDone (ss : EL) (r1 : TL) : PE :=
+  if isKw (tokOf r1) "with" then
+    (match parseMRows (restOf r1) with
+    | MRLR.mk rows r2 => PE.mk (nest ss rows) r2)
+  else PE.mk (Expr.nat 0) TL.nil
+
+partial def parseScruts (ts : TL) : ELR :=
+  match parseExpr ts with
+  | PE.mk e r =>
+    if isSym (tokOf r) "," then
+      (match parseScruts (restOf r) with
+      | ELR.mk more r2 => ELR.mk (EL.cons e more) r2)
+    else ELR.mk (EL.cons e EL.nil) r
+
+partial def parsePats (ts : TL) : PLR :=
+  match parsePat ts with
+  | PT.mk c vs r =>
+    if isSym (tokOf r) "," then
+      (match parsePats (restOf r) with
+      | PLR.mk more r2 => PLR.mk (PL.cons (Pat.mk c vs) more) r2)
+    else PLR.mk (PL.cons (Pat.mk c vs) PL.nil) r
+
+partial def parseMRows (ts : TL) : MRLR :=
+  if isSym (tokOf ts) "|" then
+    (match parsePats (restOf ts) with
+    | PLR.mk ps r1 =>
+      if isSym (tokOf r1) "=>" then
+        (match parseExpr (restOf r1) with
+        | PE.mk b r2 =>
+          (match parseMRows r2 with
+          | MRLR.mk rst r3 => MRLR.mk (MRL.cons (MRow.mk ps b) rst) r3))
+      else MRLR.mk MRL.nil TL.nil)
+  else MRLR.mk MRL.nil ts
+
 partial def parseMatch (ts : TL) : PE :=
-  if isIdTok (tokOf ts) && isSym (tokOf (restOf ts)) ":" then parseMatchWith (parseExpr (restOf (restOf ts)))
-  else parseMatchWith (parseExpr ts)
-
-partial def parseMatchWith (p : PE) : PE :=
-  match p with
-  | PE.mk s r1 => if isKw (tokOf r1) "with" then parseMatchArms s (parseArms (restOf r1)) else PE.mk s TL.nil
-
-partial def parseMatchArms (s : Expr) (aa : AA) : PE :=
-  match aa with
-  | AA.mk arms r2 =>
-    if allLitArms arms then PE.mk (Expr.letE "_lit" s (litChain (Expr.var "_lit") arms)) r2
-    else PE.mk (Expr.mat s arms) r2
+  if isIdTok (tokOf ts) && isSym (tokOf (restOf ts)) ":" then
+    (match parseScruts (restOf (restOf ts)) with
+    | ELR.mk ss r1 => parseMatchDone ss r1)
+  else
+    (match parseScruts ts with
+    | ELR.mk ss r1 => parseMatchDone ss r1)
 
 partial def parseArms (ts : TL) : AA :=
   if isSym (tokOf ts) "|" then parseArm (restOf ts) else AA.mk AL.nil ts
@@ -2868,7 +3055,7 @@ partial def dumpDL (ds : DL) : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v0.3.4"
+    IO.println "lean0 v0.3.5"
     return 0
   match args.getLast? with
   | none =>

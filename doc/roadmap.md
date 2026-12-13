@@ -1,6 +1,6 @@
 # lean0 / lake0 發展藍圖
 
-本文件規劃 lean0 從目前的 v0.3.4（下一個版本為 v0.3.5）走到「支援完整 Lean 4
+本文件規劃 lean0 從目前的 v0.3.5（下一個版本為 v0.3.6）走到「支援完整 Lean 4
 語法」，再以 lake0 建置 Lean 標準函式庫（`Init`、`Std`）的路線。內容包含
 版本目標、主要工作、驗收標準、跨版本基礎工程、測試策略與風險。
 
@@ -13,7 +13,7 @@
 
 ---
 
-## 1. 現況（v0.3.4）
+## 1. 現況（v0.3.5）
 
 已發佈的版本：
 
@@ -27,9 +27,10 @@
 | v0.3.1 | `where` 子句、Nat 常量模式 |
 | v0.3.2 | 型別標註 `let`/`let mut`、具名 `if`/`match` |
 | v0.3.3 | 字串轉義 `\xHH`/`\uHHHH`、`utf8Str` 內建 |
-| **v0.3.4（目前）** | 字串插值 `s!"..."` |
+| v0.3.4 | 字串插值 `s!"..."` |
+| **v0.3.5（目前）** | 多 scrutinee `match a, b with ...` |
 
-v0.3.4 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
+v0.3.5 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
 
 | 領域 | 現況 | 對應位置 |
 |---|---|---|
@@ -81,7 +82,8 @@ v0.3.4 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
 | lean0 v0.3.2（已完成） | Syntax | 型別標註 `let`/`let mut`、具名 `if`/`match` | 新語法測試與自舉全過 | L |
 | lean0 v0.3.3（已完成） | Syntax | 字串轉義 `\xHH`/`\uHHHH`、`utf8Str` 內建 | 新語法測試與自舉全過 | L |
 | lean0 v0.3.4（已完成） | Syntax | 字串插值 `s!"..."` | 新語法測試與自舉全過 | L |
-| lean0 **v0.3.5**（下一版） | Layout | 完整 offside、模組骨架、oracle、告示/記法覆蓋 | `--parse` 吃多數 `Init` | XL |
+| lean0 v0.3.5（已完成） | Syntax | 多 scrutinee `match`（分組降階） | 新語法測試與自舉全過 | L |
+| lean0 **v0.3.6**（下一版） | Layout | 完整 offside、模組骨架、oracle、告示/記法覆蓋 | `--parse` 吃多數 `Init` | XL |
 | lean0 v0.4 | Elab | 依值型別、metavariable、kernel、instance | `Init` 非 tactic 部分可 elaborate | XL |
 | lean0 v0.5 | Runtime | 新 IR、C backend、RC、大數、UTF-8 | `#eval` 語料與真 Lean 一致 | XL |
 | lean0 v0.6 | Tactic | `by`、simp/rw、終止檢查、deriving | core 定理可被檢查 | XL |
@@ -95,7 +97,7 @@ v0.3.4 已具備的是一個**單檔、子集、自舉到 C** 的編譯器：
 高度不確定）。lean0 與 lake0 可部分並行：lake0 v0.1/v0.2 不依賴 lean0 的
 elaborator，可以先動工。
 
-版本編號：lean0 v0.3.4 已發佈，下一個版本是 **v0.3.5**；之後的大型里程碑以
+版本編號：lean0 v0.3.5 已發佈，下一個版本是 **v0.3.6**；之後的大型里程碑以
 v0.4、v0.5…標示。lake0 獨立編號，從 v0.1 起算，可與 lean0 並行開發。
 
 ---
@@ -195,7 +197,22 @@ raw string、字串插值、科學記號、Oracle harness。
 **尚未完成（移到 v0.3.5）**：完整 offside layout、模組拆分、多 scrutinee
 `match`、科學記號、自訂記法、巨集、Oracle harness。
 
-### v0.3.5 — 完整語法：宣告、記法、巨集
+### v0.3.5 — 多 scrutinee match（已完成）
+
+**實際交付**：
+
+- `match a, b with | p1, p2 => ...`：以 `Pat`/`MRow`/`MGL` 列表示一列多
+  pattern，依第一個 pattern 分組後降階成巢狀 match。
+- 同組 binder 名不同時以 `zipRename` 位置改名統一（`| x, 0 => x | y, 1 => y`
+  正確運作）。
+- 常量/通配組生成 `==` if 鏈（`litLevel`），構造子組生成 switch（`alOf`）。
+- 限制：pattern 不可巢狀；改名不處理 let/lambda 遮蔽。
+- 新測試：`tests/match_multi.lean`（127）；自舉不動點維持。
+
+**尚未完成（移到 v0.3.6）**：完整 offside layout、模組拆分、巢狀 pattern、
+自訂記法、巨集、Oracle harness。
+
+### v0.3.6 — 完整語法：宣告、記法、巨集
 
 **目標**：語法面「完整 Lean 4」，parse 全部標準庫，並把語法糖降階到核心 AST。
 
@@ -455,8 +472,9 @@ doc/
 | v0.3.2 | `tests/` 與自舉不動點 | 全過（已完成） |
 | v0.3.3 | `tests/` 與自舉不動點 | 全過（已完成） |
 | v0.3.4 | `tests/` 與自舉不動點 | 全過（已完成） |
-| v0.3.5 | `Init`/`Std` parse 成功率 | 100% / ≥99% |
-| v0.3.6 | `Init`/`Std` parse 成功率 | 100% / 100% |
+| v0.3.5 | `tests/` 與自舉不動點 | 全過（已完成） |
+| v0.3.6 | `Init`/`Std` parse 成功率 | 100% / ≥99% |
+| v0.3.7 | `Init`/`Std` parse 成功率 | 100% / 100% |
 | v0.4 | `Init` 非 tactic elaboration | ≥95%（v0.6 達 100%） |
 | v0.6 | `Init` elaboration 與定理檢查 | 100% |
 | v1.0 | 自舉與 `Init` 測試 | 全過 |
