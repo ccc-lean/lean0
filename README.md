@@ -7,6 +7,13 @@
 
 依赖：Lean 4.12.0（`lean` 命令）与 C 编译器（`cc`，gcc/clang 均可）。不依赖 Mathlib。
 
+## 编译速度
+
+- 原生编译器（stage2）编译 fib：约 2 毫秒；编译 lean0 自身：约 0.7 秒。
+- 解释执行 lean0（`lean --run lean0.lean ...`）编译 fib：约 3.3 秒，编译 lean0 自身约 10 秒（解释器的开销）。
+- `./bootstrap.sh`（默认）：约 27 秒。解释执行只用于必需的检查（种子、与原生一致性），其余全部用原生 stage2。
+- `FULL=1 ./bootstrap.sh`：额外用真正的 Lean 做即时比对，并更新黄金檔 `tests/expected/`。
+
 ## 文件
 
 | 文件 | 说明 |
@@ -14,7 +21,8 @@
 | `lean0.lean` | 编译器（子集部分）+ Lean 专用宿主驱动 `main` |
 | `fib.lean` | 测试程序，斐波那契，结果 6765 |
 | `bootstrap.sh` | 一键自举与校验脚本 |
-| `tests/` | 额外测试程序（`shape.lean`：inductive + match，结果 32） |
+| `tests/` | 测试程序：`shape.lean`（inductive + match，32）、`lang_features.lean`（let、比较与逻辑运算、块注释、section/属性/private，2287）、`lists_chars.lean`（List、Option、`::`、字符，165）、`closures.lean`（lambda、闭包、遮蔽，59）、`classes.lean`（类型类，35）、`donotation.lean`（纯 do，1018）、`layout.lean`（多行 do 与续行，1029）、`io_hello.lean`（IO 输出，逐字节比较）、`io_loops.lean`（for 与可变变量，逐字节比较）、`io_while.lean`（while 与多个可变变量）、`dict.lean`（带约束的多态函数，38）。
+| `unit/` | 类型解析与签名的查看工具；`unit/neg/` 是必须被拒绝的类型错误程序 |每个都会与真正的 Lean 结果比较 |
 
 运行：
 
@@ -45,23 +53,86 @@ cc stage2.c -o stage2
 cmp stage2.c stage3.c
 ```
 
+## 类型检查
+
+- 类型语法：`Nat`、`List Nat`、`Option (List Nat)`、`Nat → Nat` / `Nat -> Nat`、类型变量（小写）。`Char` 当作 `Nat`。
+- 声明：参数与返回值类型保存在 `funcD` 中；构造子与结构体字段的类型保存在 `CL`/`structD` 中；归纳类型可以带参数，如 `inductive List (a : Type) where ...`。
+- 检查器（统一化 + Hindley–Milner 风格的推导，替换表用函数式实现）：
+  - 内建函数签名：`natEq strEq strLen strByte strSub natToStr byteStr Char.toNat Char.ofNat`。
+  - `if` 的条件必须是 `Bool`；`== !=` 两边类型必须一致；`+ - * / %` 与比较运算符要求 `Nat`；`&& ||` 要求 `Bool`；`++` 要求 `String`。
+  - 构造子、模式（包括变量模式）、lambda、`let`、字段访问 `x.f`（x 的类型需要已知）都会检查。
+  - 错误时编译输出 `#error ...`，C 编译会失败。
+- 测试：`tests/*.lean` 全部通过检查；`unit/neg/*.lean` 是必须被拒绝的程序，bootstrap 第 6 步要求 lean0 与真正的 Lean 同时拒绝。
+- 工具：`unit/types_parse.lean`、`unit/types_sig.lean`、`unit/types_decl.lean` 可以直接查看解析与签名结果。
+- 类型类（单参数，monomorphic 实例）：
+  - 声明：`class C (a : Type) where m : a → Nat`；实例：`instance : C Nat where m n := ...`（实例方法可以带参数，类型由类的签名代入）。
+  - 实例展开为普通函数 `i_<类>_<类型>_<方法>`；调用处的约束在函数检查完后由最终替换表解出，再改写 AST 把方法名换成实例函数名。
+  - 限制：约束的类型必须在该函数内确定（具体类型）；带约束的多态函数（需要字典参数）会报错；方法名不能被局部变量遮蔽；类名与方法名不带命名空间（用 `open C` 让真正的 Lean 也能使用）。
+
+## do 记号（纯 do）
+
+- 支持 Option 与 Id 两种单子：`do` 块中的语句用 `;` 分隔（没有依赖换行的布局），语句有 `let x ← e`、`let x := e`、`return e` 与表达式。
+- 展开发生在检查之前：函数返回类型是 `Option T` 时，`←` 变成对 `some`/`none` 的模式匹配，`return e` 变成 `some e`；否则（Id）`←` 当作 `let`，`return e` 变成 `e`。
+- 纯 `do` 在真正的 Lean 中写作 `Id.run do`，lean0 把 `Id.run` 直接略过。
+- 测试：`tests/donotation.lean`（结果 1018）；`unit/neg/do_bind_nat.lean` 必须被拒绝。
+- 布局（依赖欄位）：词法记录每个 token 的欄位与"是否为行首"。`do` 块的语句以第一个语句的欄位为基准：行首且欄位等于基准的 token 开始新语句；欄位更小的行首 token 结束整个块；欄位更大的行是续行。语句之间也可以用 `;`。
+- 限制：没有 IO 的 `do`、没有 `for`/`while`/`mut`。布局只在 `do` 块内生效；顶层声明仍靠关键字分隔。
+
+## IO 与 main
+
+- `IO T` 在类型层面等同于 `T`：IO 是急切求值的，副作用在求值时发生，`do` 语句的顺序就是 C 语句的顺序。因此 IO 的 `do` 直接使用 Id 的展开规则。
+- 内建：`IO.println : String → Unit`、`toString : Nat → String`、`pure : a → a`。
+- `def main : IO Unit` 时程序执行但不打印返回值；`def main : Nat` 时打印数值。
+- 测试：`tests/io_hello.lean` 的完整输出与真正的 Lean（`lean --run`）逐字节一致（bootstrap 第 5b 步）。
+- 限制：没有 `for`/`while`/`mut`，没有 `IO` 的错误处理，没有读取输入。
+
+## 可变变量与 for 循环
+
+- `let mut x := e`；`x := e` 重新赋值（直线代码中等价于重新绑定）。
+- mut 检查：`x := e` 的 `x` 必须是 `let mut` 声明的变量（循环体可以赋值外层的 mut 变量；循环变量与 `let` 遮蔽后的变量不可赋值）。违反时输出 `#error`。测试：`unit/neg/assign_not_mut.lean`。
+- `for i in [a:b] do <块>`：展开成递归的顶层函数 `<函数名>_for_<i>_<可变变量>`。循环结束后可变变量被重新绑定为循环的返回值。
+- 测试：`tests/io_loops.lean`（输出 45、6，与真正的 Lean 逐字节一致）。
+- `while 条件 do <块>`：同样展开成递归函数（`<函数名>_while_<可变变量>`）。
+- 多个可变变量：循环返回一个生成的结构体 `<循环名>_st.mk(...)`，循环结束后用模式匹配重新绑定。
+- 循环作为块的最后一条语句时，值是 `Unit`。
+- 限制：
+  - 循环体中的重新赋值只能是循环体的顶层语句（不能放在 `if` 里）；
+  - 同一函数中两个循环若循环变量与可变变量都相同，生成的函数会重名；
+  - 循环是递归实现：用默认优化编译时，约 10 万次迭代以内没问题，更长的循环请用 `cc -O2`（gcc/clang 会把尾递归优化成循环，已验证 100 万次）；
+
+## 带约束的多态函数（字典传递）
+
+- `def f [C a] (x : a) : R`：约束变成一个额外的参数 `_dict_C_a`，类型 `#C a`，调用者不需要传递。
+- 每个实例 `instance : C T` 生成一个字典标签（`dict_C_T`，值为程序中的位置 + 1）。调用 `f` 时，检查器记录约束，解出具体类型后由改写阶段插入标签。
+- 在多态函数内部调用类的方法时，生成分派函数 `disp_C_m(d, args)`，按字典的标签选择实例。
+- 限制：约束只能是 `[C a]` 形式（单参数类、类型变量）；没有隐式的 `{α : Type}`；字典参数必须在普通参数之前。
+
 ## 子集语法
 
-- 声明：`inductive T where | C (x : A) ... deriving Inhabited`、`structure S where f : A ... deriving Inhabited`、`def f (x : A) ... : R := e`、`partial def`、`mutual ... end`（只是跳过关键字）。
-- 类型只看名字，不做类型检查，所有值在 C 中都是同一种 `V`（`intptr_t`）。
-- 表达式：Nat 与字符串字面量（支持 `\n \t \" \\`）、`true`/`false`（视为 1/0）、变量、函数调用（参数是原子表达式，需要括号包住复合表达式）、构造子 `T.C a b`、结构体字段 `x.f`、`if c then a else b`、`match e with | T.C x y => ... | _ => ...`、前缀 `!`。
-- 二元运算符：`|| && < > ++ + - * / %`，优先级与 Lean 一致。
-- 内建函数（由 C 运行时提供，Lean 侧有同名实现）：`natEq strEq strLen strByte strSub natToStr byteStr`。用 `natEq a b` 代替 Nat 的 `==`，用 `strEq` 代替字符串的 `==`，因为代码生成时没有类型信息。
+- 声明：`inductive T where | C (x : A) ... deriving Inhabited`、`structure S where f : A ... deriving Inhabited`、`def f (a b : A) (c : B) : R := e`（多名字 binder、多 token 的类型都能跳过）、`partial def`、`mutual ... end`、`section`/`end`、`namespace`/`open`（只跳过）、`private`/`protected`、属性 `@[...]`、`#eval ...`（跳过）。
+- 注释：`-- 行注释` 与 `/- 块注释 -/`。
+- 表达式：Nat 与字符串字面量（支持 `\n \t \" \\`）、`true`/`false`（视为 1/0）、变量、函数调用（参数是原子表达式，复合表达式需要括号）、构造子 `T.C a b`、结构体字段 `x.f`、`if c then a else b`、`match e with | T.C x y => ... | _ => ...`、前缀 `!`。
+- `let x := v; body`：必须用 `;` 分隔（不支持依靠换行的布局），可以嵌套。`let x := x + 1; ...` 的右侧指向外层的 `x`，与 Lean 一致。
+- 二元运算符（优先级从低到高）：`||`、`&&`、`== != < > <= >=`、`++ + -`、`* / %`。`== != <` 等在 C 中直接比较数值（适用于 Nat 与 Bool），字符串比较请用内建的 `strEq`。
+- 内建函数（由 C 运行时提供）：`natEq strEq strLen strByte strSub natToStr byteStr`。
+- 列表与 Option：`[a, b]`、`[]`、`x :: xs`、`some x`、`none`，以及对应的模式（`[]`、`x :: xs`、`some x`、`none`）。它们由编译器前置的 prelude 定义（`inductive List`、`inductive Option`），是普通的构造子，所以它们与用户自定义的 inductive 走同样的代码路径。
+- 字符字面量 `'a'`、`'\n'`（仅 ASCII），表示为 Nat 码点；`Char.toNat`/`Char.ofNat` 为恒等。
+- `==`/`!=` 对字符串（字面量、`++`、`strSub`/`natToStr`/`byteStr` 的结果）使用字符串比较；其余情况按数值比较。
 - 入口约定：若程序定义了 `def main : Nat`，生成的 C 打印它的值；若定义了 `compile : String → String`，生成的 C 读取最后一个参数指定的文件，调用 `compile`，把结果打印出来。
+- `fun x y => e`（lambda）：闭包捕获所有可见的局部变量。调用闭包时参数个数必须与 lambda 的形参个数相同（不做柯里化的部分应用）；全局函数可以多给参数，多出的参数会对返回的闭包调用（如 `addN 10 5`）。全局函数本身不能当作值传递（需要包成 lambda）。
 - `def main (参数列表)` 之后的内容不属于子集（这里是 Lean 的 IO 驱动），编译器遇到就停止。
 
 ## 子集的约束（写 lean0.lean 时必须遵守）
 
-- 没有 `let`、`fun`、`do`（驱动除外）、`List`、`Option`、类型参数、Char 字面量、`==`、`<=`、`>=`、`>`（已通过 `binPrec` 支持 `>`，但未用于 lean0 本身）。
-- 嵌套的 `match` 必须加括号，否则 Lean 与子集的 arm 归属可能不同。
+- 没有 `do`（驱动除外）、`Array`、Int、类型类、多态的实例解析（类型只用于跳过）。
+- 没有依靠换行的 `let`（必须用 `;`）。
+- 类型只用于跳过，不做检查。所有值在 C 中都是 `V`（`intptr_t`），因此类型错误只会在运行时或 C 编译阶段暴露。
+- 嵌套的 `match` 必须加括号。
 - 结构体字段名在整个程序里必须唯一（字段访问靠名字查找）。
-- 字符串字面量只能是 ASCII（非 ASCII 字节在字符串中会被拆成错误的字节）。注释可以是中文。
+- 字符串字面量只能是 ASCII；注释可以是中文。
 - 递归必须是尾递归或深度较小的递归。解释器对互递归尾调用处理不佳，所以词法器写成了单个自递归函数 `lexAt`。
+- 同名的局部变量遮蔽顶层定义已修复：局部变量优先于全局名（靠作用域追踪）。
+- 字符串的 `==` 是启发式判断（看表达式形状），不是类型推导；例如两个字符串变量相比，仍会按数值比较。
 
 ## 实现要点
 
@@ -74,7 +145,7 @@ cmp stage2.c stage3.c
 
 - 错误信息很弱：未知名字会生成 `__undefined_xxx`，C 编译阶段会失败。语法错误会生成 `#error syntax error`。
 - 没有类型检查，类型错误只会在运行时或生成的 C 中暴露。
-- 没有闭包、高阶函数、多态与 `let`。
+- 没有闭包、高阶函数与多态。
 - 性能未优化：每次构造都 `malloc`，字符串拼接是复制，没有内存回收。
 - 解释执行 lean0 需要解释器有足够的栈；大文件的词法分析依赖尾递归优化。
 
