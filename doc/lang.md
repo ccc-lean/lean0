@@ -62,20 +62,44 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 ## 4. prelude 函式庫
 
 - 內建（C runtime）：`natEq strEq strLen strByte strSub natToStr byteStr
-  utf8Str`。`strLen` 為位元組數。
+  utf8Str strConcat toString`。`strLen` 為位元組數；`toString` 僅接受
+  `Nat`；`strConcat : List String → String`（v1.7，O(總長) 拼接）。
 - List：`length append map foldl foldr filter take drop all any isEmpty
-  headD sum reverse`（`all`/`any` 為 list 在前）。
+  getD headD sum reverse range rangeR`（`all`/`any` 為 list 在前）。
 - Option：`map isSome isNone getD`。
 - String：`length`（字元數）、`drop`/`take`（字元級）、`push`、
-  `startsWith`。
+  `startsWith`；v1.6 起增加 `isEmpty endsWith isPrefixOf toList foldl map
+  splitOn join intercalate toUpper toLower capitalize`（大小寫轉換僅
+  ASCII；`toList`/`map`/`foldl` 以字元碼點表示）。
 - Nat：`min max pow gcd`。
 - Char：`Char.toNat`/`Char.ofNat`（恆等）。
 - IO：`IO.println IO.print IO.eprint IO.eprintln IO.FS.readFile`。
 
 ## 5. 差異與子集限制（相對完整 Lean 4）
 
-- 單檔編譯：無 import/多模組連結；`namespace` 只跳過不做名稱解析。
+- 編譯器本身單檔編譯；多模組由 `lake0` 串接（依賴在前、跨模組重名
+  檢查，見 `tools/lake0`）。
 - 型別為簡單單態推斷：無依值型別、無宇宙、無證明。
 - 通用泛型以型別變數（`a`/`b`）與單參數型別類（`#C` 字典）支援。
 - `String.length` 與真 Lean 一致為字元數；`strLen` 為位元組數。
 - 部分應用不支援（見 `unit/neg/partial_app.lean`）。
+
+## 6. 語法覆蓋矩陣（v1.9 盤點）
+
+| 特性 | 狀態 | 備註 |
+|---|---|---|
+| `inductive`／`structure`／`class` + `instance` | 支援 | 字典傳遞；`deriving Inhabited` |
+| `def`／`partial def`／`mutual`／`where` | 支援 | |
+| `namespace` 名稱解析／`open` | 支援 | 前綴、unqualified 解析（v1.1） |
+| `let`／`have`／`show`／`@f`／`fun` | 支援 | `let rec` 不支援 |
+| `do`（`let mut`、`for`、`while`、`return`、`Id.run`） | 支援 | `let mut` 僅限 do 內 |
+| `match`（巢狀、多 scrutinee、串列、Nat 字面量、具名） | 支援 | |
+| `s!"..."` 插值、raw string、`\xHH`/`\uHHHH` 轉義 | 支援 | 插值顯示限 `Nat` |
+| Nat 任意精度 | 支援 | word boxing + bignum（v1.4） |
+| 泛型 | 部分 | 型別變數 + 單參數型別類（`#C` 字典） |
+| IO | 部分 | `println/print/eprint/eprintln/FS.readFile` |
+| 多模組 | 部分 | 編譯器單檔；`lake0` 串接 + path 依賴 |
+| 部分應用 | 不支援 | `unit/neg/partial_app.lean` |
+| `let rec`／證明／依值型別／宇宙／`syntax` 巨集 | 不支援 | |
+| `theorem` `lemma` `example` `abbrev` `axiom` `variable` `universe` `set_option` `attribute` `@[...]` `#eval` `private`/`protected` `noncomputable` `unsafe` | 跳過 | parse-only |
+| `String.rev`/`dropRight`/`takeRight`/`trim` | 不支援 | 對應 API 於 Lean 4.36 已移除或受限 |

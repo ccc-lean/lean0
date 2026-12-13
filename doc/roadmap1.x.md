@@ -47,7 +47,7 @@
 | lean0 v1.6（已完成） | Strings | Char/UTF-8 完整語義 | String 函式字元級一致 + splitOn 等 | M |
 | lean0 v1.7（已完成） | Perf | 效能門檻與生成碼最佳化 | strConcat O(N) 拼接 + bench 門檻 | M |
 | lake0 v0.2（已完成） | Build II | 依賴/快取/test | path 依賴、增量建置、`lake0 test` | M |
-| lean0 v1.9 | RC | 盤點與凍結 | 覆蓋矩陣、文件同步、v1.9.x 凍結 | S |
+| lean0 v1.9（已完成） | RC | 盤點與凍結 | 覆蓋矩陣、文件同步、v1.9.x 凍結 | S |
 | lean0 v2.0+ | Research | 研究級功能 | （見 `doc/roadmap.md`） | XL |
 
 排序理由：模組化（v1.1–v1.2）解鎖中大型程式與語料測試，先於 runtime
@@ -256,11 +256,20 @@
 - 驗收：修改單一模組僅重建受影響產物（串接模式下為「全重建但快取
   C 與鏈結」）；`lake0 test` 於 examples 運作。
 
-### v1.9 — RC：盤點與凍結
+### v1.9 — RC：盤點與凍結（已完成）
 
-- 語法覆蓋矩陣（支援/部分/跳過）入 `doc/lang.md`；負面測試補齊；
-  README/roadmap 同步；版本凍結 v1.9.x，僅收 bug。
-- 驗收：`tools/ci.sh` 完整模式綠燈；文件與實作一致抽查。
+- 語法覆蓋矩陣（支援/部分/跳過）入 `doc/lang.md` §6；`doc/lang.md` §4
+  prelude 清單補上 v1.6 的 String API 與 v1.7 的 `strConcat`；§5 修正
+  過時描述（namespace 解析、lake0 多模組）。
+- 負面測試補齊：新增 `unit/neg/type_arith.lean`（Nat 與 String 混算）、
+  `unit/neg/mut_outside_do.lean`（`let mut` 在 do 外）、
+  `unit/neg/bad_field.lean`（非結構體欄位存取）；共 19 項，
+  lean0 與真 Lean 皆拒絕（`FULL=1` 驗證）。
+- README「已知限制」改寫以符合現況（型別檢查、閉包/字典、v1.7 拼接
+  最佳化已列入）；`--version` 更新為 `lean0 v1.9`。
+- 版本凍結 v1.9.x：僅收 bug 修復；新特性移至下一輪 roadmap。
+- 驗收：`FULL=1 ./bootstrap.sh` 與 `tools/ci.sh` 全綠；文件與實作一致抽查
+  （`doc/lang.md` §6 矩陣逐項對照測試與 prelude 實作）。
 
 ---
 
