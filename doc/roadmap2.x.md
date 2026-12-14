@@ -51,7 +51,7 @@ namespace/open 名稱解析、行號診斷、lake0 v0.2（path 依賴、增量�
 | lean0 v2.4 ✅ | Data II | 數值型別與型別導向派送 | `UInt8/16/32/64`、`Float`；數字字面值多型；`++`/`==`/`toString` 依型別派送；structure 字面值 `{ x := .. }` | M |
 | lean0 v2.5 ✅ | Lang I | `Int`、`Char`、匿名建構子、點記法鏈 | `Int`（Euclid 除法、大整數）；`Char` 獨立型別；`⟨a, b⟩`（運算式／樣式／let）；`a.f.g`、`"s".f`；全域函式當值與部分套用 | M |
 | lean0 v2.6 ✅ | Lang II | 真 Lean 慣用寫法 | 前置點建構子 `.c`、建構子箭頭簽名、方程式風格定義、`n+k` 樣式；帶參數 structure、`Prod`／`(a, b)`／`α × β`；`(· + 1)`、`fun (x : T)`、樣式 lambda；Nat→Int 自動轉型 | M |
-| lean0 v2.7 | Data III & FFI | `ByteArray`、二進位 IO、`@[extern]` | `ByteArray`、`IO.FS.readBinFile/writeBinFile`；`@[extern "c"]` 繫結 C 函式 | M |
+| lean0 v2.7 ✅ | Data III & FFI | `ByteArray`、二進位 IO、`@[extern]` | `ByteArray`、`IO.FS.readBinFile/writeBinFile`；`@[extern "c"]` 繫結 C 函式（`lean0_ffi.h`、lake0 `csrc`）；管線 `|>`／`<|`／`|>.`；`IO.println` 接受任意 ToString 值 | M |
 | lean0 v2.8 | Speed | 編譯器效能 | 符號表改雜湊／trie；if 複製改 join point；自舉時間再減半 | M |
 | lake0 v0.3 | Packages | git 依賴、manifest、介面重用 | 依賴鎖定；分檔增量建置 | M |
 | lean0 v2.9 | RC | 盤點與凍結 | 覆蓋矩陣更新、文件同步、v2.9.x 凍結 | S |
@@ -306,16 +306,33 @@ v2.5 之後拿真 Lean 風格的小程式試編，最常擋住的是以下寫法
 **未做**：`(fun x => e) a`（直接套用括號內 lambda）；lambda 參數未標註時的
 Nat→Int 轉型（需要期望型別往下傳）。
 
-### v2.7 — `ByteArray`、二進位 IO、`@[extern]` FFI（Data III & FFI）
+### v2.7 ✅ — `ByteArray`、二進位 IO、`@[extern]` FFI（Data III & FFI）
 
 v3.0 要寫出 `.olean`，需要位元組陣列與二進位檔案輸出，所以排在效能工作之前。
 
-- `ByteArray`：`empty push size get! set! append toList extract`、`ByteArray.mk`/`#[..]` 轉換；
-  runtime 以連續位元組緩衝區實作（不含指標，GC 不掃描）。
+- `ByteArray`：runtime 物件 `{tag, len, buf}`，緩衝區 `{cap, used, d[]}` 不含指標
+  （GC 不掃描）；`push`／`++` 在「len == used 且有空間」時就地追加，否則倍增複製，
+  舊值保持不變（持久語意）。API：`empty push size get! set! append extract toList data
+  foldl isEmpty`、`List.toByteArray`、`ByteArray.mk`、`String.toUTF8`、`String.fromUTF8!`；
+  `==`／`toString` 走描述字串 `Y`。
+- `a[i]!` 改為約束 `#idx`：依容器型別解析成 `baGet` 或 `arrGet`。
 - `IO.FS.writeBinFile`、`IO.FS.readBinFile`、`IO.FS.writeFile`。
-- `@[extern "c_name"]`：宣告直接呼叫 C 函式（lean0 自己的 ABI：參數與回傳都是 `V`）；
-  參數／回傳對應表（Nat→int63/bignum、String→`{n,p}`、UInt*→原生整數）文件化。
-- 驗收：寫出再讀回的位元組檔逐位元一致；FFI 範例（`strlen`/`getenv`）可建置執行。
+- `@[extern "c_name"] opaque f : A → B`（或 `opaque f (x : A) : B`）與
+  `@[extern "c_name"] def …`：宣告的本體換成 `#ext:c_name` 呼叫，產生 C 原型
+  `V c_name(V, …);`。C 端用 lean0 ABI，匯出輔助函式（weak 符號，分檔連結不衝突）
+  宣告在 `runtime/lean0_ffi.h`：`lean0_box_nat`、`lean0_mk_string`、`lean0_string_cstr`、
+  `lean0_mk_bytearray`、`lean0_bytearray_data` 等。lake0 v0.3 的 `csrc` 欄位把 C 檔一起連結。
+- 管線 `x |> f`、`f <| x`、`xs |>.f a`。
+- `IO.println`／`IO.print`／`IO.eprint(ln)` 的引數推斷與改寫時一致包上 `toString`
+  （String 解析成恆等，不增加成本），對齊真 Lean 的 `[ToString α]`。
+- 大寫鏈 `ByteArray.empty.isEmpty`：最長的全域前綴當值，其餘當欄位存取。
+- 修正：分檔編譯時把別的模組的函式當值（`xs.map Lib.f`）會產生未宣告的 C 變數；
+  閉包提升改用「外部介面＋本模組」的函式表（`liftProgM`）。
+- 驗收：golden `io_bytes`（寫出再讀回逐位元一致、管線、任意值 println）與真 Lean
+  輸出相同；`examples/ffi`（getenv、字串反轉、ByteArray 校驗和、IO 動作、函式當值）
+  分檔與 `--concat` 都可建置並通過 `lake0 test`，納入 CI；負面測試 5 項。
+
+**未做**：與真 Lean `lean.h` ABI 相容（v3.x 銜接 ruolean 時再評估）；Nat 輔助函式只處理小於 2^62 的值。
 
 ### lake0 v0.3 — git 依賴、manifest 與介面重用
 

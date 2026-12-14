@@ -12,7 +12,7 @@ else
   FULL=1 ./bootstrap.sh
 fi
 
-echo "[ci 2/3] lake0 範例專案（分檔編譯、增量快取、test、依賴、--concat 相容、跨模組 GC）"
+echo "[ci 2/3] lake0 範例專案（分檔編譯、增量快取、test、依賴、--concat 相容、跨模組 GC、FFI）"
 ( cd examples/demo && ../../tools/lake0 build > /dev/null && ./build/demo > /dev/null \
     && ../../tools/lake0 build > /dev/null && ../../tools/lake0 test > /dev/null \
     && ../../tools/lake0 build --concat > /dev/null && ./build/demo > /dev/null )
@@ -26,6 +26,10 @@ echo "  multi：路徑依賴（../lib）、分檔與 --concat 輸出一致、tes
     && [ "$(LEAN0_GC=8192 ./build/gcmulti)" = "$(printf '1776000\n1992')" ] \
     && [ "$(LEAN0_GC=0 ./build/gcmulti)" = "$(printf '1776000\n1992')" ] )
 echo "  gcmulti：分檔編譯下跨模組物件在高壓 GC（LEAN0_GC=8192）下存活、輸出一致"
+( cd examples/ffi && ../../tools/lake0 build > /dev/null \
+    && [ "$(./build/ffi | sed -n 3p)" = "0nael" ] && ../../tools/lake0 test > /dev/null \
+    && ../../tools/lake0 build --concat > /dev/null && [ "$(./build/ffi | sed -n 6p)" = "[0, 1, 4, 9, 16]" ] )
+echo "  ffi（v2.7）：@[extern] 綁定 C 函式、csrc 連結、跨模組函式當值、分檔與 --concat 一致"
 
 echo "[ci 3/3] 效能門檻（stage2 編譯 fib / lean0）"
 tools/bench.sh --check 3

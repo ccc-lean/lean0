@@ -327,6 +327,46 @@ static V rt_iArith(V opv, V a, V b) {
       return op == 3 ? rt_iMk(na != nb, q) : m; } } }
 }
 static V rt_iToStr(V a) { V s = rt_natToStr(rt_iMag(a)); if (!rt_iNegQ(a)) return s; { long n = rt_s(s)->n; char *buf = (char*)malloc(n + 1); V r; buf[0] = '-'; memcpy(buf + 1, rt_s(s)->p, n); r = rt_mk(buf, n + 1); free(buf); return r; } }
+/* ---- v2.7 ByteArray：表頭 {len, buf} + 共用的只增緩衝區 {cap, used, d[]}。
+   push/append 在「表頭長度 == 緩衝區已用長度」時原地追加（舊表頭只看得到前 len 個位元組，
+   仍是持久語義），否則複製；set! 一律複製。緩衝區不含指標（GC 不掃描內容）。 ---- */
+#define RT_BA 1000000013L
+typedef struct { long cap; long used; unsigned char d[]; } RtBuf;
+typedef struct { long tag; long len; RtBuf *b; } RtBA;
+static RtBuf *rt_bufN(long cap) { RtBuf *b = (RtBuf*)rt_allocK(sizeof(RtBuf) + (cap > 0 ? cap : 1), 1); b->cap = cap > 0 ? cap : 1; b->used = 0; return b; }
+static V rt_baMk(long len, RtBuf *b) { RtBA *a = (RtBA*)rt_allocK(sizeof(RtBA), 0); a->tag = RT_BA; a->len = len; a->b = b; return (V)a; }
+static RtBA *rt_ba(V v) { return (RtBA*)v; }
+static V rt_baOf(const unsigned char *p, long n) { RtBuf *b = rt_bufN(n); memcpy(b->d, p, n); b->used = n; return rt_baMk(n, b); }
+static V rt_baEmpty(void) { return rt_baMk(0, rt_bufN(16)); }
+static V rt_baSize(V a) { return rt_small(rt_ba(a)->len); }
+static V rt_baPush(V av, V x) { RtBA *a = rt_ba(av); RtBuf *b = a->b; unsigned char c = (unsigned char)rt_getS(x);
+  if (a->len == b->used && b->used < b->cap) { b->d[b->used++] = c; return rt_baMk(a->len + 1, b); }
+  { RtBuf *nb = rt_bufN((a->len + 1) * 2); memcpy(nb->d, b->d, a->len); nb->d[a->len] = c; nb->used = a->len + 1; return rt_baMk(a->len + 1, nb); } }
+static V rt_baAppend(V av, V bv) { RtBA *a = rt_ba(av), *y = rt_ba(bv); RtBuf *b = a->b;
+  if (y->len == 0) return av;
+  if (a->len == b->used && b->cap - b->used >= y->len) { memcpy(b->d + b->used, y->b->d, y->len); b->used += y->len; return rt_baMk(a->len + y->len, b); }
+  { RtBuf *nb = rt_bufN((a->len + y->len) * 2); memcpy(nb->d, b->d, a->len); memcpy(nb->d + a->len, y->b->d, y->len); nb->used = a->len + y->len; return rt_baMk(a->len + y->len, nb); } }
+static V rt_baGet(V av, V i) { RtBA *a = rt_ba(av); if (!rt_isS(i) || rt_getS(i) >= a->len) { fputs("PANIC: index out of bounds", stderr); fputc(10, stderr); return 0; } return rt_small(a->b->d[rt_getS(i)]); }
+static V rt_baSet(V av, V i, V x) { RtBA *a = rt_ba(av); V r; if (!rt_isS(i) || rt_getS(i) >= a->len) return av; r = rt_baOf(a->b->d, a->len); rt_ba(r)->b->d[rt_getS(i)] = (unsigned char)rt_getS(x); return r; }
+static V rt_baExtract(V av, V s, V e) { RtBA *a = rt_ba(av); long lo = rt_isS(s) ? (long)rt_getS(s) : a->len, hi = rt_isS(e) ? (long)rt_getS(e) : a->len; if (hi > a->len) hi = a->len; if (lo >= hi) return rt_baEmpty(); return rt_baOf(a->b->d + lo, hi - lo); }
+static V rt_baOfStr(V s) { return rt_baOf((const unsigned char*)rt_s(s)->p, rt_s(s)->n); }
+static V rt_baToStr(V av) { RtBA *a = rt_ba(av); return rt_mk((const char*)a->b->d, a->len); }
+static V rt_baEq(V av, V bv) { RtBA *a = rt_ba(av), *b = rt_ba(bv); return a->len == b->len && memcmp(a->b->d, b->b->d, a->len) == 0 ? rt_small(1) : 0; }
+static V rt_baWrite(V path, V av) { RtBA *a = rt_ba(av); FILE *f = fopen(rt_s(path)->p, "wb"); if (!f) { fprintf(stderr, "cannot open %s", rt_s(path)->p); fputc(10, stderr); exit(1); } if (a->len && fwrite(a->b->d, 1, a->len, f) != (size_t)a->len) { fprintf(stderr, "cannot write %s", rt_s(path)->p); fputc(10, stderr); exit(1); } fclose(f); return 0; }
+static V rt_baRead(V path) { V s = rt_readfileV(path); return rt_baOf((const unsigned char*)rt_s(s)->p, rt_s(s)->n); }
+static V rt_strWrite(V path, V s) { FILE *f = fopen(rt_s(path)->p, "wb"); if (!f) { fprintf(stderr, "cannot open %s", rt_s(path)->p); fputc(10, stderr); exit(1); } fwrite(rt_s(s)->p, 1, rt_s(s)->n, f); fclose(f); return 0; }
+/* v2.7 @[extern] FFI：給使用者 C 函式的匯出輔助（weak：分檔連結時多份定義不衝突）。宣告見 runtime/lean0_ffi.h */
+__attribute__((weak)) V lean0_box_nat(unsigned long long n) { return rt_small((long long)n); }
+__attribute__((weak)) unsigned long long lean0_unbox_nat(V v) { return (unsigned long long)rt_getS(v); }
+__attribute__((weak)) V lean0_box_bool(int b) { return b ? rt_small(1) : 0; }
+__attribute__((weak)) int lean0_unbox_bool(V v) { return v != 0; }
+__attribute__((weak)) V lean0_unit(void) { return 0; }
+__attribute__((weak)) V lean0_mk_string(const char *p, long n) { return rt_mk(p, n); }
+__attribute__((weak)) const char *lean0_string_cstr(V s) { return rt_s(s)->p; }
+__attribute__((weak)) long lean0_string_len(V s) { return rt_s(s)->n; }
+__attribute__((weak)) V lean0_mk_bytearray(const unsigned char *p, long n) { return rt_baOf(p, n); }
+__attribute__((weak)) const unsigned char *lean0_bytearray_data(V a) { return rt_ba(a)->b->d; }
+__attribute__((weak)) long lean0_bytearray_size(V a) { return rt_ba(a)->len; }
 /* v2.4 依型別描述字串比較與顯示：N=Nat/UInt S=String B=Bool F=Float U=Unit L<d>=List A<d>=Array O<d>=Option
    v2.6 P<d1><d2>=Prod（structure 節點 f[0]、f[1]） */
 static const char *rt_dskip(const char *d) {
@@ -339,6 +379,7 @@ static const char *rt_dskip(const char *d) {
 }
 static int rt_eqd(const char *d, V a, V b) {
   switch (*d) {
+  case 'Y': return rt_baEq(a, b) != 0;
   case 'P': return rt_eqd(d + 1, ((Node*)a)->f[0], ((Node*)b)->f[0]) && rt_eqd(rt_dskip(d + 1), ((Node*)a)->f[1], ((Node*)b)->f[1]);
   case 'N': case 'B': return rt_cmpV(a, b) == 0;
   case 'S': return rt_s(a)->n == rt_s(b)->n && memcmp(rt_s(a)->p, rt_s(b)->p, rt_s(a)->n) == 0;
@@ -357,6 +398,7 @@ typedef struct { char *p; long n, cap; } RtSB;
 static void rt_sbput(RtSB *b, const char *s, long n) { if (b->n + n + 1 > b->cap) { b->cap = (b->n + n + 1) * 2; b->p = (char*)realloc(b->p, b->cap); } memcpy(b->p + b->n, s, n); b->n += n; }
 static void rt_showd(RtSB *b, const char *d, V a) {
   switch (*d) {
+  case 'Y': { RtBA *x = rt_ba(a); long i; char t[8]; rt_sbput(b, "[", 1); for (i = 0; i < x->len; i++) { int k = sprintf(t, i ? ", %u" : "%u", x->b->d[i]); rt_sbput(b, t, k); } rt_sbput(b, "]", 1); return; }
   case 'P': rt_sbput(b, "(", 1); rt_showd(b, d + 1, ((Node*)a)->f[0]); rt_sbput(b, ", ", 2); rt_showd(b, rt_dskip(d + 1), ((Node*)a)->f[1]); rt_sbput(b, ")", 1); return;
   case 'N': { V s = rt_natToStr(a); rt_sbput(b, rt_s(s)->p, rt_s(s)->n); return; }
   case 'B': if (rt_truthy(a)) rt_sbput(b, "true", 4); else rt_sbput(b, "false", 5); return;

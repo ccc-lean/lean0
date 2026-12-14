@@ -35,8 +35,11 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
   unqualified 引用優先本命名空間與 `open` 集合）；`section`/`end` 跳過。
 - 跳過（parse-only）：`import`、
   `theorem`、`lemma`、`example`、`abbrev`、`axiom`、`variable`、`universe`、
-  `set_option`、`attribute`、`@[...]`、`#eval` 等、`private`/`protected`、
+  `set_option`、`attribute`、`@[...]`（`@[extern]` 除外）、`#eval` 等、`private`/`protected`、
   `noncomputable`、`unsafe`。
+- FFI（v2.7）：`@[extern "c_name"] opaque f : A → B`（或 `opaque f (x : A) : B`）、
+  `@[extern "c_name"] def f … := …`：呼叫 C 函式 `c_name`，lean0 ABI（每個參數與回傳值
+  都是 `lean0_obj`），輔助函式與型別對應見 `runtime/lean0_ffi.h`；IO 動作直接執行副作用。
 - 入口：`def main : Nat`（印出值）或 `def main : IO Unit`（執行效果）；
   或 `compile : String → String`（讀檔、編譯、印結果，供自舉使用）。
 
@@ -76,10 +79,13 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
   `for x in xs do ...`（List 或 Array；`for _ in` 亦可）、`while c do ...`、`return e`、
   `Id.run do ...`（純 do）；區塊式 `if c then ... else if ... else ...`（可省略 else、
   分支內可賦值 `mut` 變數或 `return`），迴圈內可提前 `return`（v2.3）。
-- 陣列（v2.3）：`#[a, b]`、`a[i]!`（越界印 PANIC 並回傳預設值）、`a[i]`、`a[i]?`。
+- 陣列（v2.3）：`#[a, b]`、`a[i]!`（越界印 PANIC 並回傳預設值）、`a[i]`、`a[i]?`；
+  v2.7 起 `b[i]!` 也可用在 `ByteArray`（回傳 `UInt8`）。
 - 點記法（v2.3）：`x.f args` 依 `x` 的型別派送到 `T.f`，接收者放在第一個型別頭為
   `T` 的參數；structure 欄位投影亦同；`(e).f` 可用。v2.5 起支援鏈 `b.p.x`、
   `c.toNat.toUInt64`、字串與字元字面值 `"abc".length`、`'a'.toNat`，以及全域常數 `origin.x`。
+  v2.7 起大寫鏈 `ByteArray.empty.isEmpty`（最長的全域前綴當值）。
+- 管線（v2.7）：`x |> f`（= `f x`）、`f <| x`（= `f x`）、`xs |>.map f`（= `xs.map f`）。
 - 限制：函式呼叫參數須為原子運算式（複雜運算式加括號）；跨行參數建議
   加括號（無完整 offside layout）。插值 `{…}` 裡可以有字串字面值（v2.5）。
 
@@ -107,7 +113,10 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 - Char（v2.5，獨立型別，表示同 Nat）：`toNat ofNat toString isDigit isUpper isLower isAlpha isAlphanum
   isWhitespace toUpper toLower`；`toString 'a'` 為 `"a"`。
 - `decide b`（v2.5）：lean0 的比較本來就是 Bool，`decide` 為恆等。
-- IO：`IO.println IO.print IO.eprint IO.eprintln IO.FS.readFile`。
+- ByteArray（v2.7）：`empty mkEmpty push size isEmpty get! set! append extract toList data foldl mk`、
+  `b[i]!`、`++`、`==`、`toString`、`List.toByteArray`、`String.toUTF8`、`String.fromUTF8!`。
+- IO：`IO.println IO.print IO.eprint IO.eprintln`（v2.7 起接受任意可 `toString` 的值）、
+  `IO.FS.readFile writeFile readBinFile writeBinFile`。
 
 ## 5. 差異與子集限制（相對完整 Lean 4）
 

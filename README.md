@@ -99,6 +99,15 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v2.7 变更（ByteArray、二进位 IO、`@[extern]` FFI、管线）
+
+- `ByteArray`：`empty`/`push`/`size`/`get!`/`b[i]!`/`set!`/`++`/`extract`/`toList`/`data`/`foldl`/`==`/`toString`，`String.toUTF8`、`String.fromUTF8!`；push 在独占尾端时就地追加（摊销 O(1)）。
+- 二进位档案：`IO.FS.writeBinFile`、`IO.FS.readBinFile`、`IO.FS.writeFile`（为日后输出 `.olean` 打底）。
+- `@[extern "c_name"] opaque f : A → B` 与 `@[extern "c_name"] def …`：呼叫使用者的 C 函式（lean0 ABI：参数与回传皆为 `lean0_obj`），辅助函式见 `runtime/lean0_ffi.h`；`lakefile.toml` 新增 `csrc = ["c/ffi.c"]`（lake0 v0.3），范例 `examples/ffi`。
+- 管线 `x |> f`、`f <| x`、`xs |>.map f`。
+- `IO.println`/`IO.print` 接受任何可 `toString` 的值（`IO.println xs.length`、`IO.println (3, "x")`）。
+- `ByteArray.empty.isEmpty` 这类「全域值.栏位」大写链；分档编译时可把别的模组的函式当值传递（`xs.map Lib.f`）。
+
 ## v2.6 变更（真 Lean 惯用写法：泛型资料与方程式定义）
 
 - 带参数的 `inductive` 建构子可写箭头签名：`| node : Tree α → α → Tree α → Tree α`；前置点建构子 `.leaf`、`.node l v r`（运算式与样式，依预期型别解析）。
@@ -159,7 +168,7 @@
 
 - `lake0 new <name>`：建立 `lakefile.toml`、`src/Util.lean`、`src/Main.lean` 与
   `tests/Smoke.lean`（含黄金檔）骨架。
-- `lake0 build`：读取 `lakefile.toml`（字段 `name`、`src`、`main`、`deps`），
+- `lake0 build`：读取 `lakefile.toml`（字段 `name`、`src`、`main`、`deps`、`csrc`），
   从主模块沿 `import` 拓扑排序（依赖在前、循环 import 报错、缺模块报错），
   做跨模块顶层重名检查。**分档编译（v2.0）**：每模块先产介面
   `build/<mod>.i0`（`LEAN0_OPTS=--interface`）、再产物件 `build/<mod>.c`
@@ -169,6 +178,7 @@
   用于问题二分；`lake0 test --concat` 同。
 - `deps = ["../lib"]`：路径依赖；`import` 会先查本专案 `src/`，再依序查依赖的
   `src/`（示例见 `examples/multi` → `examples/lib` 的 `Lib.triple`）。
+- `csrc = ["c/ffi.c"]`（v0.3）：`@[extern]` 用的 C 原始档，链接时一起编译并纳入快取键（示例 `examples/ffi`）。
 - 增量快取：分档模式以「该模块源码 + 依赖 `.i0` 累积内容 + 编译器 cksum」
   为每模块键，改一个模块只重编它与其下游；链接键另计。
 - `lake0 test`：编译并执行 `tests/*.lean`，有 `tests/expected/<name>.out` 时逐字比对。
@@ -222,6 +232,7 @@
 - 类型为简单单态推断：无依值类型、无宇宙、无证明（完整差异见 `doc/lang.md` §5/§6）。
 - Nat 与 Int 混合运算的自动转型只在两边型别当下都已知时发生（如 lambda 参数未标注型别时不会转，须写 `fun (x : Int) => …`）。
 - `(fun x => …) a` 这种直接套用括号内 lambda 的写法尚不支援。
+- `@[extern]` 的 C 端使用 lean0 自己的 ABI（`runtime/lean0_ffi.h`），与真 Lean 的 `lean.h`（`lean_object*`、引用计数）不相容；Nat 辅助函式只处理小于 2^62 的值。
 - GC 为保守式：堆疊与物件中「看起来像指标」的字会让物件多活一轮（不影响正确性）；只支援单执行绪、堆疊向下成长的平台（x86_64/arm64 的 Linux/macOS）。
 - 解释执行 lean0 需要解释器有足够的栈；大文件的词法分析依赖尾递归优化。
 - 编译管线（v2.1）：纯式内联、非纯式降为语句（`while`/`switch`/`continue`），自尾递回转循环，闭包调用按 arity 走 `rt_ap0..3`；`doc/lang.md` §8。

@@ -1,0 +1,4 @@
+name = "ffi"
+src = "src"
+main = "Main.lean"
+csrc = ["c/ffi.c"]

@@ -1,5 +1,5 @@
 #!/bin/bash
-# lake0 v0.2 —— lean0 專案建置工具（v2.0：分檔編譯；--concat 保留舊串接路徑）
+# lake0 v0.3 —— lean0 專案建置工具（v2.0：分檔編譯；--concat 保留舊串接路徑）
 # 用法：
 #   lake0 new <name>   建立 lakefile.toml、src/ 與 tests/ 骨架
 #   lake0 build [--concat]  分檔編譯（預設；--concat 走舊單檔串接）→ build/<name>
@@ -9,6 +9,7 @@
 #
 # lakefile.toml 欄位：name、src（原始碼目錄，預設 src）、main（主檔，預設 Main.lean）、
 #                    deps（相依專案目錄清單，例如 deps = ["../lib"]，可略）
+#                    csrc（v2.7：@[extern] 用的 C 原始檔清單，例如 csrc = ["c/ffi.c"]，可略）
 # 分檔編譯：每模組介面 build/<mod>.i0（LEAN0_OPTS=--interface）、物件 build/<mod>.c
 #          （--module + 依賴 .i0）、prelude 一次 build/prelude.c（--prelude），最後一次 link。
 # 編譯器：使用 $LEAN0_HOME/build/stage2（lean0 自舉產生的原生編譯器），
@@ -34,7 +35,21 @@ load_config() {
   srcdir=$(toml_get src lakefile.toml "src")
   mainf=$(toml_get main lakefile.toml "Main.lean")
   resolve_deps
+  resolve_csrc
 }
+
+resolve_csrc() { # v2.7：@[extern] FFI 的 C 原始檔，link 時一起編譯
+  CEXTRA=()
+  local line c
+  line=$(grep -E '^[[:space:]]*csrc[[:space:]]*=' lakefile.toml 2>/dev/null | head -1) || true
+  [ -z "$line" ] && return 0
+  for c in $(echo "$line" | sed -E 's/^[^=]*=//' | tr -d '[]"' | tr ',' ' '); do
+    [ -f "$c" ] || die "找不到 C 原始檔：$c"
+    CEXTRA+=("$c")
+  done
+}
+
+cextra_sum() { local c; for c in ${CEXTRA[@]+"${CEXTRA[@]}"}; do cat "$c"; done; }
 
 resolve_deps() {
   DEPS=""
@@ -99,14 +114,14 @@ check_names() { # 串接策略的語義保護：跨模組 top-level 不得重名
 compile_program() { # compile_program <concat 檔> <輸出名稱>；內容與編譯器未變則快取
   local concat="$1" out="$2" key kf
   kf="build/.key.$out"
-  key=$( { cat "$concat"; cksum "$COMPILER"; } | cksum | awk '{print $1 "-" $2}' )
+  key=$( { cat "$concat"; cextra_sum; cksum "$COMPILER"; } | cksum | awk '{print $1 "-" $2}' )
   if [ -f "$kf" ] && [ "$(cat "$kf")" = "$key" ] && [ -f "build/$out.c" ] && [ -x "build/$out" ]; then
     echo "lake0: 快取命中 build/$out"
     return 0
   fi
   echo "lake0: 編譯 $concat → build/$out.c"
   "$COMPILER" "$concat" > "build/$out.c"
-  cc -O2 -w "build/$out.c" -o "build/$out" -lm
+  cc -O2 -w "build/$out.c" ${CEXTRA[@]+"${CEXTRA[@]}"} -o "build/$out" -lm
   echo "$key" > "$kf"
   echo "lake0: 建置完成 build/$out"
 }
@@ -148,11 +163,11 @@ build_sep() { # build_sep <主檔路徑> <輸出名稱>；分檔編譯＋增量�
     csrcs+=("$cc")
   done
   local lk="build/.key.link.$out" lkey
-  lkey=$( { cat build/prelude.c; for c in "${csrcs[@]}"; do cat "$c"; done; } | cksum | awk '{print $1 "-" $2}' )
+  lkey=$( { cat build/prelude.c; for c in "${csrcs[@]}"; do cat "$c"; done; cextra_sum; } | cksum | awk '{print $1 "-" $2}' )
   if [ -f "$lk" ] && [ "$(cat "$lk")" = "$lkey" ] && [ -x "build/$out" ]; then
     echo "lake0: 快取命中 build/$out"
   else
-    cc -O2 -w build/prelude.c "${csrcs[@]}" -o "build/$out" -lm
+    cc -O2 -w build/prelude.c "${csrcs[@]}" ${CEXTRA[@]+"${CEXTRA[@]}"} -o "build/$out" -lm
     echo "$lkey" > "$lk"
     echo "lake0: 建置完成 build/$out"
   fi
