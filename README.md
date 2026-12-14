@@ -99,6 +99,15 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v2.4 变更（数值型别与型别导向派送）
+
+- `UInt8/16/32/64`（取模运算）、`Float`（`1.5`、`2.5e-3`、`-x`、`Float.sqrt/floor/ceil/round/exp/log/sin/cos/pow`、`toString` 格式与真 Lean 一致）。
+- 数字字面值的型别由上下文决定（`(3 : UInt8)`、`x + 1`），未定型时为 Nat；型别标注 `(e : T)`。
+- 运算子依型别派送：`+ - * / %`、比较、`==`、`++`（List/Array 串接）、位元运算 `&&& ||| ^^^ <<< >>>`；`==` 与 `toString` 支援 List/Array/Option。
+- structure 字面值 `{ x := 1, y := 2 }` 与 `{ p with x := 3 }`。
+- 单档模式只输出用得到的 prelude 函式；用到 `Float.sqrt` 等数学函式的程式连结时要加 `-lm`。
+- 修正 `n % 0`（原本回传 0，现与 Lean 一致回传 `n`）。
+
 ## v2.3 变更（Array、点记法、do 记法修正）
 
 - `Array`：持久向量实作（`push`/`set!`/`pop` 不破坏旧值）；`#[1, 2, 3]`、`a[i]!`、`a[i]`、`a[i]?`；

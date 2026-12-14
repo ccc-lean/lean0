@@ -106,7 +106,7 @@ compile_program() { # compile_program <concat 檔> <輸出名稱>；內容與編
   fi
   echo "lake0: 編譯 $concat → build/$out.c"
   "$COMPILER" "$concat" > "build/$out.c"
-  cc -O2 -w "build/$out.c" -o "build/$out"
+  cc -O2 -w "build/$out.c" -o "build/$out" -lm
   echo "$key" > "$kf"
   echo "lake0: 建置完成 build/$out"
 }
@@ -152,7 +152,7 @@ build_sep() { # build_sep <主檔路徑> <輸出名稱>；分檔編譯＋增量�
   if [ -f "$lk" ] && [ "$(cat "$lk")" = "$lkey" ] && [ -x "build/$out" ]; then
     echo "lake0: 快取命中 build/$out"
   else
-    cc -O2 -w build/prelude.c "${csrcs[@]}" -o "build/$out"
+    cc -O2 -w build/prelude.c "${csrcs[@]}" -o "build/$out" -lm
     echo "$lkey" > "$lk"
     echo "lake0: 建置完成 build/$out"
   fi

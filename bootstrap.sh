@@ -77,7 +77,7 @@ for t in tests/*.lean; do
   name=$(basename "$t" .lean)
   case "$name" in io_*) continue;; esac
   ./build/stage2 "$t" > build/t_$name.c
-  $CC -w build/t_$name.c -o build/t_$name
+  $CC -w build/t_$name.c -o build/t_$name -lm
   OUT=$(./build/t_$name)
   if [ "$FULL" = "1" ]; then
     # 真正的 Lean 要求 main 的类型是 IO，所以参考版本把 main 改名为 entry 再 #eval
@@ -95,7 +95,7 @@ echo "[5b] tests/io_*.lean：完整输出与黄金檔比较"
 for t in tests/io_*.lean; do
   name=$(basename "$t" .lean)
   ./build/stage2 "$t" > build/t_$name.c
-  $CC -w build/t_$name.c -o build/t_$name
+  $CC -w build/t_$name.c -o build/t_$name -lm
   OUT=$(./build/t_$name)
   if [ "$FULL" = "1" ]; then
     REF=$($LEAN --run "$t")

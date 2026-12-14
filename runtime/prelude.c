@@ -175,8 +175,8 @@ static void rt_divmod(Big *a, Big *b, Big **qo, Big **ro) { Big *q = rt_bigN(a->
 static V rt_nadd(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); unsigned long long r = (unsigned long long)x + (unsigned long long)y; if (r <= (unsigned long long)RT_SMAX) return rt_small((long long)r); } return rt_bigadd(rt_toBig(a), rt_toBig(b)); }
 static V rt_nsub(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); return x >= y ? rt_small(x - y) : 0; } int c = rt_cmpV(a, b); if (c <= 0) return 0; return rt_fromBig(rt_bigsubB(rt_toBig(a), rt_toBig(b))); }
 static V rt_nmul(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); if (x == 0 || y == 0) return 0; unsigned long long r = (unsigned long long)x * (unsigned long long)y; if (r <= (unsigned long long)RT_SMAX) return rt_small((long long)r); } return rt_bigmul(rt_toBig(a), rt_toBig(b)); }
-static V rt_ndiv(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long y = rt_getS(b); if (y == 0) return 0; return rt_small(rt_getS(a) / y); } Big *qa, *ra; rt_divmod(rt_toBig(a), rt_toBig(b), &qa, &ra); return rt_fromBig(qa); }
-static V rt_nmod(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long y = rt_getS(b); if (y == 0) return 0; return rt_small(rt_getS(a) % y); } Big *qa, *ra; rt_divmod(rt_toBig(a), rt_toBig(b), &qa, &ra); return rt_fromBig(ra); }
+static V rt_ndiv(V a, V b) { if (rt_isS(b) && rt_getS(b) == 0) return 0; if (rt_isS(a) && rt_isS(b)) { long long y = rt_getS(b); return rt_small(rt_getS(a) / y); } Big *qa, *ra; rt_divmod(rt_toBig(a), rt_toBig(b), &qa, &ra); return rt_fromBig(qa); }
+static V rt_nmod(V a, V b) { if (rt_isS(b) && rt_getS(b) == 0) return a; if (rt_isS(a) && rt_isS(b)) { long long y = rt_getS(b); return rt_small(rt_getS(a) % y); } Big *qa, *ra; rt_divmod(rt_toBig(a), rt_toBig(b), &qa, &ra); return rt_fromBig(ra); }
 static V rt_nlt(V a, V b) { return rt_cmpV(a, b) < 0 ? rt_small(1) : 0; }
 static V rt_nle(V a, V b) { return rt_cmpV(a, b) <= 0 ? rt_small(1) : 0; }
 static V rt_ngt(V a, V b) { return rt_cmpV(a, b) > 0 ? rt_small(1) : 0; }
@@ -250,3 +250,85 @@ static V rt_arrPop(V v) {
 }
 static V rt_arrToList(V v) { RtArr *a = (RtArr*)v; long i; V r = rt_node(0, 0, 0); for (i = a->cnt - 1; i >= 0; i--) { V f[2]; f[0] = rt_aleaf(a, i)->f[i & 31]; f[1] = r; r = rt_node(1, 2, f); } return r; }
 static V rt_forInL(V v) { if (v && !(v & 1) && ((Node*)v)->tag == RT_ARR) return rt_arrToList(v); return v; }
+/* v2.4 UInt8/16/32/64：與 Nat 同一表示（小整數或 bignum），運算後取模 2^bits */
+static unsigned long long rt_toU64(V v) { if (rt_isS(v)) return (unsigned long long)rt_getS(v); { Big *b = (Big*)v; unsigned long long u = 0; if (b->n > 0) u |= b->d[0]; if (b->n > 1) u |= (unsigned long long)b->d[1] << 30; if (b->n > 2) u |= (unsigned long long)b->d[2] << 60; return u; } }
+static V rt_fromU64(unsigned long long u) { if (u <= (unsigned long long)RT_SMAX) return rt_small((long long)u); { Big *b = rt_bigN(3); b->d[0] = (unsigned int)(u & 0x3FFFFFFF); b->d[1] = (unsigned int)((u >> 30) & 0x3FFFFFFF); b->d[2] = (unsigned int)(u >> 60); return rt_fromBig(b); } }
+static unsigned long long rt_umask(long bits) { return bits >= 64 ? ~0ULL : ((1ULL << bits) - 1); }
+static V rt_uOfNat(V bv, V n) { return rt_fromU64(rt_toU64(n) & rt_umask(rt_getS(bv))); }
+static V rt_uArith(V opv, V bv, V av, V cv) {
+  long bits = rt_getS(bv); unsigned long long m = rt_umask(bits), a = rt_toU64(av), b = rt_toU64(cv), r;
+  switch (rt_getS(opv)) {
+  case 0: r = a + b; break; case 1: r = a - b; break; case 2: r = a * b; break;
+  case 3: r = b == 0 ? 0 : a / b; break; case 4: r = b == 0 ? a : a % b; break;
+  case 5: r = a & b; break; case 6: r = a | b; break; case 7: r = a ^ b; break;
+  case 8: r = a << (b % bits); break; case 9: r = a >> (b % bits); break;
+  default: r = 0; }
+  return rt_fromU64(r & m);
+}
+/* v2.4 Float：裝箱的 IEEE 754 double（不需掃描的物件） */
+#define RT_FLT 1000000011L
+static V rt_fbox(double d) { Node *x = (Node*)rt_allocK(sizeof(Node) + sizeof(V), 1); x->tag = RT_FLT; memcpy(&x->f[0], &d, sizeof d); return (V)x; }
+static double rt_fun(V v) { double d; memcpy(&d, &((Node*)v)->f[0], sizeof d); return d; }
+static V rt_fArith(V opv, V a, V b) { double x = rt_fun(a), y = rt_fun(b); switch (rt_getS(opv)) { case 0: return rt_fbox(x + y); case 1: return rt_fbox(x - y); case 2: return rt_fbox(x * y); default: return rt_fbox(x / y); } }
+static V rt_fCmp(V opv, V a, V b) { double x = rt_fun(a), y = rt_fun(b); int r; switch (rt_getS(opv)) { case 0: r = x < y; break; case 1: r = x <= y; break; default: r = x == y; } return r ? rt_small(1) : 0; }
+static V rt_fNeg(V a) { return rt_fbox(-rt_fun(a)); }
+static double rt_ffloor(double x) { long long t; if (!(x == x) || x >= 4503599627370496.0 || x <= -4503599627370496.0 || x == 0) return x; t = (long long)x; if ((double)t > x) t--; return (double)t; }
+static V rt_fAbs(V a) { double x = rt_fun(a); return rt_fbox(x < 0 || (x == 0 && 1 / x < 0) ? -x : x); }
+static V rt_fFloor(V a) { return rt_fbox(rt_ffloor(rt_fun(a))); }
+static V rt_fCeil(V a) { double x = rt_fun(a), f = rt_ffloor(x); if (f == x || !(x == x)) return rt_fbox(x); f = f + 1; return rt_fbox(f == 0 ? -0.0 : f); }
+static V rt_fRound(V a) { double x = rt_fun(a); if (!(x == x) || x >= 4503599627370496.0 || x <= -4503599627370496.0) return rt_fbox(x); if (x >= 0) return rt_fbox(rt_ffloor(x + 0.5)); { double r = -rt_ffloor(-x + 0.5); return rt_fbox(r == 0 ? -0.0 : r); } }
+/* 需要 libm 的函式只在程式用到時才編入（codegen 會在開頭定義 LEAN0_LIBM，連結時要加 -lm） */
+#ifdef LEAN0_LIBM
+#include <math.h>
+static V rt_fSqrt(V a) { return rt_fbox(sqrt(rt_fun(a))); }
+static V rt_fExp(V a) { return rt_fbox(exp(rt_fun(a))); }
+static V rt_fLog(V a) { return rt_fbox(log(rt_fun(a))); }
+static V rt_fSin(V a) { return rt_fbox(sin(rt_fun(a))); }
+static V rt_fCos(V a) { return rt_fbox(cos(rt_fun(a))); }
+static V rt_fPow(V a, V b) { return rt_fbox(pow(rt_fun(a), rt_fun(b))); }
+#endif
+static V rt_fOfNat(V n) { if (rt_isS(n)) return rt_fbox((double)rt_getS(n)); { Big *b = (Big*)n; double d = 0; long i; for (i = b->n - 1; i >= 0; i--) d = d * 1073741824.0 + b->d[i]; return rt_fbox(d); } }
+static V rt_fToU64(V a) { double d = rt_fun(a); if (!(d >= 0)) return 0; if (d >= 18446744073709551616.0) return rt_fromU64(~0ULL); return rt_fromU64((unsigned long long)d); }
+static V rt_fToStr(V a) { double d = rt_fun(a); char buf[400]; if (d != d) return rt_mk("NaN", 3); if (d - d != 0) return d > 0 ? rt_mk("inf", 3) : rt_mk("-inf", 4); snprintf(buf, sizeof buf, "%f", d); return rt_mk(buf, strlen(buf)); }
+static V rt_strLt(V a, V b) { long na = rt_s(a)->n, nb = rt_s(b)->n, n = na < nb ? na : nb; int c = memcmp(rt_s(a)->p, rt_s(b)->p, n); return (c < 0 || (c == 0 && na < nb)) ? rt_small(1) : 0; }
+/* v2.4 依型別描述字串比較與顯示：N=Nat/UInt S=String B=Bool F=Float U=Unit L<d>=List A<d>=Array O<d>=Option */
+static int rt_eqd(const char *d, V a, V b) {
+  switch (*d) {
+  case 'N': case 'B': return rt_cmpV(a, b) == 0;
+  case 'S': return rt_s(a)->n == rt_s(b)->n && memcmp(rt_s(a)->p, rt_s(b)->p, rt_s(a)->n) == 0;
+  case 'F': return rt_fun(a) == rt_fun(b);
+  case 'U': return 1;
+  case 'L': { Node *x = (Node*)a, *y = (Node*)b; while (x->tag == 1 && y->tag == 1) { if (!rt_eqd(d + 1, x->f[0], y->f[0])) return 0; x = (Node*)x->f[1]; y = (Node*)y->f[1]; } return x->tag == y->tag; }
+  case 'A': { RtArr *x = (RtArr*)a, *y = (RtArr*)b; long i; if (x->cnt != y->cnt) return 0; for (i = 0; i < x->cnt; i++) if (!rt_eqd(d + 1, rt_aleaf(x, i)->f[i & 31], rt_aleaf(y, i)->f[i & 31])) return 0; return 1; }
+  case 'O': { Node *x = (Node*)a, *y = (Node*)b; if (x->tag != y->tag) return 0; return x->tag == 0 || rt_eqd(d + 1, x->f[0], y->f[0]); }
+  }
+  return a == b;
+}
+static V rt_eqD(V d, V a, V b) { char buf[64]; long n = rt_s(d)->n < 63 ? rt_s(d)->n : 63; memcpy(buf, rt_s(d)->p, n); buf[n] = 0; return rt_eqd(buf, a, b) ? rt_small(1) : 0; }
+typedef struct { char *p; long n, cap; } RtSB;
+static void rt_sbput(RtSB *b, const char *s, long n) { if (b->n + n + 1 > b->cap) { b->cap = (b->n + n + 1) * 2; b->p = (char*)realloc(b->p, b->cap); } memcpy(b->p + b->n, s, n); b->n += n; }
+static void rt_showd(RtSB *b, const char *d, V a) {
+  switch (*d) {
+  case 'N': { V s = rt_natToStr(a); rt_sbput(b, rt_s(s)->p, rt_s(s)->n); return; }
+  case 'B': if (rt_truthy(a)) rt_sbput(b, "true", 4); else rt_sbput(b, "false", 5); return;
+  case 'S': rt_sbput(b, rt_s(a)->p, rt_s(a)->n); return;
+  case 'F': { V s = rt_fToStr(a); rt_sbput(b, rt_s(s)->p, rt_s(s)->n); return; }
+  case 'U': rt_sbput(b, "()", 2); return;
+  case 'L': { Node *x = (Node*)a; int first = 1; rt_sbput(b, "[", 1); while (x->tag == 1) { if (!first) rt_sbput(b, ", ", 2); first = 0; rt_showd(b, d + 1, x->f[0]); x = (Node*)x->f[1]; } rt_sbput(b, "]", 1); return; }
+  case 'A': { RtArr *x = (RtArr*)a; long i; rt_sbput(b, "#[", 2); for (i = 0; i < x->cnt; i++) { if (i) rt_sbput(b, ", ", 2); rt_showd(b, d + 1, rt_aleaf(x, i)->f[i & 31]); } rt_sbput(b, "]", 1); return; }
+  case 'O': { Node *x = (Node*)a; if (x->tag == 0) rt_sbput(b, "none", 4); else { rt_sbput(b, "(some ", 6); rt_showd(b, d + 1, x->f[0]); rt_sbput(b, ")", 1); } return; }
+  }
+}
+static V rt_showD(V d, V a) { char buf[64]; RtSB b = {0, 0, 0}; V r; long n = rt_s(d)->n < 63 ? rt_s(d)->n : 63; memcpy(buf, rt_s(d)->p, n); buf[n] = 0; rt_showd(&b, buf, a); r = rt_mk(b.p ? b.p : "", b.n); free(b.p); return r; }
+static V rt_uCast(V x) { return x; }
+/* v2.4 Nat 位元運算 &&& ||| ^^^ <<< >>>（任意精度：30 位元一位數） */
+static V rt_nBit(long op, V a, V b) {
+  if (op >= 8) { Big *x = rt_toBig(a); long k = rt_getS(b), q = k / 30, r = k % 30, i; Big *z;
+    if (!rt_isS(b)) return op == 8 ? a : 0;
+    if (op == 8) { if (a == 0) return 0; z = rt_bigN(x->n + q + 1); for (i = 0; i < x->n; i++) { unsigned long long t = (unsigned long long)x->d[i] << r; z->d[i + q] |= (unsigned int)(t & 0x3FFFFFFF); z->d[i + q + 1] |= (unsigned int)(t >> 30); } return rt_fromBig(z); }
+    if (q >= x->n) return 0; z = rt_bigN(x->n - q); for (i = 0; i < x->n - q; i++) { unsigned long long t = x->d[i + q] >> r; if (i + q + 1 < x->n) t |= ((unsigned long long)x->d[i + q + 1] << (30 - r)) & 0x3FFFFFFF; z->d[i] = (unsigned int)t; } return rt_fromBig(z); }
+  if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); return rt_small(op == 5 ? (x & y) : op == 6 ? (x | y) : (x ^ y)); }
+  { Big *x = rt_toBig(a), *y = rt_toBig(b); long n = x->n > y->n ? x->n : y->n, i; Big *z = rt_bigN(n);
+    for (i = 0; i < n; i++) { unsigned int p = i < x->n ? x->d[i] : 0, q2 = i < y->n ? y->d[i] : 0; z->d[i] = op == 5 ? (p & q2) : op == 6 ? (p | q2) : (p ^ q2); }
+    return rt_fromBig(z); }
+}

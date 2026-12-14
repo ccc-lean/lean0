@@ -37,9 +37,13 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 
 ## 3. 運算式
 
-- 字面量：Nat、字串、字元、`true`/`false`（視為 1/0）。
-- 運算子（優先級低→高）：`||`、`&&`、`== != < > <= >=`、`++ + -`、`* / %`；
-  前綴 `!`；`-` 與 `/` 飽和（`0 - 1 = 0`、`1 / 0 = 0`）；除零回 0。`==`/`!=` 對字串用
+- 字面量：Nat、字串、字元、`true`/`false`（視為 1/0）；小數 `1.5`、`2.5e-3`（Float）。
+  數字字面值的型別由上下文決定（Nat、UInt8/16/32/64、Float），未定型時為 Nat（v2.4）。
+- 型別標註 `(e : T)`；structure 字面值 `{ x := 1, y := 2 }`、`{ p with x := 3 }`（v2.4）。
+- 運算子（優先級低→高）：`||`、`&&`、`== != < > <= >=`、`|||`、`^^^`、`&&&`、`++ + -`、`* / %`、`<<< >>>`；
+  前綴 `!` 與 `-`（Float）；Nat 的 `-` 與 `/` 飽和（`0 - 1 = 0`、`1 / 0 = 0`），`n % 0 = n`。
+  運算依運算元型別派送（v2.4）：UInt 取模、Float IEEE 754、`++` 可串接 List/Array、
+  `==` 與 `toString` 支援 List/Array/Option，String 可比大小。`==`/`!=` 對字串用
   位元組比較。
 - 控制流：`if c then a else b`、`if h : c then ...`（具名）、
   `if let pat := e then a else b`、`match e with | pat => ... | _ => ...`、
@@ -71,6 +75,8 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 - List：`length append map foldl foldr filter take drop all any isEmpty
   getD headD sum reverse range rangeR`（`all`/`any` 為 list 在前）。
 - Option：`map isSome isNone getD`。
+- UInt8/16/32/64（v2.4）：`ofNat toNat toFloat toUIntN land lor xor shiftLeft shiftRight`、`Nat.toUIntN`。
+- Float（v2.4）：`ofNat toString neg abs sqrt floor ceil round exp log sin cos pow toUInt64 toUInt32 toUInt8 max min`、`Nat.toFloat`。
 - Array（v2.3，持久向量）：`empty mkEmpty push size getD set! modify pop back! back?
   isEmpty toList foldl foldr map mapIdx filter any all reverse append range
   replicate findIdx? find? extract take drop`、`List.toArray`。
@@ -102,7 +108,8 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 | `do`（`let mut`、`for`、`while`、`return`、`Id.run`） | 支援 | `let mut` 僅限 do 內；區塊 if 與迴圈內 return（v2.3） |
 | `Array`、`#[..]`、`a[i]!`/`a[i]?` | 支援 | v2.3 |
 | 點記法 `x.f` | 部分 | v2.3；鏈 `a.f.g` 待 v2.5 |
-| `UInt*`／`Float`／structure 字面值 `{ x := .. }` | 不支援 | v2.4 |
+| `UInt*`／`Float`／structure 字面值 `{ x := .. }`／型別標註 | 支援 | v2.4 |
+| `Int`／匿名建構子 `⟨..⟩`／點記法鏈 | 不支援 | v2.5 |
 | `match`（巢狀、多 scrutinee、串列、Nat 字面量、具名） | 支援 | |
 | `s!"..."` 插值、raw string、`\xHH`/`\uHHHH` 轉義 | 支援 | 插值顯示限 `Nat` |
 | Nat 任意精度 | 支援 | word boxing + bignum（v1.4） |

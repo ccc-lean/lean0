@@ -48,8 +48,8 @@ namespace/open 名稱解析、行號診斷、lake0 v0.2（path 依賴、增量�
 | lean0 v2.1 ✅ | IR | Typed IR 與降階 | 語句式 IR；自尾遞迴→迴圈；`rt_ap0..3` 特化；無 GNU 語句運算式 | L |
 | lean0 v2.2 ✅ | Runtime III | 記憶體回收（改為保守式 GC） | 長跑堆積有界；`LEAN0_GC=0` 退回 arena；型別推斷 O(log n) 替換表 | L |
 | lean0 v2.3 ✅ | Data I | Array 與點記法 | 持久向量 `Array`、`a[i]!`/`a[i]?`、`#[..]`；`x.f` 依型別派送；do 區塊 if／提前 return 修正 | M |
-| lean0 v2.4 | Data II | 數值型別與型別導向派送 | `UInt8/16/32/64`、`Float`；數字字面值多型；`++`/`==`/`toString` 依型別派送；structure 字面值 `{ x := .. }` | M |
-| lean0 v2.5 | FFI & Diag | `@[extern]` 與診斷 | 繫結 C 函式；點記法鏈 `a.f.g`；剖析失敗一律報錯（消除靜默錯誤碼） | M |
+| lean0 v2.4 ✅ | Data II | 數值型別與型別導向派送 | `UInt8/16/32/64`、`Float`；數字字面值多型；`++`/`==`/`toString` 依型別派送；structure 字面值 `{ x := .. }` | M |
+| lean0 v2.5 | FFI & Diag | `Int`、`@[extern]` 與診斷 | `Int`；繫結 C 函式；點記法鏈 `a.f.g`；匿名建構子 `⟨a, b⟩`；剖析失敗一律報錯（消除靜默錯誤碼） | M |
 | lake0 v0.3 | Packages | git 依賴、manifest、介面重用 | 依賴鎖定；分檔增量建置 | M |
 | lean0 v2.6 | Speed | 編譯器效能 | 符號表改雜湊／trie；if 複製改 join point；自舉時間再減半 | M |
 | lean0 v2.9 | RC | 盤點與凍結 | 覆蓋矩陣更新、文件同步、v2.9.x 凍結 | S |
@@ -219,21 +219,38 @@ IR 具備生命週期資訊時的選項（可做原地更新最佳化）。
 **計畫修正**：UInt*/Float 移到 v2.4，`@[extern]` 移到 v2.5，ByteArray
 隨 v2.5 FFI 一起做（主要用途是 IO 與 C 介接）。
 
-### v2.4 — 數值型別與型別導向派送（Data II）
+### v2.4 — 數值型別與型別導向派送（Data II）【已完成】
 
-**目標**：讓常見的數值程式碼直接能編。
+**交付**
 
-- runtime：`UInt8/16/32/64`（wrapping 語義與真 Lean 一致，unboxed 小值）、
-  `Float`（IEEE 754，boxed double）；`toFloat`、`toUInt64`、`Float.toString`
-  （shortest repr，對齊真 Lean 輸出）。
-- 型別導向派送：`+ - * / % < ==` 依運算元型別選 runtime 函式；數字字面值
-  依期望型別決定（`(3 : UInt8)`、`x + 1` 中的 `1`）。
-- `++`、`==`、`toString` 對 List／Array／Option 派送；`deriving Repr` 先不做。
-- structure 字面值 `{ x := 1, y := 2 }` 與 `{ p with x := 3 }`。
-- 驗收：`tests/io_num.lean`（溢位、除以零、Float 運算與列印）與真 Lean
-  逐位元一致；負面測試：UInt8 與 Nat 混用、字面值超出範圍。
+- runtime：`UInt8/16/32/64` 與 Nat 同一表示（小整數或 bignum），運算後取模
+  2^bits；`Float` 為不需掃描的裝箱 double，`toString` 格式與真 Lean 一致
+  （`%f`、`NaN`、`inf`）。`sqrt/exp/log/sin/cos/pow` 只在程式用到時才編入並需
+  `-lm`；`floor/ceil/round/abs` 不依賴 libm。
+- 數字字面值多型：字面值的型別由上下文決定（`(3 : UInt8)`、`x + 1`），未定型時
+  預設 Nat；UInt 字面值溢位依 Lean 規則取模；Float 字面值 `1.5`、`2.5e-3`、
+  負號 `-x`。
+- 運算子依型別派送：`+ - * / %`、比較、`==`/`!=`、`++` 依運算元型別改寫成對應
+  runtime 函式；`==` 與 `toString` 對 List／Array／Option（可巢狀）用型別描述字串
+  在 runtime 走訪；使用者定義的 `T.beq`、`T.toString` 優先。String 可比大小。
+- 位元運算 `&&& ||| ^^^ <<< >>>`（Nat 任意精度、UInt 取模）。
+- 型別標註 `(e : T)`；structure 字面值 `{ x := 1, y := 2 }`（由期望型別決定結構，
+  不知道時找欄位集合唯一相符的結構）與 `{ p with x := 3 }`。
+- 單檔模式只保留從使用者程式可達的 prelude 函式，輸出的 C 變小，沒用到 Float
+  數學的程式不需要 `-lm`。
+- 修正既有錯誤：`n % 0` 原本回傳 0，改為與 Lean 相同的 `n`。
+- 驗收：`tests/io_num`、`io_struct_lit` 與真 Lean 逐位元一致；`unit/neg` 新增 6 項
+  （UInt8 與 Nat 混用、字面值當 String、Float 取餘數、Float 乘 Nat、structure 缺
+  欄位、structure 多出欄位），真 Lean 同樣拒絕。
 
-### v2.5 — `@[extern]` FFI 與診斷（FFI & Diag）
+**未做（移到 v2.5）**：`Int`；點記法鏈（`c.toNat.toUInt64`）；匿名建構子 `⟨a, b⟩`；
+Char 目前仍等同 Nat，`toString 'a'` 印出數字。
+
+### v2.5 — `Int`、`@[extern]` FFI 與診斷（FFI & Diag）
+
+- `Int`（負數、`Int.toNat`、`n.toInt`、`-` 一元運算）；`Char` 成為獨立型別
+  （`toString 'a'` 印 `a`）。
+- 匿名建構子 `⟨a, b⟩`（依期望型別，與 structure 字面值同一套約束機制）。
 
 - `@[extern "c_name"]`：宣告直接呼叫 C 函式；參數／回傳對應表（Nat→
   int63/bignum、String→`{n,p}`、UInt*→原生整數）文件化；`ByteArray`。
