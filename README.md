@@ -5,7 +5,7 @@
 1. 合法的 Lean 4 程序，`lean --run lean0.lean <file>` 直接解释执行；
 2. 子集编译器自己要编译的源码。`lean0` 把自己编译成 C，再用这个 C 编译出的程序去编译自己，结果必须与解释执行时逐字节相同。
 
-依赖：Lean 4.36.0（`lean` 命令）与 C 编译器（`cc`，gcc/clang 均可）。不依赖 Mathlib。
+依赖：Lean 4.36.0（`lean` 命令；仓库里的 `lean-toolchain` 让 elan 自动选这个版本，4.37.0 也测过）与 C 编译器（`cc`，gcc/clang 均可，macOS 的 Apple clang 用预设参数即可）。不依赖 Mathlib。
 
 ## v0.2.1 变更（前端加固）
 
@@ -106,6 +106,16 @@
 - `deriving BEq`；`instance : C T := ⟨f, g⟩`；型别类别方法 `Shape.area x`；使用者的 `Add`／`Append` 实例接上 `+`／`++`。
 - do 区块的 `match`、`if let`、元组重新赋值 `(a, b) := (b, a + b)`；项层级 `let` 可跨行；`{ x := 1 : T }`。
 - 修正：`&&`／`||` 会误吃其他运算子的型别约束；方程式定义 `| 0 => … | n + 1 => …` 回传非 Nat 时报错。
+
+## v2.8.1 修正（macOS／Apple clang）
+
+- 产生的 C 括号巢状太深（prelude 的长字串串接超过 500 层），Apple clang 预设上限 256 层而编不过。
+  现在 `++`／`||`／`&&` 的长链重建成平衡树，纯条件的 `else if` 链摊平成 C 的 `else if`，
+  过深的纯运算式拆成暂存变数；自编译输出最深 18 层。新增 `tools/cdepth.py`，bootstrap 会检查种子与每个测试的 C 不超过 200 层。
+- 种子编译（`lean --run lean0.lean lean0.lean`）印出的 `PANIC at String.fromUTF8!`：词法分析往前看 3 个位元组时会切到中文字中间，
+  Lean 端 `strSub` 改用 `String.fromUTF8?`，切不开时回传 `""`（行为与原本 PANIC 后的预设值相同）。bootstrap 现在把种子的 PANIC 视为失败。
+- 新增 `lean-toolchain`（4.36.0）；GitHub CI 加 macOS（Apple clang）与 Lean 4.37.0 两个工作。
+- 新测试 `tests/io_deep_nesting.lean`（400 段字串串接、400 个元素的串列、400 层 else if、400 个 `||`）。
 
 ## v2.8 变更（编译器效能、`^` 运算子）
 
