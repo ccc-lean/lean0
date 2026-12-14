@@ -99,6 +99,14 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v2.9 变更（真实程式语料）
+
+- 8 支照真 Lean 惯用写法写的小程式（`tests/io_corpus1..8`）全部能编译、输出与真 Lean 相同。
+- `Except`、`throw`、型别导向的 `pure`；回传型别是 `Option`／`Except` 的 do 里 `←` 会提前回传。
+- `deriving BEq`；`instance : C T := ⟨f, g⟩`；型别类别方法 `Shape.area x`；使用者的 `Add`／`Append` 实例接上 `+`／`++`。
+- do 区块的 `match`、`if let`、元组重新赋值 `(a, b) := (b, a + b)`；项层级 `let` 可跨行；`{ x := 1 : T }`。
+- 修正：`&&`／`||` 会误吃其他运算子的型别约束；方程式定义 `| 0 => … | n + 1 => …` 回传非 Nat 时报错。
+
 ## v2.8 变更（编译器效能、`^` 运算子）
 
 - 自编译 lean0 从约 0.88 秒降到约 0.20 秒（同一台机器，输出的 C 逐位元相同）：

@@ -735,6 +735,19 @@ def startsTyAtom (t : Tok) : Bool :=
   | Tok.sym s => strEq s "("
   | _ => false
 
+-- v2.9 { x := 1 : T } 的型別標註放在欄位串最後
+partial def elLastE (xs : EL) : Expr :=
+  match xs with
+  | EL.cons x EL.nil => x
+  | EL.cons _ r => elLastE r
+  | EL.nil => Expr.nat 0
+
+partial def elInitE (xs : EL) : EL :=
+  match xs with
+  | EL.cons _ EL.nil => EL.nil
+  | EL.cons x r => EL.cons x (elInitE r)
+  | EL.nil => EL.nil
+
 mutual
 partial def parseTyArrow (ts : TL) : TR :=
   match parseTyProd ts with
@@ -1378,7 +1391,8 @@ partial def isFieldStart (ts : TL) : Bool :=
 partial def parseBrace (ts : TL) : PE :=
   if isFieldStart ts then (match parseSFields ts with
     | PE.mk e r => (match e with
-      | Expr.call _ xs => PE.mk (Expr.call "#mk" xs) r
+      | Expr.call fn xs => if strEq fn "#fsA" then PE.mk (Expr.call "#asc" (EL.cons (Expr.call "#mk" (elInitE xs)) (EL.cons (elLastE xs) EL.nil))) r
+        else PE.mk (Expr.call "#mk" xs) r
       | _ => PE.mk e TL.nil))
   else if isSym (tokOf ts) "}" then PE.mk (Expr.nat 0) TL.nil
   else (match parseExpr ts with
@@ -1392,9 +1406,11 @@ partial def parseBrace (ts : TL) : PE :=
 partial def parseSFields (ts : TL) : PE :=
   if isSym (tokOf ts) "}" then PE.mk (Expr.call "#fs" EL.nil) (restOf ts)
   else if isFieldStart ts then (match parseExpr (restOf (restOf ts)) with
-    | PE.mk v r => (match parseSFields (if isSym (tokOf r) "," then restOf r else r) with
+    | PE.mk v r => (match (if isSym (tokOf r) ":" then (match parseTyArrow (restOf r) with
+          | TR.mk t r3 => if isSym (tokOf r3) "}" then PE.mk (Expr.call "#fsA" (EL.cons (tyToE t) EL.nil)) (restOf r3) else PE.mk (Expr.nat 0) TL.nil)
+        else parseSFields (if isSym (tokOf r) "," then restOf r else r)) with
       | PE.mk rest r2 => (match rest with
-        | Expr.call _ xs => PE.mk (Expr.call "#fs" (EL.cons (Expr.str (idText (tokOf ts))) (EL.cons v xs))) r2
+        | Expr.call fn xs => PE.mk (Expr.call fn (EL.cons (Expr.str (idText (tokOf ts))) (EL.cons v xs))) r2
         | _ => PE.mk rest TL.nil)))
   else PE.mk (Expr.nat 0) TL.nil
 
@@ -1583,7 +1599,7 @@ partial def parseStmtIfC (p : PE) : StOne :=
               | StOne.mk st r3 => StOne.mk (St.sexp (Expr.ifE c (Expr.dob tb) (Expr.dob (StL.cons st StL.nil)))) r3)
            else (match parseBlock (restOf r2) (posCol (restOf r2)) with
               | StsR.mk eb r3 => StOne.mk (St.sexp (Expr.ifE c (Expr.dob tb) (Expr.dob eb))) r3))
-        else StOne.mk (St.sexp (Expr.ifE c (Expr.dob tb) (Expr.dob (StL.cons (St.sexp (Expr.call "Unit.unit" EL.nil)) StL.nil)))) r2)
+        else StOne.mk (St.sexp (Expr.ifE c (Expr.dob tb) (Expr.dob (StL.cons (St.sexp (Expr.call "pure" (EL.cons (Expr.call "Unit.unit" EL.nil) EL.nil))) StL.nil)))) r2)
     else StOne.mk (St.sexp (Expr.nat 0)) TL.nil
 
 -- v2.9 do 區塊裡的 `if let p := e then <块> [else <块>]` → match（else 省略時為 pure ()）
@@ -1598,7 +1614,7 @@ partial def parseStmtIfLet (ts : TL) : StOne :=
                   | StOne.mk st r4 => mk (StL.cons st StL.nil) r4)
                 else (match parseBlock (restOf r3) (posCol (restOf r3)) with
                   | StsR.mk eb r4 => mk eb r4))
-              else mk (StL.cons (St.sexp (Expr.call "Unit.unit" EL.nil)) StL.nil) r3))
+              else mk (StL.cons (St.sexp (Expr.call "pure" (EL.cons (Expr.call "Unit.unit" EL.nil) EL.nil))) StL.nil) r3))
         else StOne.mk (St.sexp (Expr.nat 0)) TL.nil)
     else StOne.mk (St.sexp (Expr.nat 0)) TL.nil
 
@@ -3880,6 +3896,34 @@ partial def dictTagOf (cur : DL) (cls : String) (tn : String) : Nat :=
       else dictTagOf r cls tn
     | _ => dictTagOf r cls tn)
 
+-- v2.4 數值型別：UIntN 的位元數（0 表示不是）、與 Nat 同表示的型別
+partial def uBits (n : String) : Nat :=
+  if strEq n "UInt8" then 8 else if strEq n "UInt16" then 16 else if strEq n "UInt32" then 32
+  else if strEq n "UInt64" || strEq n "USize" then 64 else 0
+
+partial def natLike (n : String) : Bool := strEq n "Nat" || strEq n "?"
+
+-- 型別描述字串（runtime 的 eqD/showD 用）；"" 表示不支援
+partial def descOf (t : Ty) : String :=
+  match t with
+  | Ty.con n args => if natLike n || 0 < uBits n then "N"
+    else if strEq n "String" then "S" else if strEq n "Bool" then "B" else if strEq n "Float" then "F"
+    else if strEq n "Int" then "I" else if strEq n "Char" then "C"
+    else if strEq n "Unit" then "U"
+    else if strEq n "ByteArray" then "Y"
+    else if strEq n "Prod" then (match args with
+      | TyL.cons a (TyL.cons b TyL.nil) => (match descOf a with
+        | da => (match descOf b with
+          | db => if strEq da "" || strEq db "" then "" else "P" ++ da ++ db))
+      | _ => "")
+    else if strEq n "List" || strEq n "Array" || strEq n "Option" then (match args with
+      | TyL.cons a TyL.nil => (match descOf a with
+        | d => if strEq d "" then "" else strSub n 0 1 ++ d)
+      | _ => "")
+    else ""
+  | Ty.mv _ => "N"
+  | _ => ""
+
 -- v2.9 BEq 字典：值是一個「兩參數比較函式」的閉包（$F:函式名 或 $D:型別描述給 eqD）
 partial def beqEntry (ds : DL) (t : Ty) : String :=
   match t with
@@ -3991,34 +4035,6 @@ partial def resolveMk (ds : DL) (st : TSt) (isWith : Bool) (nmS : String) (cv : 
         | _ => RN.mk (errSt st "無法確定 structure 字面值的型別，請加上型別標註") "")
     | t => RN.mk (errSt st ("型別 " ++ showTy t ++ " 不是 structure")) "")
   | _ => RN.mk st ""
-
--- v2.4 數值型別：UIntN 的位元數（0 表示不是）、與 Nat 同表示的型別
-partial def uBits (n : String) : Nat :=
-  if strEq n "UInt8" then 8 else if strEq n "UInt16" then 16 else if strEq n "UInt32" then 32
-  else if strEq n "UInt64" || strEq n "USize" then 64 else 0
-
-partial def natLike (n : String) : Bool := strEq n "Nat" || strEq n "?"
-
--- 型別描述字串（runtime 的 eqD/showD 用）；"" 表示不支援
-partial def descOf (t : Ty) : String :=
-  match t with
-  | Ty.con n args => if natLike n || 0 < uBits n then "N"
-    else if strEq n "String" then "S" else if strEq n "Bool" then "B" else if strEq n "Float" then "F"
-    else if strEq n "Int" then "I" else if strEq n "Char" then "C"
-    else if strEq n "Unit" then "U"
-    else if strEq n "ByteArray" then "Y"
-    else if strEq n "Prod" then (match args with
-      | TyL.cons a (TyL.cons b TyL.nil) => (match descOf a with
-        | da => (match descOf b with
-          | db => if strEq da "" || strEq db "" then "" else "P" ++ da ++ db))
-      | _ => "")
-    else if strEq n "List" || strEq n "Array" || strEq n "Option" then (match args with
-      | TyL.cons a TyL.nil => (match descOf a with
-        | d => if strEq d "" then "" else strSub n 0 1 ++ d)
-      | _ => "")
-    else ""
-  | Ty.mv _ => "N"
-  | _ => ""
 
 partial def resolveLit (st : TSt) (cv : Ty) : RN :=
   match resolveDeepSt st cv with
@@ -4805,6 +4821,7 @@ partial def aCarried (arms : AL) (sc : SL) (acc : SL) : SL :=
   | AL.cons _ _ b r => aCarried r sc (eCarried b sc acc)
 end
 
+mutual
 partial def eHasDob (e : Expr) : Bool :=
   match e with
   | Expr.dob _ => true
@@ -4817,6 +4834,7 @@ partial def aHasDob (arms : AL) : Bool :=
   match arms with
   | AL.nil => false
   | AL.cons _ _ b r => eHasDob b || aHasDob r
+end
 
 -- 語句串中（含巢狀 if 分支）是否有 return
 mutual
@@ -7326,7 +7344,7 @@ def usageMsg : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v2.8"
+    IO.println "lean0 v2.9"
     return 0
   if args.contains "--help" then
     IO.println usageMsg

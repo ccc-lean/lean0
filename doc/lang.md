@@ -79,6 +79,9 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
   `for x in xs do ...`（List 或 Array；`for _ in` 亦可）、`while c do ...`、`return e`、
   `Id.run do ...`（純 do）；區塊式 `if c then ... else if ... else ...`（可省略 else、
   分支內可賦值 `mut` 變數或 `return`），迴圈內可提前 `return`（v2.3）。
+  v2.9 起語句層級的 `match`、`if let p := e then …`、元組重新賦值 `(a, b) := (b, a + b)`；
+  回傳型別是 `Option`／`Except` 的 do 中，`←` 失敗時提前回傳 `none`／`.error`，
+  `pure`／`return` 依期望型別包成 `some`／`.ok`，`throw e` 即 `Except.error e`。
 - 陣列（v2.3）：`#[a, b]`、`a[i]!`（越界印 PANIC 並回傳預設值）、`a[i]`、`a[i]?`；
   v2.7 起 `b[i]!` 也可用在 `ByteArray`（回傳 `UInt8`）。
 - 點記法（v2.3）：`x.f args` 依 `x` 的型別派送到 `T.f`，接收者放在第一個型別頭為
@@ -97,6 +100,7 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 - List：`length append map foldl foldr filter take drop all any isEmpty
   getD headD sum reverse range rangeR`（`all`/`any` 為 list 在前）。
 - Option：`map isSome isNone getD`。
+- Except（v2.9）：`.ok`／`.error`、`toOption isOk map mapError bind`、`throw`。
 - UInt8/16/32/64（v2.4）：`ofNat toNat toFloat toUIntN land lor xor shiftLeft shiftRight`、`Nat.toUIntN`。
 - Float（v2.4）：`ofNat toString neg abs sqrt floor ceil round exp log sin cos pow toUInt64 toUInt32 toUInt8 max min`、`Nat.toFloat`。
 - Array（v2.3，持久向量）：`empty mkEmpty push size getD set! modify pop back! back?
@@ -133,7 +137,8 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 
 | 特性 | 狀態 | 備註 |
 |---|---|---|
-| `inductive`／`structure`／`class` + `instance` | 支援 | 字典傳遞；`deriving Inhabited` |
+| `inductive`／`structure`／`class` + `instance` | 支援 | 字典傳遞；`deriving Inhabited`、`deriving BEq`（v2.9）；`instance : C T := ⟨f, g⟩`、`C.m` 方法名稱（v2.9） |
+| `Except`、`throw`、Option/Except 的 do `←` | 支援 | v2.9；其他單子（`StateM` 等）、`try … catch` 不支援 |
 | `def`／`partial def`／`mutual`／`where` | 支援 | |
 | `namespace` 名稱解析／`open` | 支援 | 前綴、unqualified 解析（v1.1） |
 | `let`／`have`／`show`／`@f`／`fun` | 支援 | `let rec` 不支援 |
