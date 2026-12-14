@@ -188,7 +188,23 @@
   用于问题二分；`lake0 test --concat` 同。
 - `deps = ["../lib"]`：路径依赖；`import` 会先查本专案 `src/`，再依序查依赖的
   `src/`（示例见 `examples/multi` → `examples/lib` 的 `Lib.triple`）。
-- `csrc = ["c/ffi.c"]`（v0.3）：`@[extern]` 用的 C 原始档，链接时一起编译并纳入快取键（示例 `examples/ffi`）。
+- `csrc = ["c/ffi.c"]`（v0.3）：`@[extern]` 用的 C 原始档，链接时一起编译并纳入快取键（示例 `examples/ffi`）；依赖套件的 `csrc` 也会一起链接。
+- `[[require]]`（v0.3，与 Lake 的 `lakefile.toml` 写法相同）：
+  ```toml
+  [[require]]
+  name = "mathx"
+  git = "https://github.com/someone/mathx"
+  rev = "v1"            # 分支、标签或 commit，可略（预设远端 HEAD）
+  subDir = "pkgs/mathx" # 可略：套件在仓库的子目录
+
+  [[require]]
+  name = "lib"
+  path = "../lib"
+  ```
+  git 依赖下载到 `.lake/packages/<name>`，实际 commit 锁在 `lake-manifest.json`（Lake 的 manifest 格式），
+  之后的 build 一律用锁定的 commit（删掉 `.lake/` 重抓也一样）；依赖自己的 `[[require]]` 会递回解析；
+  `name` 必须与依赖的 `lakefile.toml` 一致。
+- `lake0 update [名称]`：忽略锁定，取 `rev` 最新的 commit 并改写 manifest；`lake0 deps`：列出解析后的依赖与 commit。
 - 增量快取：分档模式以「该模块源码 + 依赖 `.i0` 累积内容 + 编译器 cksum」
   为每模块键，改一个模块只重编它与其下游；链接键另计。
 - `lake0 test`：编译并执行 `tests/*.lean`，有 `tests/expected/<name>.out` 时逐字比对。

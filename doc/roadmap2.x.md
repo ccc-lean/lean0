@@ -53,7 +53,7 @@ namespace/open 名稱解析、行號診斷、lake0 v0.2（path 依賴、增量�
 | lean0 v2.6 ✅ | Lang II | 真 Lean 慣用寫法 | 前置點建構子 `.c`、建構子箭頭簽名、方程式風格定義、`n+k` 樣式；帶參數 structure、`Prod`／`(a, b)`／`α × β`；`(· + 1)`、`fun (x : T)`、樣式 lambda；Nat→Int 自動轉型 | M |
 | lean0 v2.7 ✅ | Data III & FFI | `ByteArray`、二進位 IO、`@[extern]` | `ByteArray`、`IO.FS.readBinFile/writeBinFile`；`@[extern "c"]` 繫結 C 函式（`lean0_ffi.h`、lake0 `csrc`）；管線 `|>`／`<|`／`|>.`；`IO.println` 接受任意 ToString 值 | M |
 | lean0 v2.8 ✅ | Speed | 編譯器效能 | 全域宣告雜湊索引、名稱解析雜湊、Nat 快速路徑 inline、字串繩；自編譯 0.88s → 0.20s；`^` 運算子；Nat 乘法溢位修正 | M |
-| lake0 v0.3 | Packages | git 依賴、manifest、介面重用 | 依賴鎖定；分檔增量建置 | M |
+| lake0 v0.3 ✅ | Packages | git 依賴、manifest | Lake 寫法的 `[[require]]`（path／git／rev／subDir）、遞迴依賴、`lake-manifest.json` 鎖定、`lake0 update`／`deps`；依賴的 `csrc` | M |
 | lean0 v2.9 | RC | 盤點與凍結 | 覆蓋矩陣更新、文件同步、v2.9.x 凍結 | S |
 | lean0 v3.x | Lean-compat | 輸出 `.olean`、銜接 ruolean、走向 Lean 自舉與 Mathlib | 見 `doc/roadmap3.x.md` | XXL |
 
@@ -334,14 +334,24 @@ v3.0 要寫出 `.olean`，需要位元組陣列與二進位檔案輸出，所以
 
 **未做**：與真 Lean `lean.h` ABI 相容（v3.x 銜接 ruolean 時再評估）；Nat 輔助函式只處理小於 2^62 的值。
 
-### lake0 v0.3 — git 依賴、manifest 與介面重用
+### lake0 v0.3 ✅ — git 依賴與 manifest
 
-- `lakefile.toml` 支援 git 依賴（`deps = [{ git = "...", rev = "..." }]`）
-  與 `lake0-resolve` 產生 manifest 鎖定；本地快取目錄優先。
-- 以 `.i0` 介面做增量：模組原始碼未變 → 只重鏈結不重編（快取鍵從
-  「串接全文」細化為「逐模組內容」）。
-- 驗收：示範套件（含 git 依賴）從零建置；修改單一模組僅重建受影響
-  產物；`lake0 test` 行為不變。
+- 改用與 Lake 相同的 `[[require]]` 寫法（原計畫的 `deps = [{ git = … }]` 放棄，
+  因為目標是讀得懂真 Lake 套件的設定檔）：`name` ＋ `path`，或 `name` ＋ `git` ＋ `rev`（可略）＋ `subDir`（可略）。
+  舊的 `deps = ["../lib"]` 照常可用。
+- git 依賴下載到 `.lake/packages/<name>`；實際 commit 寫進 `lake-manifest.json`
+  （欄位與 Lake 1.1.0 manifest 相同：`url`、`type`、`rev`、`inputRev`、`subDir`、`inherited`…）。
+  有鎖定就用鎖定的 commit，上游更新不影響建置；`lake0 update [名稱]` 才升級。
+- 依賴自己的 `[[require]]` 遞迴解析（下載到根專案的 `.lake/packages`，`inherited: true`）；
+  名稱必須與依賴的 `lakefile.toml` 一致；依賴的 `csrc` 一起連結。
+- `lake0 deps` 列出依賴；`lake0 new` 產生 `.gitignore`（`build/`、`.lake/`）。
+- 逐模組增量快取在 v2.0 已完成（鍵＝模組原始碼＋依賴 `.i0`＋編譯器），這版不再另做。
+- 驗收：`tools/lake_git_test.sh`（納入 CI）在暫存目錄建本地 git 套件，驗證下載、遞迴依賴、
+  subDir、manifest 鎖定、刪掉 `.lake/` 重抓仍用鎖定 commit、`lake0 update` 升級、快取命中、
+  錯誤 rev 與名稱不符的錯誤訊息。
+
+**未做**：依賴自己的 `lake-manifest.json` 不讀（遞迴依賴一律照 `rev` 解析後鎖在根專案）；
+Lake 的 `lakefile.lean` 設定檔不支援（v3.x 能直譯 Lean 後再說）。
 
 ### v2.8 ✅ — 編譯器效能（Speed）
 
