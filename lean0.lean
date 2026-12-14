@@ -1120,7 +1120,9 @@ partial def litN (s : Expr) (g : NGL) : Expr :=
     | NGrp.mk k nv nss ns =>
       (if strEq k "_" then bindLitVars nv s (compileP nss ns)
        else if strEq (strSub k 0 5) "#suc:" then (match strToNat (strSub k 5 (strLen k)) 0 0 with
-         | kk => Expr.ifE (Expr.bin "<=" (Expr.nat kk) s) (bindLitVars nv (Expr.bin "-" s (Expr.nat kk)) (compileP nss ns)) (litN s rst))
+         | kk => (match rst with
+           | NGL.nil => bindLitVars nv (Expr.bin "-" s (Expr.nat kk)) (compileP nss ns)
+           | _ => Expr.ifE (Expr.bin "<=" (Expr.nat kk) s) (bindLitVars nv (Expr.bin "-" s (Expr.nat kk)) (compileP nss ns)) (litN s rst)))
        else Expr.ifE (Expr.bin "==" s (litKeyE (strSub k 5 (strLen k)))) (compileP nss ns) (litN s rst)))
 
 partial def alN (g : NGL) : AL :=
@@ -1141,6 +1143,33 @@ partial def compileP (ss : EL) (rows : NRL) : Expr :=
        if allWildN g then wildN s g
        else if allWildLitN g then litN s g
        else Expr.mat s (alN (pushGrpsN g (defRowsN g) (defVarsN g) s))))
+end
+
+-- v2.9 do 區塊的元組重新賦值 (a, b) := e → match e with | (_tq_a, _tq_b) => a := _tq_a; b := _tq_b
+mutual
+partial def tqRename (p : P) : P :=
+  match p with
+  | P.pvar v => P.pvar ("_tq_" ++ v)
+  | P.pctor c ps => P.pctor c (tqRenameL ps)
+  | q => q
+
+partial def tqRenameL (ps : PL2) : PL2 :=
+  match ps with
+  | PL2.nil => PL2.nil
+  | PL2.cons h t => PL2.cons (tqRename h) (tqRenameL t)
+end
+
+mutual
+partial def tqSets (p : P) (rest : StL) : StL :=
+  match p with
+  | P.pvar v => StL.cons (St.sset v (Expr.var ("_tq_" ++ v))) rest
+  | P.pctor _ ps => tqSetsL ps rest
+  | _ => rest
+
+partial def tqSetsL (ps : PL2) (rest : StL) : StL :=
+  match ps with
+  | PL2.nil => rest
+  | PL2.cons h t => tqSets h (tqSetsL t rest)
 end
 
 mutual
@@ -1530,7 +1559,15 @@ partial def parseStmt (ts : TL) : StOne :=
   else if isKw (tokOf ts) "if" then parseStmtIf (restOf ts)
   else if isKw (tokOf ts) "match" then parseStmtMatch (restOf ts)
   else if isIdTok (tokOf ts) && isSym (tokOf (restOf ts)) ":=" then parseStmtSet (idText (tokOf ts)) (restOf (restOf ts))
+  else if isSym (tokOf ts) "(" && isIdTok (tokOf (restOf ts)) && isSym (tokOf (skipN ts 2)) "," then parseStmtTupSet ts
   else parseStmtExp (parseExpr ts)
+
+partial def parseStmtTupSet (ts : TL) : StOne :=
+  match parsePatN ts with
+  | PNR.mk p r1 => if isSym (tokOf r1) ":=" then (match parseExpr (restOf r1) with
+      | PE.mk e r2 => StOne.mk (St.sexp (compileP (EL.cons e EL.nil)
+          (NRL.cons (NR.mk (PL2.cons (tqRename p) PL2.nil) (Expr.dob (tqSets p StL.nil))) NRL.nil))) r2)
+    else parseStmtExp (parseExpr ts)
 
 -- v2.3 語句層級的 if：if c then <區塊> [else if … | else <區塊>]，分支內可重新賦值 mut 變數、可 return
 partial def parseStmtIf (ts : TL) : StOne :=
@@ -3373,6 +3410,18 @@ partial def anonCtor (ds : DL) (tn : String) : String :=
     | Decl.inductiveD m _ cl => if strEq m tn then clOne tn cl else anonCtor r tn
     | _ => anonCtor r tn)
 
+-- v2.9 單子：← 的立即型別傳遞（Option／Except）
+partial def bindPre (st : TSt) (te : Ty) (a : Ty) : TSt :=
+  match resolveDeepSt st te with
+  | Ty.con h args => if strEq h "Option" then (match args with
+      | TyL.cons t _ => unifySt st t a
+      | _ => st)
+    else if strEq h "Except" then (match args with
+      | TyL.cons _ (TyL.cons t _) => unifySt st t a
+      | _ => st)
+    else st
+  | _ => st
+
 mutual
 partial def inferE (env : TEnv) (ds : DL) (e : Expr) (st : TSt) : TyS :=
   match e with
@@ -3478,6 +3527,19 @@ partial def inferCall (env : TEnv) (ds : DL) (f : String) (xs : EL) (st : TSt) :
   if isPrintFn f && needTsWrap xs then inferCall env ds f (wrapTs xs) st
   else if envHas env f then inferArgs env ds (envGet env f) xs st
   else if isAny (globalTy ds f) && !(strEq (classQM ds f) "") then inferCall env ds (classQM ds f) xs st
+  else if strEq f "throw" && isAny (globalTy ds f) then inferCall env ds "Except.error" xs st
+  else if strEq f "#bindM" then (match xs with
+    | EL.cons e (EL.cons (Expr.lam (SL.cons x SL.nil) b) EL.nil) => (match freshTy st with
+      | TyS.mk a s0 => (match freshTy s0 with
+        | TyS.mk te0 s0b => (match inferE env ds e (recC s0b "#bindM" (Ty.con "#bm" (TyL.cons te0 (TyL.cons a TyL.nil)))) with
+          | TyS.mk te s1 => inferE (TEnv.cons x a env) ds b (bindPre (unifySt s1 te te0) te a))))
+    | _ => TyS.mk anyTy (errSt st "#bindM"))
+  else if strEq f "pure" && natEq (elLen xs) 1 then (match freshTy st with
+    | TyS.mk r s0 => (match freshTy s0 with
+      | TyS.mk tx0 s0b => (match xs with
+        | EL.cons x0 _ => (match inferE env ds x0 (recC s0b "#pure" (Ty.con "#pu" (TyL.cons r (TyL.cons tx0 TyL.nil)))) with
+          | TyS.mk tx s1 => TyS.mk r (unifySt s1 tx tx0))
+        | EL.nil => TyS.mk r s0b)))
   else if startsWith f "#F:" then TyS.mk tFloat st
   else if startsWith f "#C:" then TyS.mk tChar st
   else if startsWith f "#ext:" then (match freshTy st with
@@ -4159,8 +4221,35 @@ partial def preAnon (ds : DL) (st : TSt) (cs : CsL) : TSt :=
 
 partial def defaultCs (ds : DL) (st : TSt) (cs : CsL) : TSt := defaultCs0 (preAnon ds (defaultNeg st cs) cs) cs
 
+partial def resolvePure (st : TSt) (cv : Ty) : RN :=
+  match cv with
+  | Ty.con _ (TyL.cons r (TyL.cons tx TyL.nil)) => (match resolveDeepSt st r with
+    | Ty.con h args => (match tyHead (resolveDeepSt st tx) with
+      | hx => if strEq h "Option" && !(strEq hx "Option") then (match args with
+          | TyL.cons t _ => RN.mk (unifySt st t tx) "#pure:Option.some"
+          | _ => RN.mk st "#pure:")
+        else if strEq h "Except" && !(strEq hx "Except") then (match args with
+          | TyL.cons _ (TyL.cons t _) => RN.mk (unifySt st t tx) "#pure:Except.ok"
+          | _ => RN.mk st "#pure:")
+        else RN.mk (unifySt st r tx) "#pure:")
+    | _ => RN.mk (unifySt st r tx) "#pure:")
+  | _ => RN.mk st "#pure:"
+
+partial def resolveBindM (st : TSt) (cv : Ty) : RN :=
+  match cv with
+  | Ty.con _ (TyL.cons te (TyL.cons a TyL.nil)) => (match resolveDeepSt st te with
+    | Ty.con h args => if strEq h "Option" then RN.mk (unifySt st te (Ty.con "Option" (TyL.cons a TyL.nil))) "#bindM:O"
+      else if strEq h "Except" then (match args with
+        | TyL.cons ee _ => RN.mk (unifySt st te (Ty.con "Except" (TyL.cons ee (TyL.cons a TyL.nil)))) "#bindM:E"
+        | _ => RN.mk (errSt st "← 的 Except 型別不完整") "")
+      else RN.mk (errSt st ("← 不支援型別 " ++ h ++ "（只支援 Option、Except）")) ""
+    | _ => RN.mk (errSt st "無法確定 ← 的單子型別") "")
+  | _ => RN.mk st ""
+
 partial def resolveOne (ds : DL) (ps : SL) (ptys : TyL) (st : TSt) (m : String) (cv : Ty) : RN :=
   if strEq m "#ts" then resolveTs ds st cv
+  else if strEq m "#pure" then resolvePure st cv
+  else if strEq m "#bindM" then resolveBindM st cv
   else if strEq m "#bco" then RN.mk st ("#bco:" ++ tyHead (resolveDeepSt st cv))
   else if startsWith m "#tyd:" then RN.mk st (match tyHead (resolveDeepSt st cv) with
     | h => "#tyd:" ++ (if strEq h "Int" then "Int." else if strEq h "Float" then "Float." else "Nat.") ++ strSub m 5 (strLen m))
@@ -4391,6 +4480,21 @@ partial def rwCall (ds : DL) (f : String) (xs : EL) (ns : SL) : RE :=
   else if nsFld ns f then rwFld ds f xs ns
   else if strEq f "toString" && nsTs ns && !(isMethod ds f) then rwTs ds xs ns
   else if isAny (globalTy ds f) && !(strEq (classQM ds f) "") then rwCall ds (classQM ds f) xs ns
+  else if strEq f "throw" && isAny (globalTy ds f) then rwCall ds "Except.error" xs ns
+  else if strEq f "#bindM" then (match ns with
+    | SL.cons nm rest => (match xs with
+      | EL.cons e (EL.cons (Expr.lam (SL.cons x SL.nil) b) EL.nil) => (match rwE ds e rest with
+        | RE.mk e2 n1 => (match rwE ds b n1 with
+          | RE.mk b2 n2 => RE.mk (if strEq nm "#bindM:E" then Expr.mat e2 (AL.cons "Except.ok" (SL.cons x SL.nil) b2 (AL.cons "Except.error" (SL.cons "_bmerr" SL.nil) (Expr.call "Except.error" (EL.cons (Expr.var "_bmerr") EL.nil)) AL.nil))
+              else Expr.mat e2 (AL.cons "Option.some" (SL.cons x SL.nil) b2 (AL.cons "_" SL.nil (Expr.call "Option.none" EL.nil) AL.nil))) n2))
+      | _ => RE.mk (Expr.nat 0) rest)
+    | SL.nil => RE.mk (Expr.nat 0) SL.nil)
+  else if strEq f "pure" && natEq (elLen xs) 1 then (match ns with
+    | SL.cons nm rest => (match rwEL ds xs rest with
+      | RLs.mk xs2 n2 => RE.mk (if strEq nm "#pure:" then (match xs2 with
+          | EL.cons a _ => a
+          | EL.nil => Expr.nat 0) else Expr.call (strSub nm 6 (strLen nm)) xs2) n2)
+    | SL.nil => RE.mk (Expr.call f xs) SL.nil)
   else if isMethod ds f then (match ns with
     | SL.cons nm rest => (match rwEL ds (match xs with
         | EL.cons _ xr => if methTyArg ds f then xr else xs
@@ -4660,7 +4764,7 @@ structure DEA where
   deriving Inhabited
 
 partial def bindOpt (o : Bool) (e : Expr) (x : String) (body : Expr) : Expr :=
-  if o then Expr.mat e (AL.cons "Option.some" (SL.cons x SL.nil) body (AL.cons "_" SL.nil (Expr.call "Option.none" EL.nil) AL.nil))
+  if o then Expr.call "#bindM" (EL.cons e (EL.cons (Expr.lam (SL.cons x SL.nil) body) EL.nil))
   else Expr.letE x e body
 
 partial def anyTysL (ps : SL) : TyL :=
@@ -4933,7 +5037,7 @@ partial def dsStmt (o : Bool) (fname : String) (sc : SL) (st : St) (rest : StL) 
         | DE.mk rd d2 => DE.mk (bindOpt o e1 "_" rd) (appendDL d1 d2))))
   | St.sret e => (match rest with
     | StL.nil => (match dsE o fname sc e with
-      | DE.mk e1 d => DE.mk (if o then Expr.call "Option.some" (EL.cons e1 EL.nil) else e1) d)
+      | DE.mk e1 d => DE.mk (if o then Expr.call "pure" (EL.cons e1 EL.nil) else e1) d)
     | StL.cons _ _ => dsE o fname sc e)
   | St.smut x e => dsStmt o fname sc (St.slet x e) rest
   | St.slet x e => (match dsE o fname sc e with
@@ -5057,7 +5161,7 @@ end
 
 partial def isOptTy (t : Ty) : Bool :=
   match t with
-  | Ty.con n _ => strEq n "Option"
+  | Ty.con n _ => strEq n "Option" || strEq n "Except"
   | _ => false
 
 partial def desugarProg (cur : DL) : DL :=
@@ -6132,6 +6236,29 @@ def genProgram (ds : DL) : String :=
   libmDef ds ++ prelude ++ genCtorsAll ds ++ genProtosAll ds ++ genFnsAll ds ++ genDriver ds
 
 def preludeSrc : String := "inductive List (a : Type) where\n  | nil\n  | cons (h : a) (t : List a)\n  deriving Inhabited\ninductive Option (a : Type) where\n  | none\n  | some (x : a)\n  deriving Inhabited\ninductive DoR (a : Type) (b : Type) where\n  | ret (v : a)\n  | cont (s : b)\n" ++
+"inductive Except (e : Type) (a : Type) where\n" ++
+"  | error (x : e)\n" ++
+"  | ok (x : a)\n" ++
+"def Except.toOption (r : Except e a) : Option a :=\n" ++
+"  match r with\n" ++
+"  | Except.error _ => Option.none\n" ++
+"  | Except.ok v => Option.some v\n" ++
+"def Except.isOk (r : Except e a) : Bool :=\n" ++
+"  match r with\n" ++
+"  | Except.error _ => false\n" ++
+"  | Except.ok _ => true\n" ++
+"def Except.map (f : a -> b) (r : Except e a) : Except e b :=\n" ++
+"  match r with\n" ++
+"  | Except.error x => Except.error x\n" ++
+"  | Except.ok v => Except.ok (f v)\n" ++
+"def Except.mapError (f : e -> e2) (r : Except e a) : Except e2 a :=\n" ++
+"  match r with\n" ++
+"  | Except.error x => Except.error (f x)\n" ++
+"  | Except.ok v => Except.ok v\n" ++
+"def Except.bind (r : Except e a) (f : a -> Except e b) : Except e b :=\n" ++
+"  match r with\n" ++
+"  | Except.error x => Except.error x\n" ++
+"  | Except.ok v => f v\n" ++
 "structure Prod (a : Type) (b : Type) where\n  fst : a\n  snd : b\n" ++
 "def List.length (xs : List a) : Nat :=\n" ++
 "  match xs with\n" ++
