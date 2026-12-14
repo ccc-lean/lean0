@@ -13,8 +13,12 @@ def strEq (a b : String) : Bool := a == b
 def strLen (s : String) : Nat := s.utf8ByteSize
 def strByte (s : String) (i : Nat) : Nat :=
   if i < s.utf8ByteSize then (s.toUTF8.get! i).toNat else 0
+-- 位元組區間；切到多位元組字元中間時（例如詞法分析往前看 3 個位元組）回傳 ""，
+-- 與 C runtime 一樣不會等於任何合法的符號，也不觸發 String.fromUTF8! 的 PANIC
 def strSub (s : String) (i j : Nat) : String :=
-  String.fromUTF8! (s.toUTF8.extract i (min j s.utf8ByteSize))
+  match String.fromUTF8? (s.toUTF8.extract i (min j s.utf8ByteSize)) with
+  | some r => r
+  | none => ""
 def strConcat (xs : List String) : String := String.join xs
 def natToStr (n : Nat) : String := toString n
 def byteStr (b : Nat) : String := String.singleton (Char.ofNat b)
@@ -5422,6 +5426,40 @@ def applyCall (c : String) (as : List String) : String :=
 
 mutual
 -- 純式（可安全內聯為 C 運算式、無副作用、不產生語句）
+-- v2.10 運算式裡 if 的巢狀層數是否小於 k（太深就改用語句，避免 C 括號過深）
+partial def depthLt (e : Expr) (k : Nat) : Bool :=
+  if natEq k 0 then false
+  else (match e with
+    | Expr.ifE c t f => depthLt c (k - 1) && depthLt t (k - 1) && depthLt f (k - 1)
+    | Expr.bin _ a b => depthLt a (k - 1) && depthLt b (k - 1)
+    | Expr.bnot a => depthLt a (k - 1)
+    | Expr.call _ xs => depthLtL xs (k - 1)
+    | Expr.letE _ v b => depthLt v (k - 1) && depthLt b (k - 1)
+    | Expr.mat sc _ => depthLt sc (k - 1)
+    | _ => true)
+
+partial def depthLtL (xs : EL) (k : Nat) : Bool :=
+  match xs with
+  | EL.nil => true
+  | EL.cons h t => depthLt h k && depthLtL t k
+
+-- 可內聯成一行 C 運算式：純、if 不太深、整體巢狀不太深
+partial def inlE (e : Expr) : Bool := isPureE e && ifDepthLt e 8 && depthLt e 40
+
+partial def ifDepthLt (e : Expr) (k : Nat) : Bool :=
+  if natEq k 0 then false
+  else (match e with
+    | Expr.ifE c t f => ifDepthLt c (k - 1) && ifDepthLt t (k - 1) && ifDepthLt f (k - 1)
+    | Expr.bin _ a b => ifDepthLt a k && ifDepthLt b k
+    | Expr.bnot a => ifDepthLt a k
+    | Expr.call _ xs => ifDepthLtL xs k
+    | _ => true)
+
+partial def ifDepthLtL (xs : EL) (k : Nat) : Bool :=
+  match xs with
+  | EL.nil => true
+  | EL.cons h t => ifDepthLt h k && ifDepthLtL t k
+
 partial def isPureE (e : Expr) : Bool :=
   match e with
   | Expr.nat _ => true
@@ -5572,14 +5610,11 @@ partial def lowerArms (ds : DL) (n : Nat) (ts : String) (arms : AL) (dst : Strin
 
 -- 值模式：讓 dst 持有 e 的值（dst 必須已宣告）
 partial def lowerV (ds : DL) (n : Nat) (e : Expr) (dst : String) : CodeR :=
-  if isPureE e then CodeR.mk (dst ++ " = " ++ genExpr ds 0 e ++ ";\n") n
+  if inlE e then CodeR.mk (dst ++ " = " ++ genExpr ds 0 e ++ ";\n") n
   else
     (match e with
     | Expr.ifE c t f =>
-      (if isPureE c then
-         (let c2 := lowerV ds n t dst;
-          let c3 := lowerV ds c2.nxt f dst;
-          CodeR.mk ("if (rt_truthy(" ++ genExpr ds 0 c ++ ")) {\n" ++ c2.code ++ "} else {\n" ++ c3.code ++ "}\n") c3.nxt)
+      (if isPureE c then lowerVIf ds n e dst
        else
          (let tc := tmpN n;
           let c1 := lowerV ds (n + 1) c tc;
@@ -5614,11 +5649,11 @@ partial def lowerV (ds : DL) (n : Nat) (e : Expr) (dst : String) : CodeR :=
             else
               CodeR.mk (declTmp t ++ c1.code ++ "{\n" ++ declTmp (cvar x) ++ cvar x ++ " = " ++ t ++ ";\n" ++ c2.code ++ "}\n") c2.nxt))))
     | Expr.bin op a b =>
-      (let pa := isPureE a;
+      (let pa := inlE a;
        let ta := if pa then genExpr ds 0 a else tmpN n;
        let c1 := if pa then CodeR.mk "" n else lowerV ds (n + 1) a ta;
        let m1 := c1.nxt;
-       let pb := isPureE b;
+       let pb := inlE b;
        let tb := if pb then genExpr ds 0 b else tmpN m1;
        let c2 := if pb then CodeR.mk "" m1 else lowerV ds (m1 + 1) b tb;
        let da := if pa then "" else declTmp ta;
@@ -5659,6 +5694,23 @@ partial def lowerTArms (ds : DL) (n : Nat) (ts : String) (arms : AL) (dflt : Boo
      let c2 := lowerTArms ds c1.nxt ts rest dflt fname ps;
      CodeR.mk (b ++ c2.code) c2.nxt)
 
+-- v2.10 純條件的 if／else if 鏈攤平成 C 的 else if（不再每層多一組括號）
+partial def lowerVIf (ds : DL) (n : Nat) (e : Expr) (dst : String) : CodeR :=
+  match e with
+  | Expr.ifE c t f =>
+    (let c2 := lowerV ds n t dst;
+     (match f with
+      | Expr.ifE c4 _ _ => if isPureE c4 then
+          (let c3 := lowerVIf ds c2.nxt f dst;
+           CodeR.mk ("if (rt_truthy(" ++ genExpr ds 0 c ++ ")) {\n" ++ c2.code ++ "} else " ++ c3.code) c3.nxt)
+        else
+          (let c3 := lowerV ds c2.nxt f dst;
+           CodeR.mk ("if (rt_truthy(" ++ genExpr ds 0 c ++ ")) {\n" ++ c2.code ++ "} else {\n" ++ c3.code ++ "}\n") c3.nxt)
+      | _ =>
+          (let c3 := lowerV ds c2.nxt f dst;
+           CodeR.mk ("if (rt_truthy(" ++ genExpr ds 0 c ++ ")) {\n" ++ c2.code ++ "} else {\n" ++ c3.code ++ "}\n") c3.nxt)))
+  | _ => lowerV ds n e dst
+
 -- 尾模式：產生以 continue（自尾呼叫）或 return 結尾的語句
 partial def lowerT (ds : DL) (n : Nat) (e : Expr) (fname : String) (ps : SL) : CodeR :=
   match e with
@@ -5674,7 +5726,7 @@ partial def lowerT (ds : DL) (n : Nat) (e : Expr) (fname : String) (ps : SL) : C
      let c1 := lowerV ds (n + 1) c tc;
      let c2 := lowerT ds c1.nxt t fname ps;
      let c3 := lowerT ds c2.nxt f fname ps;
-     CodeR.mk (declTmp tc ++ c1.code ++ "if (rt_truthy(" ++ tc ++ ")) {\n" ++ c2.code ++ "} else {\n" ++ c3.code ++ "}\n") c3.nxt)
+     CodeR.mk (declTmp tc ++ c1.code ++ "if (rt_truthy(" ++ tc ++ ")) {\n" ++ c2.code ++ "}\n" ++ c3.code) c3.nxt)
   | Expr.mat s arms =>
     (let ts := tmpN n;
      let c1 := lowerV ds (n + 1) s ts;
@@ -6939,11 +6991,66 @@ def pruneProg (ds : DL) : DL :=
     | ix => keepReach ds (reachW ix (pruneRoots ds) (Array.replicate hsSize SL.nil) (Array.replicate hsSize SL.nil)))
   else ds
 
+-- v2.10 結合律運算子的長鏈（"a" ++ "b" ++ …、a || b || …）重建成平衡樹，
+-- 讓產生的 C 括號巢狀深度是 O(log n)（Apple clang 預設上限 256 層）
+def balOp (op : String) : Bool := strEq op "++" || strEq op "||" || strEq op "&&"
+
+mutual
+partial def balFlat (op : String) (e : Expr) (acc : EL) : EL :=
+  match e with
+  | Expr.bin o a b => if strEq o op then balFlat op a (balFlat op b acc) else EL.cons (balE e) acc
+  | _ => EL.cons (balE e) acc
+
+partial def balBuild (op : String) (xs : EL) (n : Nat) : Expr :=
+  if n <= 1 then (match xs with
+    | EL.cons x _ => x
+    | EL.nil => Expr.nat 0)
+  else (match n / 2 with
+    | h => Expr.bin op (balBuild op xs h) (balBuild op (balDrop xs h) (n - h)))
+
+partial def balDrop (xs : EL) (k : Nat) : EL :=
+  if natEq k 0 then xs else (match xs with
+    | EL.cons _ r => balDrop r (k - 1)
+    | EL.nil => EL.nil)
+
+partial def balE (e : Expr) : Expr :=
+  match e with
+  | Expr.bin op a b => if balOp op then (match balFlat op e EL.nil with
+      | xs => balBuild op xs (elLen xs))
+    else Expr.bin op (balE a) (balE b)
+  | Expr.call f xs => Expr.call f (balEL xs)
+  | Expr.bnot x => Expr.bnot (balE x)
+  | Expr.ifE c t f => Expr.ifE (balE c) (balE t) (balE f)
+  | Expr.mat sc arms => Expr.mat (balE sc) (balAL arms)
+  | Expr.letE x v body => Expr.letE x (balE v) (balE body)
+  | Expr.lam ps body => Expr.lam ps (balE body)
+  | Expr.clo nm np caps => Expr.clo nm np (balEL caps)
+  | _ => e
+
+partial def balEL (xs : EL) : EL :=
+  match xs with
+  | EL.nil => EL.nil
+  | EL.cons h t => EL.cons (balE h) (balEL t)
+
+partial def balAL (arms : AL) : AL :=
+  match arms with
+  | AL.nil => AL.nil
+  | AL.cons c vs b r => AL.cons c vs (balE b) (balAL r)
+end
+
+partial def balProg (ds : DL) : DL :=
+  match ds with
+  | DL.nil => DL.nil
+  | DL.cons d r => (match d with
+    | Decl.funcD n ps ptys ret body => DL.cons (Decl.funcD n ps ptys ret (balE body)) (balProg r)
+    | _ => DL.cons d (balProg r))
+
+
 def compileExp (ds0 : DL) : String :=
   let ds := pruneProg ds0
   match elabProgram ds with
   | SD.mk st out => (match st with
-    | TSt.mk _ _ e _ => if strEq e "" then genProgram (liftProg out) else "#error " ++ e ++ "\n")
+    | TSt.mk _ _ e _ => if strEq e "" then genProgram (liftProg (balProg out)) else "#error " ++ e ++ "\n")
 
 -- ============ 5b. namespace/open 名稱解析（v1.2） ============
 -- parseDecl 以 localD "#ns:x" / "#end" / "#open:x" 標記作用域；
@@ -7264,7 +7371,7 @@ def genProgramM (ext cur : DL) : String :=
 def compileExpM (ext cur : DL) : String :=
   match elabDecls (withIdx (appendDL ext cur)) cur (TSt.mk SubL.nil 0 "" CsL.nil) with
   | SD.mk st out => (match st with
-    | TSt.mk _ _ e _ => if strEq e "" then genProgramM ext (liftProgM ext out) else "#error " ++ e ++ "\n")
+    | TSt.mk _ _ e _ => if strEq e "" then genProgramM ext (liftProgM ext (balProg out)) else "#error " ++ e ++ "\n")
 
 def compileDLM (src deps opts : String) : String :=
   (let all := parseSrc (lexFrom (preludeSrc ++ deps ++ src) 0);

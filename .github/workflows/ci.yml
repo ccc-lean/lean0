@@ -17,3 +17,27 @@ jobs:
         run: tools/ci.sh
       - name: 快速模式驗證
         run: tools/ci.sh --fast
+
+  # Apple clang（括號巢狀上限 256）與 macOS 上的 Lean
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安裝 Lean 4.36.0
+        run: |
+          curl https://elan.lean-lang.org/elan-init.sh -sSf | sh -s -- -y --default-toolchain leanprover/lean4:v4.36.0
+          echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - name: 自舉與黃金檔（clang 預設參數）
+        run: tools/ci.sh --fast
+
+  # 下一個 Lean 版本也要能跑種子
+  lean-next:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安裝 Lean 4.37.0
+        run: |
+          curl https://elan.lean-lang.org/elan-init.sh -sSf | sh -s -- -y --default-toolchain leanprover/lean4:v4.37.0
+          echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - name: 自舉與黃金檔（Lean 4.37.0）
+        run: LEAN="lean +leanprover/lean4:v4.37.0" tools/ci.sh --fast

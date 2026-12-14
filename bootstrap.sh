@@ -24,7 +24,13 @@ if command -v python3 > /dev/null; then
 fi
 
 echo "[0] 解释执行 lean0 编译 lean0 自身（种子）-> build/stage1.c"
-$LEAN --run lean0.lean lean0.lean > build/stage1.c
+$LEAN --run lean0.lean lean0.lean > build/stage1.c 2> build/stage1.err || { cat build/stage1.err; exit 1; }
+# Lean 的 PANIC 不會中止程式，但代表種子跟 C runtime 的行為可能不同，視為失敗
+if grep -q PANIC build/stage1.err; then head -5 build/stage1.err; echo "種子編譯出現 PANIC"; exit 1; fi
+if command -v python3 > /dev/null; then
+  # Apple clang 預設括號巢狀上限 256 層；產生的 C 要留在 200 層以內
+  python3 tools/cdepth.py build/stage1.c
+fi
 $CC -O2 -w build/stage1.c -o build/stage1
 
 echo "[1] stage1 编译 lean0 -> build/stage2.c"
@@ -95,6 +101,7 @@ echo "[5b] tests/io_*.lean：完整输出与黄金檔比较"
 for t in tests/io_*.lean; do
   name=$(basename "$t" .lean)
   ./build/stage2 "$t" > build/t_$name.c
+  if command -v python3 > /dev/null; then python3 tools/cdepth.py build/t_$name.c; fi
   $CC -w build/t_$name.c -o build/t_$name -lm
   OUT=$(./build/t_$name)
   if [ "$FULL" = "1" ]; then
