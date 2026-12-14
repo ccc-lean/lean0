@@ -99,6 +99,15 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v2.5 变更（Int、Char、匿名建构子、点记法链）
+
+- `Int`：负数、`-x`、任意精度（小整数与 Nat 同表示，溢位自动转大整数）、`/` 与 `%` 为 Euclid 除法（与 Lean 相同）、`Int.toNat/natAbs/tdiv/tmod/sign/toFloat`；`(n : Int)`、`let i : Int := n` 把 Nat 转成 Int。
+- `Char` 成为独立型别：`toString 'a'` 印 `a`、字元模式 `| 'a' =>`、`Char.isDigit/isAlpha/toUpper…`；`String.toList/map/foldl` 改用 `Char`。
+- 匿名建构子 `⟨a, b⟩`（运算式、样式 `| ⟨a, b⟩ =>`、`let ⟨a, b⟩ := e`）。
+- 点记法链 `b.p.x`、`"abc".length`、`'a'.toNat`、全域常数 `origin.x`；全域函式可以当值传递与部分套用（`xs.map (add 10)`）。
+- `let x : T := e` 的型别标注现在会检查；`s!"{"xy".length}"` 插值里可以放字串字面值。
+- 修正：巢状建构子样式（如 `| ⟨a, _⟩ :: _`）的欄位变数会互相覆写。
+
 ## v2.4 变更（数值型别与型别导向派送）
 
 - `UInt8/16/32/64`（取模运算）、`Float`（`1.5`、`2.5e-3`、`-x`、`Float.sqrt/floor/ceil/round/exp/log/sin/cos/pow`、`toString` 格式与真 Lean 一致）。
@@ -201,7 +210,7 @@
 - 错误信息较弱：`#error` 附带位置与原因（如「类型不匹配」「没有字段」），
   但不如真 Lean 详细；语法错误统一为 `#error syntax error`。
 - 类型为简单单态推断：无依值类型、无宇宙、无证明（完整差异见 `doc/lang.md` §5/§6）。
-- 部分应用不支持；全局函数不能当值传递（须包 lambda）。
+- Nat 与 Int 混合运算不会自动转型（须写 `(n : Int)`）；带型别参数的 structure 尚不支持。
 - GC 为保守式：堆疊与物件中「看起来像指标」的字会让物件多活一轮（不影响正确性）；只支援单执行绪、堆疊向下成长的平台（x86_64/arm64 的 Linux/macOS）。
 - 解释执行 lean0 需要解释器有足够的栈；大文件的词法分析依赖尾递归优化。
 - 编译管线（v2.1）：纯式内联、非纯式降为语句（`while`/`switch`/`continue`），自尾递回转循环，闭包调用按 arity 走 `rt_ap0..3`；`doc/lang.md` §8。

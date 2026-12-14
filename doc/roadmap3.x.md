@@ -50,7 +50,7 @@
 - v3.5 起 elaboration 速度與真 Lean 比較（同一檔案、同一台機器）；目標是
   v3.9 時在 `Init` 建置上不慢於真 Lean 的 1.5 倍，v4.x 追平或更快。
 - 加速手段：平行 elaborate（每個宣告獨立）、olean 以 mmap 載入、符號表
-  雜湊化（v2.6 已開始）、ruolean 的 JIT 機器碼快取。
+  雜湊化（v2.7 進行）、ruolean 的 JIT 機器碼快取。
 
 ## 4. 相依與風險
 

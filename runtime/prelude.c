@@ -291,12 +291,50 @@ static V rt_fOfNat(V n) { if (rt_isS(n)) return rt_fbox((double)rt_getS(n)); { B
 static V rt_fToU64(V a) { double d = rt_fun(a); if (!(d >= 0)) return 0; if (d >= 18446744073709551616.0) return rt_fromU64(~0ULL); return rt_fromU64((unsigned long long)d); }
 static V rt_fToStr(V a) { double d = rt_fun(a); char buf[400]; if (d != d) return rt_mk("NaN", 3); if (d - d != 0) return d > 0 ? rt_mk("inf", 3) : rt_mk("-inf", 4); snprintf(buf, sizeof buf, "%f", d); return rt_mk(buf, strlen(buf)); }
 static V rt_strLt(V a, V b) { long na = rt_s(a)->n, nb = rt_s(b)->n, n = na < nb ? na : nb; int c = memcmp(rt_s(a)->p, rt_s(b)->p, n); return (c < 0 || (c == 0 && na < nb)) ? rt_small(1) : 0; }
+/* v2.5 Int：小整數與 Nat 同樣以 (v<<1)|1 表示（可為負，|v| <= RT_SMAX）；大整數為 Node{tag=RT_INT, f[0]=符號 0/1, f[1]=量值 Nat} */
+#define RT_INT 1000000012L
+static int rt_iNegQ(V v) { return rt_isS(v) ? rt_getS(v) < 0 : ((Node*)v)->f[0] != 0; }
+static V rt_iMag(V v) { if (rt_isS(v)) { long long x = rt_getS(v); return rt_small(x < 0 ? -x : x); } return ((Node*)v)->f[1]; }
+static V rt_iMk(int neg, V mag) { if (rt_isS(mag)) { long long x = rt_getS(mag); return rt_small(neg ? -x : x); } { Node *n = (Node*)rt_allocK(sizeof(Node) + 2 * sizeof(V), 0); n->tag = RT_INT; n->f[0] = neg ? 1 : 0; n->f[1] = mag; return (V)n; } }
+static V rt_iFromLL(long long x) { if (x >= -RT_SMAX && x <= RT_SMAX) return rt_small(x); return x < 0 ? rt_iMk(1, rt_fromU64((unsigned long long)0 - (unsigned long long)x)) : rt_iMk(0, rt_fromU64((unsigned long long)x)); }
+static V rt_iOfNat(V n) { return rt_iMk(0, n); }
+static V rt_iNeg(V a) { if (rt_isS(a)) return rt_small(-rt_getS(a)); return rt_iMk(!rt_iNegQ(a), rt_iMag(a)); }
+static V rt_iToNat(V a) { return rt_iNegQ(a) ? 0 : rt_iMag(a); }
+static V rt_iNatAbs(V a) { return rt_iMag(a); }
+static int rt_icmp(V a, V b) {
+  if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); return x < y ? -1 : (x > y ? 1 : 0); }
+  { int na = rt_iNegQ(a), nb = rt_iNegQ(b); int c; if (na != nb) return na ? -1 : 1; c = rt_cmpV(rt_iMag(a), rt_iMag(b)); return na ? -c : c; }
+}
+static V rt_iCmp(V opv, V a, V b) { int c = rt_icmp(a, b); long op = rt_getS(opv); return (op == 0 ? c < 0 : op == 1 ? c <= 0 : c == 0) ? rt_small(1) : 0; }
+static V rt_iAddS(int na, V ma, int nb, V mb) { if (na == nb) return rt_iMk(na, rt_nadd(ma, mb)); { int c = rt_cmpV(ma, mb); if (c == 0) return 0; return c > 0 ? rt_iMk(na, rt_nsub(ma, mb)) : rt_iMk(nb, rt_nsub(mb, ma)); } }
+/* op：0 加 1 減 2 乘 3 除（Euclid：餘數恆 >= 0，/0 得 0）4 取餘（%0 得 a） */
+static V rt_iArith(V opv, V a, V b) {
+  long op = rt_getS(opv);
+  if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b), r;
+    switch (op) {
+    case 0: return rt_iFromLL(x + y);
+    case 1: return rt_iFromLL(x - y);
+    case 2: if (!__builtin_mul_overflow(x, y, &r)) return rt_iFromLL(r); break;
+    case 3: case 4: { long long q, m; if (y == 0) return op == 3 ? 0 : a; q = x / y; m = x % y; if (m < 0) { if (y > 0) { q--; m += y; } else { q++; m -= y; } } return rt_iFromLL(op == 3 ? q : m); }
+    } }
+  { int na = rt_iNegQ(a), nb = rt_iNegQ(b); V ma = rt_iMag(a), mb = rt_iMag(b);
+    switch (op) {
+    case 0: return rt_iAddS(na, ma, nb, mb);
+    case 1: return rt_iAddS(na, ma, !nb, mb);
+    case 2: return rt_iMk(na != nb, rt_nmul(ma, mb));
+    default: { V q, m; if (mb == 0) return op == 3 ? 0 : a; q = rt_ndiv(ma, mb); m = rt_nmod(ma, mb);
+      if (na && m != 0) { q = rt_nadd(q, rt_small(1)); m = rt_nsub(mb, m); }
+      return op == 3 ? rt_iMk(na != nb, q) : m; } } }
+}
+static V rt_iToStr(V a) { V s = rt_natToStr(rt_iMag(a)); if (!rt_iNegQ(a)) return s; { long n = rt_s(s)->n; char *buf = (char*)malloc(n + 1); V r; buf[0] = '-'; memcpy(buf + 1, rt_s(s)->p, n); r = rt_mk(buf, n + 1); free(buf); return r; } }
 /* v2.4 依型別描述字串比較與顯示：N=Nat/UInt S=String B=Bool F=Float U=Unit L<d>=List A<d>=Array O<d>=Option */
 static int rt_eqd(const char *d, V a, V b) {
   switch (*d) {
   case 'N': case 'B': return rt_cmpV(a, b) == 0;
   case 'S': return rt_s(a)->n == rt_s(b)->n && memcmp(rt_s(a)->p, rt_s(b)->p, rt_s(a)->n) == 0;
   case 'F': return rt_fun(a) == rt_fun(b);
+  case 'I': return rt_icmp(a, b) == 0;
+  case 'C': return a == b;
   case 'U': return 1;
   case 'L': { Node *x = (Node*)a, *y = (Node*)b; while (x->tag == 1 && y->tag == 1) { if (!rt_eqd(d + 1, x->f[0], y->f[0])) return 0; x = (Node*)x->f[1]; y = (Node*)y->f[1]; } return x->tag == y->tag; }
   case 'A': { RtArr *x = (RtArr*)a, *y = (RtArr*)b; long i; if (x->cnt != y->cnt) return 0; for (i = 0; i < x->cnt; i++) if (!rt_eqd(d + 1, rt_aleaf(x, i)->f[i & 31], rt_aleaf(y, i)->f[i & 31])) return 0; return 1; }
@@ -313,6 +351,8 @@ static void rt_showd(RtSB *b, const char *d, V a) {
   case 'B': if (rt_truthy(a)) rt_sbput(b, "true", 4); else rt_sbput(b, "false", 5); return;
   case 'S': rt_sbput(b, rt_s(a)->p, rt_s(a)->n); return;
   case 'F': { V s = rt_fToStr(a); rt_sbput(b, rt_s(s)->p, rt_s(s)->n); return; }
+  case 'I': { V s = rt_iToStr(a); rt_sbput(b, rt_s(s)->p, rt_s(s)->n); return; }
+  case 'C': { V s = rt_utf8Str(a); rt_sbput(b, rt_s(s)->p, rt_s(s)->n); return; }
   case 'U': rt_sbput(b, "()", 2); return;
   case 'L': { Node *x = (Node*)a; int first = 1; rt_sbput(b, "[", 1); while (x->tag == 1) { if (!first) rt_sbput(b, ", ", 2); first = 0; rt_showd(b, d + 1, x->f[0]); x = (Node*)x->f[1]; } rt_sbput(b, "]", 1); return; }
   case 'A': { RtArr *x = (RtArr*)a; long i; rt_sbput(b, "#[", 2); for (i = 0; i < x->cnt; i++) { if (i) rt_sbput(b, ", ", 2); rt_showd(b, d + 1, rt_aleaf(x, i)->f[i & 31]); } rt_sbput(b, "]", 1); return; }

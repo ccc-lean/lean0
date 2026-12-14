@@ -36,7 +36,7 @@ namespace/open 名稱解析、行號診斷、lake0 v0.2（path 依賴、增量�
 | 資料型別 | ~~無 Array~~ → v2.3 持久向量 Array；仍缺 ByteArray/UInt*/Float | 表達力與語料相容性不足 |
 | FFI | 無 | 無法繫結 C 函式庫；生態封閉 |
 | 型別系統 | 單態推斷 + 單參數型別類 | 無依值型別/universe/kernel；研究目標未啟動 |
-| 正確性債 | compileP fallback（v2.0 已修）；**剖析失敗時常靜默產生錯誤程式碼**（v2.3 修掉 do 區塊結尾 match、迴圈內條件賦值、巢狀迴圈外層變數三例） | 靜默錯誤結果；v2.5 改為一律報錯 |
+| 正確性債 | compileP fallback（v2.0 已修）；**剖析失敗時常靜默產生錯誤程式碼**（v2.3 修掉 do 區塊結尾 match、迴圈內條件賦值、巢狀迴圈外層變數三例；v2.5 盤點後各種語法錯誤都已報錯，另修巢狀樣式欄位互相覆寫） | 已處理 |
 
 ---
 
@@ -49,9 +49,10 @@ namespace/open 名稱解析、行號診斷、lake0 v0.2（path 依賴、增量�
 | lean0 v2.2 ✅ | Runtime III | 記憶體回收（改為保守式 GC） | 長跑堆積有界；`LEAN0_GC=0` 退回 arena；型別推斷 O(log n) 替換表 | L |
 | lean0 v2.3 ✅ | Data I | Array 與點記法 | 持久向量 `Array`、`a[i]!`/`a[i]?`、`#[..]`；`x.f` 依型別派送；do 區塊 if／提前 return 修正 | M |
 | lean0 v2.4 ✅ | Data II | 數值型別與型別導向派送 | `UInt8/16/32/64`、`Float`；數字字面值多型；`++`/`==`/`toString` 依型別派送；structure 字面值 `{ x := .. }` | M |
-| lean0 v2.5 | FFI & Diag | `Int`、`@[extern]` 與診斷 | `Int`；繫結 C 函式；點記法鏈 `a.f.g`；匿名建構子 `⟨a, b⟩`；剖析失敗一律報錯（消除靜默錯誤碼） | M |
+| lean0 v2.5 ✅ | Lang I | `Int`、`Char`、匿名建構子、點記法鏈 | `Int`（Euclid 除法、大整數）；`Char` 獨立型別；`⟨a, b⟩`（運算式／樣式／let）；`a.f.g`、`"s".f`；全域函式當值與部分套用 | M |
+| lean0 v2.6 | Data III & FFI | `ByteArray`、二進位 IO、`@[extern]` | `ByteArray`、`IO.FS.readBinFile/writeBinFile`；`@[extern "c"]` 繫結 C 函式；帶型別參數的 structure、`Prod`（`(a, b)`） | M |
+| lean0 v2.7 | Speed | 編譯器效能 | 符號表改雜湊／trie；if 複製改 join point；自舉時間再減半 | M |
 | lake0 v0.3 | Packages | git 依賴、manifest、介面重用 | 依賴鎖定；分檔增量建置 | M |
-| lean0 v2.6 | Speed | 編譯器效能 | 符號表改雜湊／trie；if 複製改 join point；自舉時間再減半 | M |
 | lean0 v2.9 | RC | 盤點與凍結 | 覆蓋矩陣更新、文件同步、v2.9.x 凍結 | S |
 | lean0 v3.x | Lean-compat | 輸出 `.olean`、銜接 ruolean、走向 Lean 自舉與 Mathlib | 見 `doc/roadmap3.x.md` | XXL |
 
@@ -246,19 +247,48 @@ IR 具備生命週期資訊時的選項（可做原地更新最佳化）。
 **未做（移到 v2.5）**：`Int`；點記法鏈（`c.toNat.toUInt64`）；匿名建構子 `⟨a, b⟩`；
 Char 目前仍等同 Nat，`toString 'a'` 印出數字。
 
-### v2.5 — `Int`、`@[extern]` FFI 與診斷（FFI & Diag）
+### v2.5 ✅ — `Int`、`Char`、匿名建構子、點記法鏈（Lang I）
 
-- `Int`（負數、`Int.toNat`、`n.toInt`、`-` 一元運算）；`Char` 成為獨立型別
-  （`toString 'a'` 印 `a`）。
-- 匿名建構子 `⟨a, b⟩`（依期望型別，與 structure 字面值同一套約束機制）。
+- `Int`：runtime 以「小整數與 Nat 同表示（可為負）＋大整數 Node{符號, 量值}」實作，
+  `+ - * / %`、比較、`==`、`toString`、`-x` 依型別派送；`/`、`%` 為 Euclid 除法
+  （`-7 / 2 = -4`、`-7 % 2 = 1`，與 Lean 4 相同），除以 0 得 0、`% 0` 得原值。
+  `-5` 未定型時預設為 Int；`(n : Int)`、`let i : Int := n` 會把 Nat 轉成 Int。
+  prelude：`Int.ofNat/negSucc/neg/toNat/natAbs/toString/ediv/emod/tdiv/tmod/sign/toFloat/max/min`、
+  `Float.ofInt`。（真 Lean 沒有 `Nat.toInt`，計畫中的這項取消。）
+- `Char` 成為獨立型別（runtime 表示仍同 Nat）：字元字面值支援 `\n \t \r \0 \\ \'` 與
+  UTF-8 多位元組字元；字元樣式 `| 'a' =>`；`toString 'a'` 印 `a`；`String.toList/map/foldl`
+  改用 Char，並補 `String.any/all/contains/get!/front/back/singleton/ofList`、`Char.isDigit…toLower`。
+- 匿名建構子 `⟨a, b⟩`：運算式用與 structure 字面值相同的「約束記錄 → 解完改寫」機制，
+  依期望型別換成 `T.mk` 或唯一建構子；期望型別已知時會先統一欄位型別（`⟨1.5, 2⟩ : Pt`
+  的 `2` 是 Float）。樣式 `| ⟨a, b⟩ =>` 依 scrutinee 型別解析；`let ⟨a, b⟩ := e`（運算式與 do）。
+- 點記法鏈 `b.p.x`、`c.toNat.toUInt64`（剖析時拆成 `let _fld := b.p; _fld.x`）、字串與字元
+  字面值接收者 `"abc".length`、全域常數 `origin.x`（名稱解析階段改寫）。
+- 全域函式當值與部分套用：`xs.map inc`、`xs.map (add 10)`、`s.any Char.isDigit`，在 lambda
+  提升階段以雜湊表查參數個數後做 η 展開。
+- `let x : T := e` 的標註現在會檢查（以前直接略過）；`decide b` 為恆等。
+- 剖析錯誤盤點：多出的 token、未閉合括號、殘缺 match 臂、do 區塊多餘符號等都已報
+  `#error syntax error (行 N)`，原計畫的「一律報錯」已達成。
+- 修正舊 bug：巢狀建構子樣式的欄位變數一律叫 `_f0, _f1…`，內層會覆寫外層（`| ⟨a, _⟩ :: _`
+  在 -O0 下 segfault）；現在依 scrutinee 加前綴（`_f0_0`）。識別字不再吞進 `⟨ ⟩ → ≤` 等符號。
+- 驗收：`tests/io_int`、`io_char`、`io_dotchain`、`io_anon`、`io_anon_pat` 與真 Lean 逐位元一致；
+  `unit/neg` 新增 8 項（Nat 取負、Int 給字串、Int 位元運算、Char 加法、Char 當 Nat、
+  匿名建構子引數個數、多建構子型別用 ⟨⟩、樣式變數型別錯），真 Lean 同樣拒絕。
 
-- `@[extern "c_name"]`：宣告直接呼叫 C 函式；參數／回傳對應表（Nat→
-  int63/bignum、String→`{n,p}`、UInt*→原生整數）文件化；`ByteArray`。
-- 點記法鏈 `a.f.g`、`a.1`、`xs.map (·.f)`。
-- **剖析失敗一律報錯**：目前剖析器遇到不認得的語法時常回傳空節點，
-  導致靜默產生錯誤程式碼；改為帶行號的錯誤，並以負面測試鎖住。
-- 驗收：FFI 範例（`strlen`/`getenv`）可建置執行；extern 簽章不符被拒；
-  一組「不支援語法」負面測試全部報錯而不是產生程式碼。
+**未做（移到 v2.6）**：`@[extern]` FFI、`ByteArray`；Nat 與 Int 混合運算的自動轉型
+（`i + n`，真 Lean 會插入 `↑n`）；帶型別參數的 structure。
+
+### v2.6 — `ByteArray`、二進位 IO、`@[extern]` FFI（Data III & FFI）
+
+v3.0 要寫出 `.olean`，需要位元組陣列與二進位檔案輸出，所以排在效能工作之前。
+
+- `ByteArray`：`empty push size get! set! append toList extract`、`ByteArray.mk`/`#[..]` 轉換；
+  runtime 以連續位元組緩衝區實作（不含指標，GC 不掃描）。
+- `IO.FS.writeBinFile`、`IO.FS.readBinFile`、`IO.FS.writeFile`。
+- `@[extern "c_name"]`：宣告直接呼叫 C 函式（lean0 自己的 ABI：參數與回傳都是 `V`）；
+  參數／回傳對應表（Nat→int63/bignum、String→`{n,p}`、UInt*→原生整數）文件化。
+- 帶型別參數的 structure（`structure Pair (a : Type)`）與 `Prod`／`(a, b)`／`p.1`。
+- Nat→Int 自動轉型（二元運算一邊是 Int、另一邊是 Nat 時插入 `Int.ofNat`）。
+- 驗收：寫出再讀回的位元組檔逐位元一致；FFI 範例（`strlen`/`getenv`）可建置執行。
 
 ### lake0 v0.3 — git 依賴、manifest 與介面重用
 
@@ -269,7 +299,7 @@ Char 目前仍等同 Nat，`toString 'a'` 印出數字。
 - 驗收：示範套件（含 git 依賴）從零建置；修改單一模組僅重建受影響
   產物；`lake0 test` 行為不變。
 
-### v2.6 — 編譯器效能（Speed）
+### v2.7 — 編譯器效能（Speed）
 
 - 全域符號表（DL 線性搜尋）改雜湊或 trie；型別推斷的環境查找同步改。
 - do 區塊 if 分支「複製其餘程式碼」改為 join point（產生一個區域
