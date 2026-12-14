@@ -1263,8 +1263,21 @@ partial def interpOf (s : String) : Expr := interpBuild (strSub s 2 (strLen s)) 
 partial def parseAtom (ts : TL) : PE :=
   match tokOf ts with
   | Tok.id s => if strEq s "Id.run" then parseSimple (restOf ts) else if 1 < strLen s && strEq (strSub s 0 2) "s!" then PE.mk (interpOf s) (restOf ts) else if startsWith s "#F:" || startsWith s "#C:" then parseHeadPost (parseSimple ts) else if isHeadId s then parseCall s (restOf ts) else parseSimple ts
-  | Tok.sym s => if strEq s "@" then parseAtom (restOf ts) else parseHeadPost (parseSimple ts)
+  | Tok.sym s => if strEq s "@" then parseAtom (restOf ts) else if strEq s "(" then parseParenApp (tokLC ts) (parseHeadPost (parseSimple ts)) else parseHeadPost (parseSimple ts)
   | _ => parseHeadPost (parseSimple ts)
+
+-- v2.10 (f x) y：括號運算式後面接引數時套用（let rec 改寫後的呼叫也需要）
+partial def parseParenApp (k : Nat) (p : PE) : PE :=
+  match p with
+  | PE.mk e r => (match parseArgs r with
+    | AR.mk xs rx => if elNil xs then p else PE.mk (pipeAppL e xs k) rx)
+
+partial def pipeAppL (f : Expr) (xs : EL) (k : Nat) : Expr :=
+  match f with
+  | Expr.var x => Expr.call x xs
+  | Expr.call x ys => Expr.call x (elAppend2 ys xs)
+  | _ => (match "_pa" ++ natToStr k with
+    | t => Expr.letE t f (Expr.call t xs))
 
 -- v2.5 點記法鏈：小寫開頭且含兩個以上 `.` 的名稱 a.b.c 拆成 let _fldK := a.b; _fldK.c
 partial def dotCountFrom (s : String) (i : Nat) (n : Nat) : Nat :=
@@ -2694,7 +2707,7 @@ partial def lrGo (ts : TL) (outer : String) (bnd : TL) (ps : SL) (pend : TL) (rp
         | rp2 => (match lrTake (restOf (restOf r)) (posLine ts) (posCol ts) TL.nil with
           | TLP.mk dtoks rest => (match posLine ts * 1048576 with
             | hp => (match lrPushAt bnd hp (TL.cons (Tok.id (outer ++ "." ++ nm)) hp (TL.cons (Tok.id "def") hp (TL.cons (Tok.id "partial") hp TL.nil))) with
-              | hdr0 => lrGo rest outer bnd ps (lrCatTL (lrSubst dtoks rp2 hdr0) pend) rp2 acc))))))
+              | hdr0 => lrGo rest outer bnd ps (lrCatTL (lrSubst dtoks rp2 hdr0) pend) rp2 acc)))))
     else (match t with
       | Tok.id x => (match rpFind x rp with
         | TL.nil => lrGo r outer bnd ps pend rp (TL.cons t p acc)
@@ -7481,7 +7494,7 @@ partial def hasErrD (ds : DL) : Bool :=
   | DL.nil => false
   | DL.cons d r => (match d with
     | Decl.errD => true
-    | Decl.localD v => isMk v "#err:"
+    | Decl.localD v => isMk v "#err:" || hasErrD r
     | _ => hasErrD r)
 
 partial def firstErrLine (ds : DL) : String :=
@@ -7624,8 +7637,27 @@ def compileDLM (src deps opts : String) : String :=
        compileExpM rnExt dsg))
    else "#error " ++ mutProgErr own ++ "\n")
 
+-- v2.10 除錯：LEAN0_OPTS=--tokens 印出前處理（abbrev／let rec）之後的記號（行:欄 記號）
+def tokDump1 (t : Tok) : String :=
+  match t with
+  | Tok.id s => s
+  | Tok.num n => natToStr n
+  | Tok.str s => "\"" ++ s ++ "\""
+  | Tok.sym s => s
+  | Tok.eof => "<eof>"
+
+partial def tokDumpL (ts : TL) (off : Nat) : List String :=
+  match ts with
+  | TL.nil => []
+  | TL.cons t p r => if p / 1048576 < off then tokDumpL r off
+    else (natToStr (p / 1048576 - off + 1) ++ ":" ++ natToStr (p % 1048576 / 2) ++ " " ++ tokDump1 t ++ "\n") :: tokDumpL r off
+
+def tokDump (src : String) : String :=
+  strConcat (tokDumpL (letRecPass (abbrevPass (lexFrom (preludeSrc ++ src) 0))) (countNL preludeSrc 0 (strLen preludeSrc)))
+
 def compile (src deps opts : String) : String :=
-  if strEq opts "--prelude" || strEq opts "--module" || strEq opts "--interface" then compileDLM src deps opts
+  if strEq opts "--tokens" then tokDump src
+  else if strEq opts "--prelude" || strEq opts "--module" || strEq opts "--interface" then compileDLM src deps opts
   else compileDL (parseSrc (lexFrom (preludeSrc ++ src) 0))
 
 -- ============ 10. 宿主驱动（Lean 专用，子集编译器不处理） ============
