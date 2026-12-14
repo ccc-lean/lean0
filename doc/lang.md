@@ -21,9 +21,14 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 ## 2. 宣告
 
 - 歸納型別：`inductive T where | C1 | C2 (x : A) (y : B) ...`（可帶型別參數
-  `(a : Type)`；`deriving Inhabited`）。
-- 結構：`structure S where f : A ...`（欄位存取 `x.f`；建構 `S.mk a b`）。
-- 函式：`def f (a b : A) (c : B) : R := e`、`partial def`、`mutual ... end`。
+  `(α : Type)`；`deriving Inhabited`）；建構子也可寫箭頭簽名
+  `| node : Tree α → α → Tree α → Tree α`（v2.6）。
+- 結構：`structure S where f : A ...`、帶型別參數 `structure Pair (α β : Type) where ...`
+  （v2.6；欄位存取 `x.f`；建構 `S.mk a b`；自動產生投影函式 `S.f`）。
+- 函式：`def f (a b : A) (c : B) : R := e`、`partial def`、`mutual ... end`；
+  隱式參數 `{α : Type}` 會被略過（型別變數自動繫結）；型別變數可用小寫英文或希臘字母。
+- 方程式風格：`def f : A → B → C | p1, q1 => e1 | p2, q2 => e2`（v2.6），
+  等同補上參數後 `match x, y with`。
 - `where` 子句：主定義後的局部定義展開為頂層定義。
 - 型別類：`class C (a : Type) where ...`、`instance ...`（字典傳遞）。
 - 命名空間：`namespace Foo ... end Foo` 有名稱解析語義（宣告前綴、
@@ -43,6 +48,10 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 - 型別標註 `(e : T)`、`let x : T := e`（v2.5 起會檢查）；`(n : Int)` 與 `let i : Int := n` 會把 Nat 轉成 Int（v2.5）。
 - structure 字面值 `{ x := 1, y := 2 }`、`{ p with x := 3 }`（v2.4）；匿名建構子 `⟨a, b⟩`
   （依期望型別換成 structure 的 `T.mk` 或唯一建構子；樣式 `| ⟨a, b⟩ =>`、`let ⟨a, b⟩ := e`，v2.5）。
+- 前置點 `.c args`（v2.6）：依期望型別 `T` 換成 `T.c`（建構子或回傳 `T` 的函式），
+  運算式與樣式皆可；期望型別未知時報錯（與真 Lean 相同）。
+- 序對（v2.6）：`(a, b)`、`(a, b, c)`（右巢狀）、型別 `α × β`、`p.1`/`p.2`/`p.fst`/`p.snd`、
+  樣式 `(a, b)`、`let (a, b) := e`（do 內也可 `let (a, b) ← e`）。
 - 運算子（優先級低→高）：`||`、`&&`、`== != < > <= >=`、`|||`、`^^^`、`&&&`、`++ + -`、`* / %`、`<<< >>>`；
   前綴 `!` 與 `-`（Float、Int）；Nat 的 `-` 與 `/` 飽和（`0 - 1 = 0`、`1 / 0 = 0`），`n % 0 = n`。
   運算依運算元型別派送（v2.4）：UInt 取模、Float IEEE 754、Int 任意精度（`/`、`%` 為 Euclid 除法，與 Lean 相同，v2.5）、
@@ -52,12 +61,14 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 - 控制流：`if c then a else b`、`if h : c then ...`（具名）、
   `if let pat := e then a else b`、`match e with | pat => ... | _ => ...`、
   具名 `match h : e with ...`、多 scrutinee `match a, b with | p, q => ...`、
-  Nat 常量模式 `| 0 => ...`、字元模式 `| 'a' => ...`（v2.5）。
+  Nat 常量模式 `| 0 => ...`、字元模式 `| 'a' => ...`（v2.5）、`| n+1 => ...`（v2.6，x ≥ k 時 n := x - k）。
 - 模式（可巢狀）：`_`、變數、Nat／字元字面量、構造子（`some x`、`T.C (D x) y`）、
   匿名建構子 `⟨a, b⟩`、串列（`[]`、`[a, b]`、`x :: y :: rest`）。
 - 繫結：`let x := v`、`let x : T := v`、`let rec` 不支援；`have x : T := v`、
   匿名 `have : T := v`（綁定 `this`）；`show T from e`；`@f` 顯式應用。
-- lambda：`fun x y => e`、`fun (x : T) (y : U) => e`；閉包捕獲所有可見局部
+- lambda：`fun x y => e`、`fun (x : T) (y : U) => e`（v2.6 起標註參與型別推斷）、
+  樣式參數 `fun (a, b) => e`、`fun acc ⟨x, y⟩ => e`；`(· + 1)`、`(· * ·)`、`(·.length)`
+  簡寫（括號內同層的 `·` 依序成為參數，v2.6）；閉包捕獲所有可見局部
   變數。全域函式可以當值傳遞（`xs.map inc`）與部分套用（`xs.map (add 10)`），
   在提升階段做 η 展開（v2.5）；全域函式多給參數會對回傳閉包續呼叫。
 - do：`do s1; s2 ...`；`let x ← e`（bind）、`let x := e`、
@@ -105,8 +116,9 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 - 型別為簡單單態推斷：無依值型別、無宇宙、無證明。
 - 通用泛型以型別變數（`a`/`b`）與單參數型別類（`#C` 字典）支援。
 - `String.length` 與真 Lean 一致為字元數；`strLen` 為位元組數。
-- Nat 與 Int 混合運算（`i + n`）不會自動轉型，須寫 `(n : Int)` 或 `Int.ofNat n`。
-- 帶型別參數的 structure（`structure Pair (a : Type)`）尚不支援。
+- Nat 與 Int 混合運算（`i + n`、`n < i`）自動把 Nat 那邊包成 `Int.ofNat`（v2.6），
+  但只在兩邊型別於推斷當下都已知時；未標注的 lambda 參數須寫 `fun (x : Int) => …`。
+- `(fun x => e) a`（直接套用括號內的 lambda）尚不支援。
 
 ## 6. 語法覆蓋矩陣（v1.9 盤點）
 
@@ -121,7 +133,10 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 | 點記法 `x.f`、鏈 `a.f.g` | 支援 | v2.3；鏈與字面值接收者 v2.5 |
 | `UInt*`／`Float`／structure 字面值 `{ x := .. }`／型別標註 | 支援 | v2.4 |
 | `Int`／`Char` 型別／匿名建構子 `⟨..⟩` | 支援 | v2.5 |
-| `match`（巢狀、多 scrutinee、串列、Nat 字面量、具名） | 支援 | |
+| 前置點建構子 `.c`、建構子箭頭簽名、方程式風格定義、`n+k` 樣式 | 支援 | v2.6 |
+| 帶參數 structure、`Prod`／`(a, b)`／`α × β`／`p.1` | 支援 | v2.6 |
+| `(· + 1)`、`fun (x : T)`、`fun (a, b)`、Nat→Int 自動轉型 | 支援 | v2.6 |
+| `match`（巢狀、多 scrutinee、串列、Nat 字面量、具名、`n+k`、`(a, b)`、`.c`） | 支援 | |
 | `s!"..."` 插值、raw string、`\xHH`/`\uHHHH` 轉義 | 支援 | 插值顯示限 `Nat` |
 | Nat 任意精度 | 支援 | word boxing + bignum（v1.4） |
 | 泛型 | 部分 | 型別變數 + 單參數型別類（`#C` 字典） |

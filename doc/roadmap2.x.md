@@ -50,8 +50,9 @@ namespace/open 名稱解析、行號診斷、lake0 v0.2（path 依賴、增量�
 | lean0 v2.3 ✅ | Data I | Array 與點記法 | 持久向量 `Array`、`a[i]!`/`a[i]?`、`#[..]`；`x.f` 依型別派送；do 區塊 if／提前 return 修正 | M |
 | lean0 v2.4 ✅ | Data II | 數值型別與型別導向派送 | `UInt8/16/32/64`、`Float`；數字字面值多型；`++`/`==`/`toString` 依型別派送；structure 字面值 `{ x := .. }` | M |
 | lean0 v2.5 ✅ | Lang I | `Int`、`Char`、匿名建構子、點記法鏈 | `Int`（Euclid 除法、大整數）；`Char` 獨立型別；`⟨a, b⟩`（運算式／樣式／let）；`a.f.g`、`"s".f`；全域函式當值與部分套用 | M |
-| lean0 v2.6 | Data III & FFI | `ByteArray`、二進位 IO、`@[extern]` | `ByteArray`、`IO.FS.readBinFile/writeBinFile`；`@[extern "c"]` 繫結 C 函式；帶型別參數的 structure、`Prod`（`(a, b)`） | M |
-| lean0 v2.7 | Speed | 編譯器效能 | 符號表改雜湊／trie；if 複製改 join point；自舉時間再減半 | M |
+| lean0 v2.6 ✅ | Lang II | 真 Lean 慣用寫法 | 前置點建構子 `.c`、建構子箭頭簽名、方程式風格定義、`n+k` 樣式；帶參數 structure、`Prod`／`(a, b)`／`α × β`；`(· + 1)`、`fun (x : T)`、樣式 lambda；Nat→Int 自動轉型 | M |
+| lean0 v2.7 | Data III & FFI | `ByteArray`、二進位 IO、`@[extern]` | `ByteArray`、`IO.FS.readBinFile/writeBinFile`；`@[extern "c"]` 繫結 C 函式 | M |
+| lean0 v2.8 | Speed | 編譯器效能 | 符號表改雜湊／trie；if 複製改 join point；自舉時間再減半 | M |
 | lake0 v0.3 | Packages | git 依賴、manifest、介面重用 | 依賴鎖定；分檔增量建置 | M |
 | lean0 v2.9 | RC | 盤點與凍結 | 覆蓋矩陣更新、文件同步、v2.9.x 凍結 | S |
 | lean0 v3.x | Lean-compat | 輸出 `.olean`、銜接 ruolean、走向 Lean 自舉與 Mathlib | 見 `doc/roadmap3.x.md` | XXL |
@@ -60,7 +61,10 @@ namespace/open 名稱解析、行號診斷、lake0 v0.2（path 依賴、增量�
 原 v2.4–v2.6 的研究項目（universe/metavariable、kernel、tactic）併入 v3.x，
 因為使用者的長期目標是讓 lean0 產出真 Lean 能讀的 `.olean`，研究期必須直接
 對齊 Lean 4 的 `Expr`／kernel 而不是自建一套；v2.x 剩下的版本專注在
-「讓 lean0 能編譯更多真實 Lean 程式碼」與編譯器效能。）
+「讓 lean0 能編譯更多真實 Lean 程式碼」與編譯器效能。v2.6 起再修正：
+真實 Lean 程式碼大量使用 `.leaf`、方程式風格定義、`(a, b)` 與帶參數的
+structure，這些比 FFI 更常擋住語料，所以 v2.6 改做 Lang II，ByteArray/FFI
+移到 v2.7，效能移到 v2.8。）
 
 排序理由：分檔編譯（v2.0）解鎖介面檔與 lake0 套件化，且是編譯時間
 規模化的前提，故居首；IR（v2.1）先於 RC（v2.2），因為釋放點的安插
@@ -277,7 +281,32 @@ Char 目前仍等同 Nat，`toString 'a'` 印出數字。
 **未做（移到 v2.6）**：`@[extern]` FFI、`ByteArray`；Nat 與 Int 混合運算的自動轉型
 （`i + n`，真 Lean 會插入 `↑n`）；帶型別參數的 structure。
 
-### v2.6 — `ByteArray`、二進位 IO、`@[extern]` FFI（Data III & FFI）
+### v2.6 ✅ — 真 Lean 慣用寫法（Lang II）
+
+v2.5 之後拿真 Lean 風格的小程式試編，最常擋住的是以下寫法，全部補上：
+
+- 建構子箭頭簽名 `| node : Tree α → α → Tree α → Tree α`、`| rect (w : Nat) (h : Nat) : Shape`。
+- 前置點 `.leaf`、`.node l v r`：運算式（約束 `#dotc:c`，依期望型別解析成 `T.c`）
+  與樣式（依 scrutinee 型別）；期望型別未知時報錯。
+- 方程式風格定義 `def f : A → B | p => e`（多參數 `| p, q =>`）：補上 `_eq1.._eqk`
+  參數、本體為 `match`；`n+k` 樣式（`#suc:k` 群組，以 if 鏈編譯）。
+- 希臘字母型別變數；隱式參數 `{α : Type}` 略過。
+- 帶型別參數的 structure：`Decl.structD` 加上參數清單，欄位型別以實際型別引數
+  代換（`fieldTyAt`）；structure 字面值與 `with` 也支援。
+- `Prod`（prelude structure）：`(a, b)`、`α × β`、`p.1`/`p.2`、樣式與 `let (a, b) :=`；
+  `toString`／`==` 用描述字串 `P<d1><d2>`，輸出與真 Lean 相同（巢狀不攤平）。
+- 每個 structure 自動產生投影函式 `S.f`（`xs.map Prod.fst`；介面檔不輸出）。
+- `(· + 1)`／`(· * ·)`／`(·.f)`；`fun (x : T) =>` 標註參與推斷；樣式 lambda。
+- Nat 與 Int 混合的二元運算：推斷時若一邊確定是 Nat、另一邊確定是 Int，
+  記錄 `#bco`，改寫時在 Nat 那邊包 `Int.ofNat`。
+- 驗收：新 golden `io_tree`、`io_prod`、`io_lambda`、`io_coe` 與真 Lean 輸出一致；
+  負面測試 7 項（未知的 `.c`、期望型別未知、參數化 structure 欄位型別錯、
+  序對元素型別錯、序對樣式元數錯、lambda 標註型別錯、建構子簽名元數錯）。
+
+**未做**：`(fun x => e) a`（直接套用括號內 lambda）；lambda 參數未標註時的
+Nat→Int 轉型（需要期望型別往下傳）。
+
+### v2.7 — `ByteArray`、二進位 IO、`@[extern]` FFI（Data III & FFI）
 
 v3.0 要寫出 `.olean`，需要位元組陣列與二進位檔案輸出，所以排在效能工作之前。
 
@@ -286,8 +315,6 @@ v3.0 要寫出 `.olean`，需要位元組陣列與二進位檔案輸出，所以
 - `IO.FS.writeBinFile`、`IO.FS.readBinFile`、`IO.FS.writeFile`。
 - `@[extern "c_name"]`：宣告直接呼叫 C 函式（lean0 自己的 ABI：參數與回傳都是 `V`）；
   參數／回傳對應表（Nat→int63/bignum、String→`{n,p}`、UInt*→原生整數）文件化。
-- 帶型別參數的 structure（`structure Pair (a : Type)`）與 `Prod`／`(a, b)`／`p.1`。
-- Nat→Int 自動轉型（二元運算一邊是 Int、另一邊是 Nat 時插入 `Int.ofNat`）。
 - 驗收：寫出再讀回的位元組檔逐位元一致；FFI 範例（`strlen`/`getenv`）可建置執行。
 
 ### lake0 v0.3 — git 依賴、manifest 與介面重用
@@ -299,7 +326,7 @@ v3.0 要寫出 `.olean`，需要位元組陣列與二進位檔案輸出，所以
 - 驗收：示範套件（含 git 依賴）從零建置；修改單一模組僅重建受影響
   產物；`lake0 test` 行為不變。
 
-### v2.7 — 編譯器效能（Speed）
+### v2.8 — 編譯器效能（Speed）
 
 - 全域符號表（DL 線性搜尋）改雜湊或 trie；型別推斷的環境查找同步改。
 - do 區塊 if 分支「複製其餘程式碼」改為 join point（產生一個區域

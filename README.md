@@ -99,6 +99,16 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v2.6 变更（真 Lean 惯用写法：泛型资料与方程式定义）
+
+- 带参数的 `inductive` 建构子可写箭头签名：`| node : Tree α → α → Tree α → Tree α`；前置点建构子 `.leaf`、`.node l v r`（运算式与样式，依预期型别解析）。
+- 方程式风格定义：`def f : Nat → Nat | 0 => 1 | n+1 => ...`（可多个参数 `| a, b =>`）；`n+k` 样式。
+- 希腊字母型别变数 `α β`、隐式参数 `{α : Type}`（略过，由自动系结处理）。
+- 带型别参数的 `structure Pair (α β : Type)`；`Prod`：`(a, b)`、`α × β`、`p.1`/`p.2`、样式 `(a, b)`、`let (a, b) := e`；`toString`/`==` 与真 Lean 一致。
+- 每个 structure 自动产生投影函式 `S.f`（`xs.map Prod.fst`）。
+- `(· + 1)`、`(· * ·)`、`(·.length)` 简写；`fun (x : T) => …` 的标注参与型别推断；样式 lambda `fun (a, b) => …`。
+- Nat 与 Int 混合运算自动把 Nat 转成 Int（`i + n`、`n < i`）。
+
 ## v2.5 变更（Int、Char、匿名建构子、点记法链）
 
 - `Int`：负数、`-x`、任意精度（小整数与 Nat 同表示，溢位自动转大整数）、`/` 与 `%` 为 Euclid 除法（与 Lean 相同）、`Int.toNat/natAbs/tdiv/tmod/sign/toFloat`；`(n : Int)`、`let i : Int := n` 把 Nat 转成 Int。
@@ -210,7 +220,8 @@
 - 错误信息较弱：`#error` 附带位置与原因（如「类型不匹配」「没有字段」），
   但不如真 Lean 详细；语法错误统一为 `#error syntax error`。
 - 类型为简单单态推断：无依值类型、无宇宙、无证明（完整差异见 `doc/lang.md` §5/§6）。
-- Nat 与 Int 混合运算不会自动转型（须写 `(n : Int)`）；带型别参数的 structure 尚不支持。
+- Nat 与 Int 混合运算的自动转型只在两边型别当下都已知时发生（如 lambda 参数未标注型别时不会转，须写 `fun (x : Int) => …`）。
+- `(fun x => …) a` 这种直接套用括号内 lambda 的写法尚不支援。
 - GC 为保守式：堆疊与物件中「看起来像指标」的字会让物件多活一轮（不影响正确性）；只支援单执行绪、堆疊向下成长的平台（x86_64/arm64 的 Linux/macOS）。
 - 解释执行 lean0 需要解释器有足够的栈；大文件的词法分析依赖尾递归优化。
 - 编译管线（v2.1）：纯式内联、非纯式降为语句（`while`/`switch`/`continue`），自尾递回转循环，闭包调用按 arity 走 `rt_ap0..3`；`doc/lang.md` §8。

@@ -327,9 +327,19 @@ static V rt_iArith(V opv, V a, V b) {
       return op == 3 ? rt_iMk(na != nb, q) : m; } } }
 }
 static V rt_iToStr(V a) { V s = rt_natToStr(rt_iMag(a)); if (!rt_iNegQ(a)) return s; { long n = rt_s(s)->n; char *buf = (char*)malloc(n + 1); V r; buf[0] = '-'; memcpy(buf + 1, rt_s(s)->p, n); r = rt_mk(buf, n + 1); free(buf); return r; } }
-/* v2.4 依型別描述字串比較與顯示：N=Nat/UInt S=String B=Bool F=Float U=Unit L<d>=List A<d>=Array O<d>=Option */
+/* v2.4 依型別描述字串比較與顯示：N=Nat/UInt S=String B=Bool F=Float U=Unit L<d>=List A<d>=Array O<d>=Option
+   v2.6 P<d1><d2>=Prod（structure 節點 f[0]、f[1]） */
+static const char *rt_dskip(const char *d) {
+  switch (*d) {
+  case 'L': case 'A': case 'O': return rt_dskip(d + 1);
+  case 'P': return rt_dskip(rt_dskip(d + 1));
+  case 0: return d;
+  }
+  return d + 1;
+}
 static int rt_eqd(const char *d, V a, V b) {
   switch (*d) {
+  case 'P': return rt_eqd(d + 1, ((Node*)a)->f[0], ((Node*)b)->f[0]) && rt_eqd(rt_dskip(d + 1), ((Node*)a)->f[1], ((Node*)b)->f[1]);
   case 'N': case 'B': return rt_cmpV(a, b) == 0;
   case 'S': return rt_s(a)->n == rt_s(b)->n && memcmp(rt_s(a)->p, rt_s(b)->p, rt_s(a)->n) == 0;
   case 'F': return rt_fun(a) == rt_fun(b);
@@ -347,6 +357,7 @@ typedef struct { char *p; long n, cap; } RtSB;
 static void rt_sbput(RtSB *b, const char *s, long n) { if (b->n + n + 1 > b->cap) { b->cap = (b->n + n + 1) * 2; b->p = (char*)realloc(b->p, b->cap); } memcpy(b->p + b->n, s, n); b->n += n; }
 static void rt_showd(RtSB *b, const char *d, V a) {
   switch (*d) {
+  case 'P': rt_sbput(b, "(", 1); rt_showd(b, d + 1, ((Node*)a)->f[0]); rt_sbput(b, ", ", 2); rt_showd(b, rt_dskip(d + 1), ((Node*)a)->f[1]); rt_sbput(b, ")", 1); return;
   case 'N': { V s = rt_natToStr(a); rt_sbput(b, rt_s(s)->p, rt_s(s)->n); return; }
   case 'B': if (rt_truthy(a)) rt_sbput(b, "true", 4); else rt_sbput(b, "false", 5); return;
   case 'S': rt_sbput(b, rt_s(a)->p, rt_s(a)->n); return;
