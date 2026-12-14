@@ -2190,8 +2190,15 @@ def parseStructure (ts : TL) : DR :=
   else if isSym (tokOf (restOf ts)) "(" || isSym (tokOf (restOf ts)) "{" then parseStructP (idText (tokOf ts)) (parseParams (restOf ts))
   else DR.mk Decl.errD TL.nil
 
+-- v2.10 使用者程式可用 `def main (args : List String)`；解析失敗時（lean0 自己的 CLI main）照舊停止
+def mainOrStop (r : DR) : DR :=
+  match r with
+  | DR.mk d _ => (match d with
+    | Decl.errD => DR.mk Decl.stopD eofTL
+    | _ => r)
+
 def parseDef (ts : TL) : DR :=
-  if strEq (idText (tokOf ts)) "main" && isSym (tokOf (restOf ts)) "(" then DR.mk Decl.stopD eofTL
+  if strEq (idText (tokOf ts)) "main" && isSym (tokOf (restOf ts)) "(" then mainOrStop (parseDefType "main" (parseParams (restOf ts)))
   else if isBuiltin (idText (tokOf ts)) then DR.mk Decl.skipD (skipToTop (restOf ts))
   else parseDefType (idText (tokOf ts)) (parseParams (restOf ts))
 
@@ -2517,9 +2524,205 @@ partial def drvAdd (ds : DL) (names : SL) : DL :=
     | Decl.inductiveD tn _ _ => if cpHas names tn then DL.cons d (appendDL (parseProgram (lexFrom (drvSrc d) 0)) (drvAdd r names)) else DL.cons d (drvAdd r names)
     | _ => DL.cons d (drvAdd r names))
 
-def parseSrc (ts : TL) : DL := (match drvScan ts "" SL.nil with
+-- v2.10 abbrev：右邊是型別（大寫開頭或括號）時當型別別名，在記號層級代換成 ( 右邊 )；
+-- 其餘 abbrev（有參數或值）當 def
+inductive AbL where
+  | nil
+  | cons (n : String) (rhs : TL) (r : AbL)
+  deriving Inhabited
+
+partial def tlHasAbbrev (ts : TL) : Bool :=
+  match ts with
+  | TL.nil => false
+  | TL.cons t _ r => isKw t "abbrev" || tlHasAbbrev r
+
+partial def abTake (ts : TL) (acc : TL) : TL :=
+  if isTopKw (tokOf ts) || isSym (tokOf ts) "@" then revTL acc TL.nil
+  else (match ts with
+    | TL.cons t p r => abTake r (TL.cons t p acc)
+    | TL.nil => revTL acc TL.nil)
+
+def abUpperStart (ts : TL) : Bool :=
+  match tokOf ts with
+  | Tok.id s => 0 < strLen s && 65 <= strByte s 0 && strByte s 0 <= 90
+  | Tok.sym s => strEq s "("
+  | _ => false
+
+partial def abCollect (ts : TL) (acc : AbL) : AbL :=
+  match ts with
+  | TL.nil => acc
+  | TL.cons t _ r => if isKw t "abbrev" && isIdTok (tokOf r) then (match restOf r with
+      | r2 => if isSym (tokOf r2) ":=" && abUpperStart (restOf r2) then abCollect (restOf r2) (AbL.cons (idText (tokOf r)) (abTake (restOf r2) TL.nil) acc)
+        else if isSym (tokOf r2) ":" && strEq (idText (tokOf (restOf r2))) "Type" && isSym (tokOf (skipN r2 2)) ":=" then abCollect (skipN r2 3) (AbL.cons (idText (tokOf r)) (abTake (skipN r2 3) TL.nil) acc)
+        else abCollect r acc)
+    else abCollect r acc
+
+partial def abFind (n : String) (l : AbL) : TL :=
+  match l with
+  | AbL.nil => TL.nil
+  | AbL.cons m rhs r => if strEq m n then rhs else abFind n r
+
+mutual
+partial def abPush (rhs : TL) (p : Nat) (l : AbL) (depth : Nat) (acc : TL) : TL :=
+  match rhs with
+  | TL.nil => acc
+  | TL.cons t _ r => (match t with
+    | Tok.id s => (match abFind s l with
+      | TL.nil => abPush r p l depth (TL.cons t p acc)
+      | rhs2 => if depth < 20 then abPush r p l depth (TL.cons (Tok.sym ")") p (abPush rhs2 p l (depth + 1) (TL.cons (Tok.sym "(") p acc)))
+        else abPush r p l depth (TL.cons t p acc))
+    | _ => abPush r p l depth (TL.cons t p acc))
+
+partial def abRewrite (ts : TL) (l : AbL) (acc : TL) : TL :=
+  match ts with
+  | TL.nil => revTL acc TL.nil
+  | TL.cons t p r => if isKw t "abbrev" && isIdTok (tokOf r) then (match abFind (idText (tokOf r)) l with
+      | TL.nil => abRewrite r l (TL.cons (Tok.id "def") p acc)
+      | _ => abRewrite (skipToTopAt (restOf r)) l acc)
+    else (match t with
+      | Tok.id s => (match abFind s l with
+        | TL.nil => abRewrite r l (TL.cons t p acc)
+        | rhs => abRewrite r l (TL.cons (Tok.sym ")") p (abPush rhs p l 0 (TL.cons (Tok.sym "(") p acc))))
+      | _ => abRewrite r l (TL.cons t p acc))
+end
+
+partial def abbrevPass (ts : TL) : TL :=
+  if tlHasAbbrev ts then abRewrite ts (abCollect ts AbL.nil) TL.nil else ts
+
+-- v2.10 let rec：在記號層級把 `let rec go … := 本體` 提升成 `partial def 外層.go 外層參數… …`，
+-- 放在下一個頂層宣告之前；外層與本體裡的 go 換成 (外層.go 外層的明確參數…)
+inductive TLP where
+  | mk (a : TL) (b : TL)
+  deriving Inhabited
+
+-- 兩個反向串列相接：a 在後（a 與結果都反向）
+partial def lrCatTL (a : TL) (b : TL) : TL :=
+  match a with
+  | TL.nil => b
+  | TL.cons t p r => TL.cons t p (lrCatTL r b)
+
+inductive RpL where
+  | nil
+  | cons (n : String) (rhs : TL) (r : RpL)
+  deriving Inhabited
+
+partial def tlHasLetRec (ts : TL) : Bool :=
+  match ts with
+  | TL.nil => false
+  | TL.cons t _ r => (isKw t "let" && isKw (tokOf r) "rec") || tlHasLetRec r
+
+-- 外層 def 名稱之後到 : 或 := 或 | 之前的參數記號
+partial def lrBinders (ts : TL) (depth : Nat) (acc : TL) : TL :=
+  match ts with
+  | TL.nil => revTL acc TL.nil
+  | TL.cons t p r => if natEq depth 0 && (isSym t ":" || isSym t ":=" || isSym t "|" || isTopKw t) then revTL acc TL.nil
+    else if isSym t "(" || isSym t "{" || isSym t "[" || isSym t "⦃" then lrBinders r (depth + 1) (TL.cons t p acc)
+    else if isSym t ")" || isSym t "}" || isSym t "]" || isSym t "⦄" then lrBinders r (depth - 1) (TL.cons t p acc)
+    else lrBinders r depth (TL.cons t p acc)
+
+-- 明確參數 ( x y : T ) 的名稱
+partial def lrNames (ts : TL) (inGrp : Bool) (acc : SL) : SL :=
+  match ts with
+  | TL.nil => revSL acc SL.nil
+  | TL.cons t _ r => if isSym t "(" then lrNames r true acc
+    else if isSym t ":" then lrNames (lrSkipGrp r 0) false acc
+    else if inGrp && isIdTok t then lrNames r true (SL.cons (idText t) acc)
+    else if isSym t "{" || isSym t "[" || isSym t "⦃" then lrNames (lrSkipGrp r 0) false acc
+    else lrNames r inGrp acc
+
+partial def lrSkipGrp (ts : TL) (depth : Nat) : TL :=
+  match ts with
+  | TL.nil => TL.nil
+  | TL.cons t _ r => if isSym t "(" || isSym t "{" || isSym t "[" || isSym t "⦃" then lrSkipGrp r (depth + 1)
+    else if isSym t ")" || isSym t "}" || isSym t "]" || isSym t "⦄" then (if natEq depth 0 then r else lrSkipGrp r (depth - 1))
+    else lrSkipGrp r depth
+
+partial def revSL (l : SL) (acc : SL) : SL :=
+  match l with
+  | SL.nil => acc
+  | SL.cons h t => revSL t (SL.cons h acc)
+
+partial def rpFind (n : String) (l : RpL) : TL :=
+  match l with
+  | RpL.nil => TL.nil
+  | RpL.cons m rhs r => if strEq m n then rhs else rpFind n r
+
+partial def lrPushAt (rhs : TL) (p : Nat) (acc : TL) : TL :=
+  match rhs with
+  | TL.nil => acc
+  | TL.cons t _ r => lrPushAt r p (TL.cons t p acc)
+
+-- 代換 tokens 裡的區域遞迴函式名稱（結果反向接到 acc）
+partial def lrSubst (ts : TL) (l : RpL) (acc : TL) : TL :=
+  match ts with
+  | TL.nil => acc
+  | TL.cons t p r => (match t with
+    | Tok.id x => (match rpFind x l with
+      | TL.nil => lrSubst r l (TL.cons t p acc)
+      | rhs => lrSubst r l (lrPushAt rhs p acc))
+    | _ => lrSubst r l (TL.cons t p acc))
+
+-- let rec 的定義記號：直到下一行縮排 ≤ let 的欄位
+partial def lrTake (ts : TL) (ln : Nat) (c : Nat) (acc : TL) : TLP :=
+  match ts with
+  | TL.nil => TLP.mk (revTL acc TL.nil) TL.nil
+  | TL.cons t _ _ => if isTopKw t || (ln < posLine ts && posCol ts <= c) then TLP.mk (revTL acc TL.nil) ts
+    else (match ts with
+      | TL.cons t2 p2 r2 => lrTake r2 ln c (TL.cons t2 p2 acc)
+      | TL.nil => TLP.mk (revTL acc TL.nil) TL.nil)
+
+partial def lrCallToks (outer : String) (nm : String) (ps : SL) (acc : TL) : TL :=
+  match ps with
+  | SL.nil => revTL (TL.cons (Tok.sym ")") 0 acc) TL.nil
+  | SL.cons x r => lrCallToks outer nm r (TL.cons (Tok.id x) 0 acc)
+
+partial def lrGo (ts : TL) (outer : String) (bnd : TL) (ps : SL) (pend : TL) (rp : RpL) (acc : TL) : TL :=
+  match ts with
+  | TL.nil => revTL (lrCatTL pend acc) TL.nil
+  | TL.cons t p r =>
+    if isTopKw t then (match lrCatTL pend acc with
+      | acc2 => if isKw t "def" && isIdTok (tokOf r) then (match lrBinders (restOf r) 0 TL.nil with
+          | b => lrGo r (idText (tokOf r)) b (lrNames b false SL.nil) TL.nil RpL.nil (TL.cons t p acc2))
+        else lrGo r outer bnd ps TL.nil RpL.nil (TL.cons t p acc2))
+    else if isKw t "let" && isKw (tokOf r) "rec" && isIdTok (tokOf (restOf r)) && !(strEq outer "") then
+      (match idText (tokOf (restOf r)) with
+      | nm => (match RpL.cons nm (TL.cons (Tok.sym "(") 0 (TL.cons (Tok.id (outer ++ "." ++ nm)) 0 (lrCallToks outer nm ps TL.nil))) rp with
+        | rp2 => (match lrTake (restOf (restOf r)) (posLine ts) (posCol ts) TL.nil with
+          | TLP.mk dtoks rest => (match posLine ts * 1048576 with
+            | hp => (match lrPushAt bnd hp (TL.cons (Tok.id (outer ++ "." ++ nm)) hp (TL.cons (Tok.id "def") hp (TL.cons (Tok.id "partial") hp TL.nil))) with
+              | hdr0 => lrGo rest outer bnd ps (lrCatTL (lrSubst dtoks rp2 hdr0) pend) rp2 acc))))))
+    else (match t with
+      | Tok.id x => (match rpFind x rp with
+        | TL.nil => lrGo r outer bnd ps pend rp (TL.cons t p acc)
+        | rhs => lrGo r outer bnd ps pend rp (lrPushAt rhs p acc))
+      | _ => lrGo r outer bnd ps pend rp (TL.cons t p acc))
+
+partial def letRecPass (ts : TL) : TL :=
+  if tlHasLetRec ts then lrGo ts "" TL.nil SL.nil TL.nil RpL.nil TL.nil else ts
+
+-- v2.10 lean0 自己的原始碼（有 compile）裡的 CLI main 只給真 Lean 用，自編譯時丟掉
+partial def hasCompileFn (ds : DL) : Bool :=
+  match ds with
+  | DL.nil => false
+  | DL.cons d r => (match d with
+    | Decl.funcD n _ _ _ _ => strEq n "compile" || hasCompileFn r
+    | _ => hasCompileFn r)
+
+partial def dropCliMain (ds : DL) : DL :=
+  match ds with
+  | DL.nil => DL.nil
+  | DL.cons d r => (match d with
+    | Decl.funcD n ps _ _ _ => (match ps with
+      | SL.cons _ _ => if strEq n "main" then dropCliMain r else DL.cons d (dropCliMain r)
+      | SL.nil => DL.cons d (dropCliMain r))
+    | _ => DL.cons d (dropCliMain r))
+
+def cliFix (ds : DL) : DL := if hasCompileFn ds then dropCliMain ds else ds
+
+def parseSrc (ts0 : TL) : DL := (let ts := letRecPass (abbrevPass ts0);
+  cliFix (match drvScan ts "" SL.nil with
   | SL.nil => parseProgram (ctorPats ts)
-  | names => drvAdd (parseProgram (ctorPats ts)) names)
+  | names => drvAdd (parseProgram (ctorPats ts)) names))
 
 -- ============ 6. 代码生成：查找与字符串工具 ============
 -- 查找函数返回 "下标+1"，0 表示未找到。
@@ -5795,8 +5998,25 @@ partial def mainUnit (ds : DL) : Bool :=
       | _ => false) else mainUnit r
     | _ => mainUnit r)
 
+partial def mainArgsRet (ds : DL) : String :=
+  match ds with
+  | DL.nil => ""
+  | DL.cons d r => (match d with
+    | Decl.funcD n _ ptys ret _ => if strEq n "main" then (match ptys with
+      | TyL.cons (Ty.con ln _) _ => if strEq ln "List" then (match ret with
+          | Ty.con rn _ => rn
+          | _ => "?")
+        else ""
+      | _ => "") else mainArgsRet r
+    | _ => mainArgsRet r)
+
+def argvDriver (rn : String) : String :=
+  "int main(int argc, char **argv) { rt_gcinit(__builtin_frame_address(0)); if (getenv(\"LEAN0_MEM\")) atexit(rt_memstat); V a = c_List_nil(); for (int i = argc - 1; i >= 1; i--) a = c_List_cons(rt_mk(argv[i], strlen(argv[i])), a); V r = f_main(a); " ++
+  (if strEq rn "Unit" then "(void)r; return 0; }\n" else "return rt_isS(r) ? (int)rt_getS(r) : 1; }\n")
+
 def genDriver (ds : DL) : String :=
-  if natEq (fnArity ds "main") 1 then (if mainUnit ds then "int main(void) { rt_gcinit(__builtin_frame_address(0)); if (getenv(\"LEAN0_MEM\")) atexit(rt_memstat); f_main(); return 0; }\n" else "int main(void) { rt_gcinit(__builtin_frame_address(0)); if (getenv(\"LEAN0_MEM\")) atexit(rt_memstat); rt_println(rt_natToStr(f_main())); return 0; }\n")
+  if !(strEq (mainArgsRet ds) "") && natEq (fnArity ds "compile") 0 then argvDriver (mainArgsRet ds)
+  else if natEq (fnArity ds "main") 1 then (if mainUnit ds then "int main(void) { rt_gcinit(__builtin_frame_address(0)); if (getenv(\"LEAN0_MEM\")) atexit(rt_memstat); f_main(); return 0; }\n" else "int main(void) { rt_gcinit(__builtin_frame_address(0)); if (getenv(\"LEAN0_MEM\")) atexit(rt_memstat); rt_println(rt_natToStr(f_main())); return 0; }\n")
   else if natEq (fnArity ds "compile") 4 then "int main(int argc, char **argv) { rt_gcinit(__builtin_frame_address(0)); if (getenv(\"LEAN0_MEM\")) atexit(rt_memstat); const char *o = getenv(\"LEAN0_OPTS\"); V opts = rt_mk(o ? o : \"\", o ? strlen(o) : 0); V dep = argc > 2 ? rt_readfile(argv[argc - 2]) : rt_mk(\"\", 0); rt_print(f_compile(rt_readfile(argv[argc - 1]), dep, opts)); return 0; }\n"
   else ""
 
@@ -6812,11 +7032,19 @@ partial def mutS (ss : StL) (ms : SL) : String :=
     | St.swhile c body => firstErr (mutE c ms) (firstErr (mutS body ms) (mutS r ms)))
 end
 
+-- v2.10 main 只能沒有參數或是 (args : List String)
+def mainSigErr (n : String) (ptys : TyL) : String :=
+  if strEq n "main" then (match ptys with
+    | TyL.nil => ""
+    | TyL.cons (Ty.con ln (TyL.cons (Ty.con sn _) TyL.nil)) TyL.nil => if strEq ln "List" && strEq sn "String" then "" else "main 的參數只能是 (args : List String)"
+    | _ => "main 的參數只能是 (args : List String)")
+  else ""
+
 partial def mutProgErr (cur : DL) : String :=
   match cur with
   | DL.nil => ""
   | DL.cons d r => (match d with
-    | Decl.funcD _ _ _ _ body => firstErr (mutE body SL.nil) (mutProgErr r)
+    | Decl.funcD n _ ptys _ body => firstErr (mainSigErr n ptys) (firstErr (mutE body SL.nil) (mutProgErr r))
     | _ => mutProgErr r)
 
 structure PIdx where
