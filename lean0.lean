@@ -252,6 +252,7 @@ def isNumBuiltin (s : String) : Bool :=
 def isBaBuiltin (s : String) : Bool :=
   strEq s "baEmpty" || strEq s "baPush" || strEq s "baSize" || strEq s "baGet" || strEq s "baSet" || strEq s "baAppend" || strEq s "baExtract"
   || strEq s "baOfStr" || strEq s "baToStr" || strEq s "baEq" || strEq s "baWrite" || strEq s "baRead" || strEq s "strWrite"
+  || strEq s "sysEnvHas" || strEq s "sysEnvStr" || strEq s "sysMonoNs"
   || strEq s "layoutPos" || strEq s "hsKey"
 
 -- v2.7：IO.println／IO.print 等接受任意 ToString 值（真 Lean 是 [ToString α]），推論與改寫時一致地包上 toString
@@ -3459,6 +3460,9 @@ partial def builtinTy (name : String) : Ty :=
   else if strEq name "baEq" then fnChain (TyL.cons tBA (TyL.cons tBA TyL.nil)) tBool
   else if strEq name "baWrite" then fnChain (TyL.cons tStr (TyL.cons tBA TyL.nil)) (Ty.con "Unit" TyL.nil)
   else if strEq name "strWrite" then fnChain (TyL.cons tStr (TyL.cons tStr TyL.nil)) (Ty.con "Unit" TyL.nil)
+  else if strEq name "sysEnvHas" then fnChain (TyL.cons tStr TyL.nil) tBool
+  else if strEq name "sysEnvStr" then fnChain (TyL.cons tStr TyL.nil) tStr
+  else if strEq name "sysMonoNs" then fnChain (TyL.cons (Ty.con "Unit" TyL.nil) TyL.nil) tNat
   else if isNumBuiltin name then numBuiltinTy name
   else anyTy
 
@@ -3732,6 +3736,12 @@ partial def inferVar (env : TEnv) (ds : DL) (x : String) (st : TSt) : TyS :=
     | MI.mk ft cv s1 => TyS.mk ft (recC s1 x cv))
   else instScheme (globalTy ds x) st
 
+-- v2.10 預設引數的簡化版：f 的參數個數和呼叫不符、而 prelude 有 f_<n> 時改用它（例如 xs.mergeSort）
+partial def fldDefault (ds : DL) (tgt : String) (n : Nat) : String :=
+  if strEq tgt "" || strEq tgt "!" || strEq tgt "?" then tgt
+  else if !(natEq (tyArity (globalTy ds tgt)) n) && !(isAny (globalTy ds (tgt ++ "_" ++ natToStr n))) then tgt ++ "_" ++ natToStr n
+  else tgt
+
 partial def inferField (env : TEnv) (ds : DL) (x : String) (st : TSt) : TyS :=
   match splitDot x 0 0 with
   | SL.cons h rest => (match rest with
@@ -3747,7 +3757,7 @@ partial def fieldOfTy (ds : DL) (t : Ty) (f : String) (st : TSt) : TyS :=
 
 partial def inferFld (env : TEnv) (ds : DL) (x : String) (xs : EL) (st : TSt) : TyS :=
   match resolveDeepSt st (envGet env (headOf x)) with
-  | ht => (match fldTarget ds ht (fldField x) with
+  | ht => (match fldDefault ds (fldTarget ds ht (fldField x)) (elLen xs + 1) with
     | tgt => if strEq tgt "?" then TyS.mk anyTy (errSt st ("無法解析欄位記法 " ++ x ++ "（型別 " ++ showTy ht ++ "）"))
         else if strEq tgt "!" then (match freshN (elLen xs + 1) st with
           | TyLS.mk mvs s0 => inferArgsTo env ds xs mvs (recC s0 ("#fldP:" ++ x) (Ty.con "#fld" (TyL.cons ht mvs))))
@@ -3824,8 +3834,12 @@ partial def inferCall (env : TEnv) (ds : DL) (f : String) (xs : EL) (st : TSt) :
     | EL.cons e (EL.cons i EL.nil) => (match freshTy st with
       | TyS.mk fl s0 => (match inferE env ds e (recC s0 "#idx" fl) with
         | TyS.mk te s1 => (match resolveDeepSt s1 te with
-          | Ty.con n _ => if strEq n "ByteArray" then (match inferE env ds i (unifySt s1 fl (Ty.con "B" TyL.nil)) with
+          | Ty.con n targs => if strEq n "ByteArray" then (match inferE env ds i (unifySt s1 fl (Ty.con "B" TyL.nil)) with
               | TyS.mk ti s2 => TyS.mk tU8 (unifySt s2 ti tNat))
+            else if strEq n "List" then (match targs with
+              | TyL.cons a _ => (match inferE env ds i (unifySt s1 fl (Ty.con "L" TyL.nil)) with
+                | TyS.mk ti s2 => TyS.mk a (unifySt s2 ti tNat))
+              | TyL.nil => idxArr env ds te i fl s1)
             else idxArr env ds te i fl s1
           | _ => idxArr env ds te i fl s1)))
     | _ => TyS.mk anyTy (errSt st "內部錯誤：#idx"))
@@ -4178,9 +4192,18 @@ partial def beqLam (e : String) : Expr :=
   Expr.lam (SL.cons "_bq_x" (SL.cons "_bq_y" SL.nil)) (beqApply e (Expr.var "_bq_x") (Expr.var "_bq_y"))
 end
 
+-- v2.10 內建型別的 Ord 字典：一個「小於」比較函式（prelude 的 [Ord a] 函式用，例如 xs.mergeSort）
+partial def ordEntry (tn : String) : String :=
+  if natLike tn || 0 < uBits tn || strEq tn "Char" then "$F:ordLtN"
+  else if strEq tn "String" then "$F:strLt"
+  else if strEq tn "Int" then "$F:ordLtI"
+  else if strEq tn "Float" then "$F:ordLtF"
+  else ""
+
 partial def resolveDictRec (ds : DL) (ps : SL) (ptys : TyL) (st : TSt) (cls : String) (cv : Ty) : RN :=
   match resolveDeepSt st cv with
-  | Ty.con tn targs => if strEq cls "BEq" && natEq (dictTagOf ds cls tn) 0 then (match beqEntry ds (Ty.con tn targs) with
+  | Ty.con tn targs => if strEq cls "Ord" && !(strEq (ordEntry tn) "") then RN.mk st (ordEntry tn)
+    else if strEq cls "BEq" && natEq (dictTagOf ds cls tn) 0 then (match beqEntry ds (Ty.con tn targs) with
       | en => if strEq en "" then RN.mk (errSt st ("没有实例: BEq " ++ tn)) "" else RN.mk st en)
     else (match dictTagOf ds cls tn with
     | v => if natEq v 0 then RN.mk (errSt st ("没有实例: " ++ cls ++ " " ++ tn)) "" else RN.mk st ("#" ++ natToStr v))
@@ -4334,6 +4357,8 @@ partial def resolveOp (ds : DL) (ps : SL) (ptys : TyL) (st : TSt) (op : String) 
   | Ty.con n args => opFor ds st op n (Ty.con n args)
   | Ty.gen g => if strEq op "==" || strEq op "!=" then (match findDictVar ps ptys "BEq" g with
       | v => if strEq v "" then RN.mk st "#op:" else RN.mk st ("#op:" ++ (if strEq op "!=" then "!" else "") ++ "@" ++ v))
+    else if isCmp op then (match findDictVar ps ptys "Ord" g with
+      | v => if strEq v "" then RN.mk st "#op:" else RN.mk st ("#op:" ++ (if strEq op "<" then "" else if strEq op ">" then "~" else if strEq op "<=" then "!~" else "!") ++ "@" ++ v))
     else RN.mk st "#op:"
   | Ty.fn _ _ => opErr st op "函數"
   | _ => RN.mk st "#op:"
@@ -4408,6 +4433,7 @@ partial def resolveDotc (ds : DL) (st : TSt) (nm : String) (cv : Ty) : RN :=
       | c => if isAny (globalTy ds c) then RN.mk (errSt st ("型別 " ++ tn ++ " 沒有 ." ++ nm)) ""
         else (match instScheme (globalTy ds c) st with
           | TyS.mk ft s1 => if natEq (tyArity ft) (tylLen mvs) then RN.mk (unifySt s1 ft (fnChain mvs r)) ("#dotc:" ++ c)
+            else if !(isAny (globalTy ds (c ++ "_" ++ natToStr (tylLen mvs)))) then resolveDotc ds st (nm ++ "_" ++ natToStr (tylLen mvs)) cv
             else RN.mk (errSt st ("." ++ nm ++ " 的引數個數不符：" ++ c ++ " 需要 " ++ natToStr (tyArity ft) ++ " 個")) ""))
     | _ => RN.mk (errSt st ("前置點 ." ++ nm ++ " 需要已知的型別，請加上型別標註")) "")
   | _ => RN.mk st ""
@@ -4433,7 +4459,7 @@ partial def resolveCoeI (st : TSt) (cv : Ty) : RN :=
 partial def resolveFldP (ds : DL) (st : TSt) (x : String) (cv : Ty) : RN :=
   match resolveDeepSt st cv with
   | Ty.con _ tl => (match tl with
-    | TyL.cons ht rest => (match fldTarget ds ht (fldField x) with
+    | TyL.cons ht rest => (match fldDefault ds (fldTarget ds ht (fldField x)) (tylLen rest) with
       | tgt => if strEq tgt "!" then RN.mk (errSt st ("欄位記法 " ++ x ++ " 需要已知的型別")) ""
         else if strEq tgt "?" then RN.mk (errSt st ("無法解析欄位記法 " ++ x ++ "（型別 " ++ showTy ht ++ "）")) ""
         else if strEq tgt "" then RN.mk (unifySt st (fieldTyAt ds ht (fldField x)) (fnChain (initTys rest) (lastTy rest))) ("#fld:" ++ x ++ "=")
@@ -4500,7 +4526,8 @@ partial def resolveOne (ds : DL) (ps : SL) (ptys : TyL) (st : TSt) (m : String) 
     | h => "#tyd:" ++ (if strEq h "Int" then "Int." else if strEq h "Float" then "Float." else "Nat.") ++ strSub m 5 (strLen m))
   else if strEq m "#pow" then RN.mk st (match tyHead (resolveDeepSt st cv) with
     | h => if strEq h "I" then "#pow:Int.pow" else if strEq h "F" then "#pow:Float.pow" else "#pow:Nat.pow")
-  else if strEq m "#idx" then RN.mk st (if strEq (tyHead (resolveDeepSt st cv)) "B" then "#idx:baGet" else "#idx:arrGet")
+  else if strEq m "#idx" then RN.mk st (match tyHead (resolveDeepSt st cv) with
+    | h => if strEq h "B" then "#idx:baGet" else if strEq h "L" then "#idx:List.get!" else "#idx:arrGet")
   else if strEq m "#lit" then resolveLit st cv
   else if strEq m "#neg" then resolveNeg st cv
   else if strEq m "#anon" then resolveAnon ds st cv
@@ -5296,6 +5323,7 @@ partial def dsE (o : Bool) (fname : String) (sc : SL) (e : Expr) : DE :=
       | DE.mk eb d2 => DE.mk (Expr.letE x ev eb) (appendDL d1 d2)))
   | Expr.lam ps b => (match dsE o fname (slAddVars ps sc) b with
     | DE.mk eb d => DE.mk (Expr.lam ps eb) d)
+  | Expr.var x => if strEq x "toString" && !(slHas sc x) then DE.mk (Expr.lam (SL.cons "_tsv" SL.nil) (Expr.call "toString" (EL.cons (Expr.var "_tsv") EL.nil))) DL.nil else DE.mk e DL.nil
   | _ => DE.mk e DL.nil
 
 partial def dsEL (o : Bool) (fname : String) (sc : SL) (xs : EL) : DEL :=
@@ -6508,6 +6536,10 @@ def prelude : String := "#include <stdio.h>\n" ++
 "static V rt_baEq(V av, V bv) { RtBA *a = rt_ba(av), *b = rt_ba(bv); return a->len == b->len && memcmp(a->b->d, b->b->d, a->len) == 0 ? rt_small(1) : 0; }\n" ++
 "static V rt_baWrite(V path, V av) { RtBA *a = rt_ba(av); FILE *f = fopen(rt_s(path)->p, \"wb\"); if (!f) { fprintf(stderr, \"cannot open %s\", rt_s(path)->p); fputc(10, stderr); exit(1); } if (a->len && fwrite(a->b->d, 1, a->len, f) != (size_t)a->len) { fprintf(stderr, \"cannot write %s\", rt_s(path)->p); fputc(10, stderr); exit(1); } fclose(f); return 0; }\n" ++
 "static V rt_baRead(V path) { V s = rt_readfileV(path); return rt_baOf((const unsigned char*)rt_s(s)->p, rt_s(s)->n); }\n" ++
+"#include <time.h>\n" ++
+"static V rt_sysEnvHas(V k) { return getenv(rt_s(k)->p) ? rt_small(1) : 0; }\n" ++
+"static V rt_sysEnvStr(V k) { const char *v = getenv(rt_s(k)->p); return v ? rt_mk(v, strlen(v)) : rt_mk(\"\", 0); }\n" ++
+"static V rt_sysMonoNs(V u) { struct timespec t; (void)u; clock_gettime(CLOCK_MONOTONIC, &t); return rt_small((long)t.tv_sec * 1000000000L + t.tv_nsec); }\n" ++
 "static V rt_strWrite(V path, V s) { FILE *f = fopen(rt_s(path)->p, \"wb\"); if (!f) { fprintf(stderr, \"cannot open %s\", rt_s(path)->p); fputc(10, stderr); exit(1); } fwrite(rt_s(s)->p, 1, rt_s(s)->n, f); fclose(f); return 0; }\n" ++
 "static const char *rt_lp_src = 0; static long rt_lp_pos = 0, rt_lp_ls = 0, rt_lp_nb = -1;\n" ++
 "static V rt_hsKey(V sv) { Str *s = rt_s(sv); long long h = 7; long i; for (i = 0; i < s->n; i++) h = (h * 31 + (unsigned char)s->p[i]) % 1048573; return rt_small(h % 4096); }\n" ++
@@ -6727,6 +6759,30 @@ def preludeSrc : String := "inductive List (a : Type) where\n  | nil\n  | cons (
 "  | List.cons h t => strIntercalateGo sep false (acc ++ (if first then h else sep ++ h)) t\n" ++
 "def String.intercalate (sep : String) (l : List String) : String := strIntercalateGo sep true \"\" l\n" ++
 "def String.isEmpty (s : String) : Bool := strLen s == 0\n" ++
+"def String.append (s : String) (t : String) : String := s ++ t\n" ++
+"def String.utf8ByteSize (s : String) : Nat := strLen s\n" ++
+"def String.dropRight (s : String) (n : Nat) : String := String.take s (String.length s - n)\n" ++
+"def String.takeRight (s : String) (n : Nat) : String := String.drop s (String.length s - n)\n" ++
+"def strWs (b : Nat) : Bool := b == 32 || b == 9 || b == 10 || b == 13\n" ++
+"def strTrimL (s : String) (i : Nat) : Nat := if i < strLen s && strWs (strByte s i) then strTrimL s (i + 1) else i\n" ++
+"def strTrimR (s : String) (j : Nat) (lo : Nat) : Nat := if lo < j && strWs (strByte s (j - 1)) then strTrimR s (j - 1) lo else j\n" ++
+"def String.trim (s : String) : String := (let i := strTrimL s 0; strSub s i (strTrimR s (strLen s) i))\n" ++
+"def String.trimLeft (s : String) : String := strSub s (strTrimL s 0) (strLen s)\n" ++
+"def String.trimRight (s : String) : String := strSub s 0 (strTrimR s (strLen s) 0)\n" ++
+"def String.pushn (s : String) (c : Char) (n : Nat) : String := if n == 0 then s else String.pushn (String.push s c) c (n - 1)\n" ++
+"def strSplitGo (p : Char -> Bool) (cs : List Char) (cur : String) (acc : List String) : List String :=\n" ++
+"  match cs with\n" ++
+"  | List.nil => List.reverse (List.cons cur acc)\n" ++
+"  | List.cons c t => if p c then strSplitGo p t \"\" (List.cons cur acc) else strSplitGo p t (String.push cur c) acc\n" ++
+"def String.split (s : String) (p : Char -> Bool) : List String := strSplitGo p (String.toList s) \"\" List.nil\n" ++
+"def String.splitToList (s : String) (p : Char -> Bool) : List String := strSplitGo p (String.toList s) \"\" List.nil\n" ++
+"def String.trimAscii (s : String) : String := String.trim s\n" ++
+"def String.trimAsciiStart (s : String) : String := String.trimLeft s\n" ++
+"def String.trimAsciiEnd (s : String) : String := String.trimRight s\n" ++
+"def String.dropEnd (s : String) (n : Nat) : String := String.dropRight s n\n" ++
+"def String.takeEnd (s : String) (n : Nat) : String := String.takeRight s n\n" ++
+"def String.toString (s : String) : String := s\n" ++
+"def String.copy (s : String) : String := s\n" ++
 "def String.endsWith (s : String) (post : String) : Bool :=\n" ++
 "  if strLen post <= strLen s && strEq (strSub s (strLen s - strLen post) (strLen s)) post then true else false\n" ++
 "def String.isPrefixOf (p : String) (s : String) : Bool := String.startsWith s p\n" ++
@@ -6852,6 +6908,41 @@ def preludeSrc : String := "inductive List (a : Type) where\n  | nil\n  | cons (
 "  | List.nil => i\n" ++
 "  | List.cons h t => if h == x then i else List.idxOfGo x t (i + 1)\n" ++
 "def List.idxOf [BEq a] (x : a) (xs : List a) : Nat := List.idxOfGo x xs 0\n" ++
+"def List.get! (xs : List a) (i : Nat) : a :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => arrGet arrEmpty 0\n" ++
+"  | List.cons h t => if i == 0 then h else List.get! t (i - 1)\n" ++
+"def List.head! (xs : List a) : a := List.get! xs 0\n" ++
+"def List.getLast! (xs : List a) : a :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => arrGet arrEmpty 0\n" ++
+"  | List.cons h t => (match t with\n" ++
+"    | List.nil => h\n" ++
+"    | List.cons _ _ => List.getLast! t)\n" ++
+"def List.maximum? [Ord a] (xs : List a) : Option a :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => Option.none\n" ++
+"  | List.cons h t => Option.some (List.foldl (fun m y => if m < y then y else m) h t)\n" ++
+"def List.max? [Ord a] (xs : List a) : Option a :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => Option.none\n" ++
+"  | List.cons h t => Option.some (List.foldl (fun m y => if m < y then y else m) h t)\n" ++
+"def List.min? [Ord a] (xs : List a) : Option a :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => Option.none\n" ++
+"  | List.cons h t => Option.some (List.foldl (fun m y => if y < m then y else m) h t)\n" ++
+"def List.minimum? [Ord a] (xs : List a) : Option a :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => Option.none\n" ++
+"  | List.cons h t => Option.some (List.foldl (fun m y => if y < m then y else m) h t)\n" ++
+"def List.findIdxGo (p : a -> Bool) (xs : List a) (i : Nat) : Option Nat :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => Option.none\n" ++
+"  | List.cons h t => if p h then Option.some i else List.findIdxGo p t (i + 1)\n" ++
+"def List.findIdx? (p : a -> Bool) (xs : List a) : Option Nat := List.findIdxGo p xs 0\n" ++
+"def List.span (p : a -> Bool) (xs : List a) : Prod (List a) (List a) := Prod.mk (List.takeWhile p xs) (List.dropWhile p xs)\n" ++
+"def List.insert [BEq a] (x : a) (xs : List a) : List a := if List.any xs (fun y => y == x) then xs else List.cons x xs\n" ++
+"def List.unzip (xs : List (Prod a b)) : Prod (List a) (List b) := Prod.mk (List.map (fun p => p.fst) xs) (List.map (fun p => p.snd) xs)\n" ++
 "def Option.bind (o : Option a) (f : a -> Option b) : Option b :=\n" ++
 "  match o with\n" ++
 "  | Option.none => Option.none\n" ++
@@ -6948,6 +7039,9 @@ def preludeSrc : String := "inductive List (a : Type) where\n  | nil\n  | cons (
 "def IO.FS.writeBinFile (p : String) (a : ByteArray) : IO Unit := baWrite p a\n" ++
 "def IO.FS.readBinFile (p : String) : IO ByteArray := baRead p\n" ++
 "def IO.FS.writeFile (p : String) (s : String) : IO Unit := strWrite p s\n" ++
+"def IO.getEnv (k : String) : IO (Option String) := if sysEnvHas k then Option.some (sysEnvStr k) else Option.none\n" ++
+"def IO.monoNanosNow : IO Nat := sysMonoNs Unit.unit\n" ++
+"def IO.monoMsNow : IO Nat := sysMonoNs Unit.unit / 1000000\n" ++
 "def Array.size (xs : Array a) : Nat := arrSize xs\n" ++
 "def Array.getD (xs : Array a) (i : Nat) (d : a) : a := if i < arrSize xs then arrGet xs i else d\n" ++
 "def arrGetOpt (xs : Array a) (i : Nat) : Option a := if i < arrSize xs then Option.some (arrGet xs i) else Option.none\n" ++
@@ -7011,6 +7105,39 @@ def preludeSrc : String := "inductive List (a : Type) where\n  | nil\n  | cons (
 "def Array.extract (xs : Array a) (i : Nat) (j : Nat) : Array a := arrSliceR xs i (Nat.min j (arrSize xs)) arrEmpty\n" ++
 "def Array.take (xs : Array a) (n : Nat) : Array a := arrSliceR xs 0 (Nat.min n (arrSize xs)) arrEmpty\n" ++
 "def Array.drop (xs : Array a) (n : Nat) : Array a := arrSliceR xs n (arrSize xs) arrEmpty\n" ++
+"def List.msMerge (le : a -> a -> Bool) (xs : List a) (ys : List a) : List a :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => ys\n" ++
+"  | List.cons x xt => (match ys with\n" ++
+"    | List.nil => xs\n" ++
+"    | List.cons y yt => if le x y then List.cons x (List.msMerge le xt ys) else List.cons y (List.msMerge le xs yt))\n" ++
+"def List.mergeSort (xs : List a) (le : a -> a -> Bool) : List a :=\n" ++
+"  (let n := List.length xs;\n" ++
+"   if n < 2 then xs else List.msMerge le (List.mergeSort (List.take (n / 2) xs) le) (List.mergeSort (List.drop (n / 2) xs) le))\n" ++
+"def ordLtN (x : Nat) (y : Nat) : Bool := x < y\n" ++
+"def ordLtI (x : Int) (y : Int) : Bool := x < y\n" ++
+"def ordLtF (x : Float) (y : Float) : Bool := x < y\n" ++
+"def List.mergeSort_1 [Ord a] (xs : List a) : List a := List.mergeSort xs (fun x y => !(y < x))\n" ++
+"def Array.qsort (xs : Array a) (lt : a -> a -> Bool) : Array a := List.toArray (List.mergeSort (arrToList xs) (fun x y => !(lt y x)))\n" ++
+"def Array.qsort_1 [Ord a] (xs : Array a) : Array a := List.toArray (List.mergeSort (arrToList xs) (fun x y => !(y < x)))\n" ++
+"def Array.insertionSort (xs : Array a) (lt : a -> a -> Bool) : Array a := Array.qsort xs lt\n" ++
+"def Array.contains [BEq a] (xs : Array a) (x : a) : Bool := arrAnyR xs (fun y => y == x) 0\n" ++
+"def Array.sum (xs : Array Nat) : Nat := arrFoldlR (fun s x => s + x) 0 xs 0 (arrSize xs)\n" ++
+"def Array.zip (xs : Array a) (ys : Array b) : Array (Prod a b) := List.toArray (List.zip (arrToList xs) (arrToList ys))\n" ++
+"def Array.filterMap (f : a -> Option b) (xs : Array a) : Array b := List.toArray (List.filterMap f (arrToList xs))\n" ++
+"def Array.erase [BEq a] (xs : Array a) (x : a) : Array a := List.toArray (List.erase (arrToList xs) x)\n" ++
+"def Option.get! (o : Option a) : a :=\n" ++
+"  match o with\n" ++
+"  | Option.none => arrGet arrEmpty 0\n" ++
+"  | Option.some x => x\n" ++
+"def Option.orElse (o : Option a) (f : Unit -> Option a) : Option a :=\n" ++
+"  match o with\n" ++
+"  | Option.none => f Unit.unit\n" ++
+"  | Option.some _ => o\n" ++
+"def Nat.succ (n : Nat) : Nat := n + 1\n" ++
+"def Nat.pred (n : Nat) : Nat := n - 1\n" ++
+"def Nat.lcm (a b : Nat) : Nat := if a == 0 || b == 0 then 0 else a / Nat.gcd a b * b\n" ++
+"def Nat.repr (n : Nat) : String := toString n\n" ++
 "def Float.ofNat (n : Nat) : Float := fOfNat n\n" ++
 "def Nat.toFloat (n : Nat) : Float := fOfNat n\n" ++
 "def Float.toString (x : Float) : String := fToStr x\n" ++
@@ -7275,8 +7402,8 @@ partial def instFnNames (ds : DL) (acc : SL) : SL :=
     | _ => instFnNames r acc)
 
 def pruneRoots (ds : DL) : SL :=
-  SL.cons "main" (SL.cons "compile" (SL.cons "List.append" (SL.cons "Array.append" (SL.cons "Bool.toString" (SL.cons "Float.toString"
-    (SL.cons "Float.neg" (SL.cons "Int.neg" (SL.cons "Int.ofNat" (SL.cons "Int.toString" (SL.cons "Char.toString" (SL.cons "#.beq" (SL.cons "List.beqBy" (SL.cons "Option.beqBy" (SL.cons "Array.beqBy" (SL.cons "#.toString" (refsD (instOnly ds) (instFnNames ds (userNames ds false SL.nil))))))))))))))))))
+  SL.cons "main" (SL.cons "compile" (SL.cons "List.get!" (SL.cons "List.mergeSort_1" (SL.cons "Array.qsort_1" (SL.cons "ordLtN" (SL.cons "ordLtI" (SL.cons "ordLtF" (SL.cons "List.append" (SL.cons "Array.append" (SL.cons "Bool.toString" (SL.cons "Float.toString"
+    (SL.cons "Float.neg" (SL.cons "Int.neg" (SL.cons "Int.ofNat" (SL.cons "Int.toString" (SL.cons "Char.toString" (SL.cons "#.beq" (SL.cons "List.beqBy" (SL.cons "Option.beqBy" (SL.cons "Array.beqBy" (SL.cons "#.toString" (refsD (instOnly ds) (instFnNames ds (userNames ds false SL.nil))))))))))))))))))))))))
 
 def pruneProg (ds : DL) : DL :=
   if hasMain ds then (match fnIndex ds (Array.replicate hsSize DL.nil) (Array.replicate hsSize SL.nil) with
