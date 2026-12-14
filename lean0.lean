@@ -2647,16 +2647,6 @@ partial def lrBinders (ts : TL) (depth : Nat) (acc : TL) : TL :=
     else if isSym t ")" || isSym t "}" || isSym t "]" || isSym t "⦄" then lrBinders r (depth - 1) (TL.cons t p acc)
     else lrBinders r depth (TL.cons t p acc)
 
--- 明確參數 ( x y : T ) 的名稱
-partial def lrNames (ts : TL) (inGrp : Bool) (acc : SL) : SL :=
-  match ts with
-  | TL.nil => revSL acc SL.nil
-  | TL.cons t _ r => if isSym t "(" then lrNames r true acc
-    else if isSym t ":" then lrNames (lrSkipGrp r 0) false acc
-    else if inGrp && isIdTok t then lrNames r true (SL.cons (idText t) acc)
-    else if isSym t "{" || isSym t "[" || isSym t "⦃" then lrNames (lrSkipGrp r 0) false acc
-    else lrNames r inGrp acc
-
 partial def lrSkipGrp (ts : TL) (depth : Nat) : TL :=
   match ts with
   | TL.nil => TL.nil
@@ -2668,6 +2658,16 @@ partial def revSL (l : SL) (acc : SL) : SL :=
   match l with
   | SL.nil => acc
   | SL.cons h t => revSL t (SL.cons h acc)
+
+-- 明確參數 ( x y : T ) 的名稱
+partial def lrNames (ts : TL) (inGrp : Bool) (acc : SL) : SL :=
+  match ts with
+  | TL.nil => revSL acc SL.nil
+  | TL.cons t _ r => if isSym t "(" then lrNames r true acc
+    else if isSym t ":" then lrNames (lrSkipGrp r 0) false acc
+    else if inGrp && isIdTok t then lrNames r true (SL.cons (idText t) acc)
+    else if isSym t "{" || isSym t "[" || isSym t "⦃" then lrNames (lrSkipGrp r 0) false acc
+    else lrNames r inGrp acc
 
 partial def rpFind (n : String) (l : RpL) : TL :=
   match l with
@@ -3144,6 +3144,11 @@ partial def ascInt (xs : EL) : Bool :=
     | _ => false)
   | _ => false
 def anyTy : Ty := Ty.con "?" TyL.nil
+
+partial def tyArity (t : Ty) : Nat :=
+  match t with
+  | Ty.fn _ b => 1 + tyArity b
+  | _ => 0
 
 partial def isAny (t : Ty) : Bool :=
   match t with
@@ -4404,11 +4409,6 @@ partial def resolveTs (ds : DL) (st : TSt) (cv : Ty) : RN :=
   | t => RN.mk (errSt st ("toString 尚不支援型別 " ++ showTy t)) ""
 
 -- v2.5 匿名建構子：structure 的 T.mk，或只有一個建構子的 inductive
-partial def tyArity (t : Ty) : Nat :=
-  match t with
-  | Ty.fn _ b => 1 + tyArity b
-  | _ => 0
-
 partial def tylLen (ts : TyL) : Nat :=
   match ts with
   | TyL.nil => 0
@@ -7889,7 +7889,7 @@ def usageMsg : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v2.9"
+    IO.println "lean0 v2.10"
     return 0
   if args.contains "--help" then
     IO.println usageMsg

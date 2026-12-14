@@ -55,7 +55,8 @@ namespace/open 名稱解析、行號診斷、lake0 v0.2（path 依賴、增量�
 | lean0 v2.8 ✅ | Speed | 編譯器效能 | 全域宣告雜湊索引、名稱解析雜湊、Nat 快速路徑 inline、字串繩；自編譯 0.88s → 0.20s；`^` 運算子；Nat 乘法溢位修正 | M |
 | lake0 v0.3 ✅ | Packages | git 依賴、manifest | Lake 寫法的 `[[require]]`（path／git／rev／subDir）、遞迴依賴、`lake-manifest.json` 鎖定、`lake0 update`／`deps`；依賴的 `csrc` | M |
 | lean0 v2.9 ✅ | Corpus I | 真實程式語料 | 8 支真 Lean 風格語料全過：`Except`／`throw`／型別導向 `pure`／`←`（Option、Except）；`deriving BEq`；`instance : C T := ⟨…⟩`；型別類別方法 `C.m`；do 區塊 `match`、`if let`、`(a, b) := …`；項層級 `let` 換行；`{ x := 1 : T }` | M |
-| lean0 v2.10 | RC | 盤點與凍結 | 覆蓋矩陣更新、文件同步、v2.10.x 凍結 | S |
+| lean0 v2.10 ✅ | Lang III | 常用語法與 prelude 補齊 | `let rec`、`abbrev`、`def main (args : List String)`、迴圈 `break`／`continue`、`(f x) y`；排序、`max?`／`min?`、`trimAscii`、`splitToList`、`xs[i]!`（List）、`IO.getEnv`；namespace 後的語法錯誤不再被吞掉 | M |
+| lean0 v2.11 | RC | 盤點與凍結 | 覆蓋矩陣更新、文件同步、v2.11.x 凍結 | S |
 | lean0 v3.x | Lean-compat | 輸出 `.olean`、銜接 ruolean、走向 Lean 自舉與 Mathlib | 見 `doc/roadmap3.x.md` | XXL |
 
 （v2.2 起「引用計數」改為保守式 GC，理由見 v2.2 節。v2.3 起計畫修正：
@@ -381,7 +382,7 @@ Lake 的 `lakefile.lean` 設定檔不支援（v3.x 能直譯 Lean 後再說）�
 
 原本 v2.9 是 RC，但先拿 8 支「照真 Lean 慣用寫法寫、沒有為 lean0 調整」的小程式
 （單字統計、結構與實例、二元樹、Array 篩法、型別類別、字串處理、Option/Except 單子、
-mutual 遞迴與 zip）去跑，一開始只過 3 支，所以先補語料缺口，RC 移到 v2.10。
+mutual 遞迴與 zip）去跑，一開始只過 3 支，所以先補語料缺口，RC 移到 v2.10（之後再移到 v2.11）。
 
 | 缺口 | 做法 |
 |---|---|
@@ -401,10 +402,35 @@ mutual 遞迴與 zip）去跑，一開始只過 3 支，所以先補語料缺口
 **未做**：使用者程式的 `def main (args : List String)`；`StateM`／`ReaderT` 等其他單子與
 `do` 裡的 `try … catch`；`Except` 以外的 `throw`（`IO` 例外）。
 
-### v2.10 — RC：盤點與凍結
+### v2.10 ✅ — 常用語法與 prelude 補齊（Lang III）
+
+v2.9 語料之外，再補一批真 Lean 程式常見、lean0 還不能編的寫法；RC 移到 v2.11。
+
+| 缺口 | 做法 |
+|---|---|
+| `let rec` | 解析前的記號改寫：把 `let rec go … :=` 的本體搬成頂層 `partial def outer.go <外層參數> …`，本體與後續的 `go` 換成 `(outer.go <外層參數名>)`，所以可以用外層參數 |
+| `(f x) y`、`(fun x => …) 3` | 括號運算式後面接引數時套用（`let rec` 改寫也需要） |
+| `abbrev` | 型別別名在記號層代換成 `( 右側 )`；其他 `abbrev` 當 `def` |
+| `def main (args : List String) : IO UInt32` | 驅動程式把 argv 轉成 `List String`，回傳值當結束碼；其他參數形式報錯 |
+| `for`／`while` 的 `break`、`continue` | 迴圈本體函式裡變成「返回」：`continue` 是下一輪的遞迴呼叫、`break` 是迴圈結束值；不進入巢狀迴圈，可與 `return` 並用 |
+| `Id.run do` 在回傳 `Option` 的函式裡 | 原本整個 do 被當成 Option 單子；現在 `Id.run` 標記為純 do |
+| 排序與極值 | `List.mergeSort`（穩定，可省略比較函式）、`Array.qsort`／`insertionSort`、`List.max?`／`min?`；省略比較函式時用內建的 `Ord` 字典（Nat、Int、Float、Char、String） |
+| Lean 4.36 的字串 API | `trimAscii`／`trimAsciiStart`／`trimAsciiEnd`、`dropEnd`／`takeEnd`、`splitToList`、`.toString`／`.copy`（`String.Slice` 視為 `String`） |
+| 其他 prelude | `xs[i]!`（List）、`head!`、`getLast!`、`findIdx?`、`span`、`insert`、`unzip`、`Array.contains`／`sum`／`zip`／`filterMap`／`erase`、`Option.get!`、`Nat.lcm`／`succ`／`pred`／`repr`、`IO.getEnv`、`IO.monoMsNow`／`monoNanosNow`；`toString` 可當函式值（`xs.map toString`） |
+| 宣告被靜默丟掉 | 舊 bug：`namespace`／`open`／`end` 之後的語法錯誤不回報，後面的宣告全部消失；現在報 `#error syntax error (行 n)` |
+
+- 除錯：`LEAN0_OPTS=--tokens lean0 x.lean` 印出 abbrev／let rec 改寫後的記號（行:欄 記號）。
+- 驗收：`tests/io_let_rec`、`io_abbrev`、`io_main_args`、`io_break_continue`、`io_prelude210`
+  與真 Lean 4.36 輸出相同；負面測試 `stray_paren_after_ns`、`break_outside_loop`、`main_bad_arg`；
+  三階段不動點；`lean lean0.lean` 無錯誤；`FULL=1 tools/ci.sh` 綠燈。
+
+**未做**：`try … catch`、`StateM`／`ReaderT`；使用者自訂 `Ord` 實例給省略比較函式的排序用；
+`String.Pos` 相關 API（`get`、`find`、`extract`）；`<|>`。
+
+### v2.11 — RC：盤點與凍結
 
 - `doc/lang.md` 覆蓋矩陣更新（IR/FFI/依值型別旗標狀態）；README/
-  roadmap 同步；版本凍結 v2.10.x，僅收 bug。
+  roadmap 同步；版本凍結 v2.11.x，僅收 bug。
 - 驗收：`tools/ci.sh` 完整模式綠燈；文件與實作一致抽查。
 
 ---

@@ -99,6 +99,15 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v2.10 变更（常用语法与 prelude 补齐）
+
+- `let rec`（可用外层参数）、`abbrev`、使用者程式的 `def main (args : List String) : IO UInt32`。
+- `for`／`while` 回圈的 `break`、`continue`；`(f x) y` 括号套用；`Id.run do` 在回传 `Option` 的函式里也是纯 do。
+- prelude：`mergeSort`／`qsort`（可省略比较函式）、`max?`／`min?`、`trimAscii`、`dropEnd`／`takeEnd`、`splitToList`、
+  List 的 `xs[i]!`、`IO.getEnv`、`IO.monoMsNow` 等；`xs.map toString`。
+- 修正：`namespace`／`open`／`end` 之后的语法错误不会报错、后面的宣告全部消失。
+- 除错：`LEAN0_OPTS=--tokens` 印出前处理后的记号。
+
 ## v2.9 变更（真实程式语料）
 
 - 8 支照真 Lean 惯用写法写的小程式（`tests/io_corpus1..8`）全部能编译、输出与真 Lean 相同。
