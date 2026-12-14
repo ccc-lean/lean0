@@ -239,7 +239,7 @@ def isTwoSym (s : String) : Bool :=
   strEq s ":=" || strEq s "=>" || strEq s "++" || strEq s "&&" || strEq s "||" || strEq s "==" || strEq s "!=" || strEq s "<=" || strEq s ">=" || strEq s "::" || strEq s "->" || strEq s "<-" || strEq s "|>" || strEq s "<|"
 
 def isReserved (s : String) : Bool :=
-  strEq s "def" || strEq s "partial" || strEq s "inductive" || strEq s "structure" || strEq s "where" || strEq s "deriving" || strEq s "mutual" || strEq s "end" || strEq s "if" || strEq s "then" || strEq s "else" || strEq s "match" || strEq s "with" || strEq s "let" || strEq s "private" || strEq s "protected" || strEq s "namespace" || strEq s "section" || strEq s "open" || strEq s "fun" || strEq s "class" || strEq s "instance" || strEq s "do" || strEq s "return" || strEq s "for" || strEq s "while" || strEq s "have" || strEq s "show" || strEq s "from" || strEq s "termination_by" || strEq s "decreasing_by"
+  strEq s "def" || strEq s "partial" || strEq s "inductive" || strEq s "structure" || strEq s "where" || strEq s "deriving" || strEq s "mutual" || strEq s "end" || strEq s "if" || strEq s "then" || strEq s "else" || strEq s "match" || strEq s "with" || strEq s "let" || strEq s "private" || strEq s "protected" || strEq s "namespace" || strEq s "section" || strEq s "open" || strEq s "fun" || strEq s "class" || strEq s "instance" || strEq s "do" || strEq s "return" || strEq s "for" || strEq s "while" || strEq s "break" || strEq s "continue" || strEq s "have" || strEq s "show" || strEq s "from" || strEq s "termination_by" || strEq s "decreasing_by"
   || strEq s "import" || strEq s "theorem" || strEq s "lemma" || strEq s "example" || strEq s "abbrev" || strEq s "opaque" || strEq s "axiom" || strEq s "constant" || strEq s "variable" || strEq s "universe" || strEq s "set_option" || strEq s "attribute" || strEq s "export" || strEq s "noncomputable" || strEq s "unsafe"
 
 def isNumBuiltin (s : String) : Bool :=
@@ -1262,9 +1262,16 @@ partial def interpOf (s : String) : Expr := interpBuild (strSub s 2 (strLen s)) 
 
 partial def parseAtom (ts : TL) : PE :=
   match tokOf ts with
-  | Tok.id s => if strEq s "Id.run" then parseSimple (restOf ts) else if 1 < strLen s && strEq (strSub s 0 2) "s!" then PE.mk (interpOf s) (restOf ts) else if startsWith s "#F:" || startsWith s "#C:" then parseHeadPost (parseSimple ts) else if isHeadId s then parseCall s (restOf ts) else parseSimple ts
+  | Tok.id s => if strEq s "Id.run" then idRunWrap (parseSimple (restOf ts)) else if 1 < strLen s && strEq (strSub s 0 2) "s!" then PE.mk (interpOf s) (restOf ts) else if startsWith s "#F:" || startsWith s "#C:" then parseHeadPost (parseSimple ts) else if isHeadId s then parseCall s (restOf ts) else parseSimple ts
   | Tok.sym s => if strEq s "@" then parseAtom (restOf ts) else if strEq s "(" then parseParenApp (tokLC ts) (parseHeadPost (parseSimple ts)) else parseHeadPost (parseSimple ts)
   | _ => parseHeadPost (parseSimple ts)
+
+-- v2.10 Id.run do：標記起來，讓 desugar 不把它當成 Option／Except 的 do（回傳型別是 Option 時）
+partial def idRunWrap (p : PE) : PE :=
+  match p with
+  | PE.mk e r => (match e with
+    | Expr.dob _ => PE.mk (Expr.call "#idrun" (EL.cons e EL.nil)) r
+    | _ => p)
 
 -- v2.10 (f x) y：括號運算式後面接引數時套用（let rec 改寫後的呼叫也需要）
 partial def parseParenApp (k : Nat) (p : PE) : PE :=
@@ -1588,6 +1595,8 @@ partial def parseStmt (ts : TL) : StOne :=
   else if isKw (tokOf ts) "return" then parseStmtRet (parseExpr (restOf ts))
   else if isKw (tokOf ts) "for" then parseForStmt (restOf ts)
   else if isKw (tokOf ts) "while" then parseWhileStmt (restOf ts)
+  else if isKw (tokOf ts) "break" then StOne.mk (St.sexp (Expr.call "#break" EL.nil)) (restOf ts)
+  else if isKw (tokOf ts) "continue" then StOne.mk (St.sexp (Expr.call "#continue" EL.nil)) (restOf ts)
   else if isKw (tokOf ts) "if" && isKw (tokOf (restOf ts)) "let" then parseStmtIfLet (skipN ts 2)
   else if isKw (tokOf ts) "if" then parseStmtIf (restOf ts)
   else if isKw (tokOf ts) "match" then parseStmtMatch (restOf ts)
@@ -5222,11 +5231,53 @@ partial def letLoopR (vs : SL) (sname : String) (callE : Expr) (rd : Expr) : Exp
   Expr.mat callE (AL.cons "DoR.ret" (SL.cons "_rv" SL.nil) (Expr.call "#reraise" (EL.cons (Expr.var "_rv") EL.nil))
     (AL.cons "DoR.cont" (SL.cons "_lst" SL.nil) (letLoopK vs sname (Expr.var "_lst") rd) AL.nil))
 
+-- v2.10 迴圈本體的 break／continue：換成「從本體函式返回」(#jmp)
+-- continue → 遞迴呼叫下一輪；break → 迴圈結束值。不進入巢狀迴圈（它們自己處理）。
+def isJmp (e : Expr) : Bool :=
+  match e with
+  | Expr.call f _ => strEq f "#jmp"
+  | _ => false
+
+def jmpArg (e : Expr) : Expr :=
+  match e with
+  | Expr.call _ xs => (match xs with
+    | EL.cons j _ => j
+    | EL.nil => e)
+  | _ => e
+
+mutual
+partial def jmpSts (ss : StL) (cont : Expr) (brk : Expr) : StL :=
+  match ss with
+  | StL.nil => StL.nil
+  | StL.cons st r => (match st with
+    | St.sexp e => (match e with
+      | Expr.call f xs => if strEq f "#continue" && elNil xs then StL.cons (St.sret (Expr.call "#jmp" (EL.cons cont EL.nil))) (jmpSts r cont brk)
+        else if strEq f "#break" && elNil xs then StL.cons (St.sret (Expr.call "#jmp" (EL.cons brk EL.nil))) (jmpSts r cont brk)
+        else StL.cons st (jmpSts r cont brk)
+      | _ => StL.cons (St.sexp (jmpE e cont brk)) (jmpSts r cont brk))
+    | _ => StL.cons st (jmpSts r cont brk))
+
+partial def jmpE (e : Expr) (cont : Expr) (brk : Expr) : Expr :=
+  match e with
+  | Expr.dob ss => Expr.dob (jmpSts ss cont brk)
+  | Expr.ifE c t f => Expr.ifE c (jmpE t cont brk) (jmpE f cont brk)
+  | Expr.mat sc arms => Expr.mat sc (jmpA arms cont brk)
+  | Expr.letE x v b => Expr.letE x v (jmpE b cont brk)
+  | _ => e
+
+partial def jmpA (arms : AL) (cont : Expr) (brk : Expr) : AL :=
+  match arms with
+  | AL.nil => AL.nil
+  | AL.cons cn vs b r => AL.cons cn vs (jmpE b cont brk) (jmpA r cont brk)
+end
+
 mutual
 partial def dsE (o : Bool) (fname : String) (sc : SL) (e : Expr) : DE :=
   match e with
   | Expr.dob ss => dsStmts o fname sc ss
-  | Expr.call f xs => (match dsEL o fname sc xs with
+  | Expr.call f xs => if strEq f "#idrun" then (match xs with
+      | EL.cons b _ => dsE false fname sc b
+      | EL.nil => DE.mk e DL.nil) else (match dsEL o fname sc xs with
     | DEL.mk xs2 d => DE.mk (Expr.call f xs2) d)
   | Expr.bin op a b => (match dsE o fname sc a with
     | DE.mk ea d1 => (match dsE o fname sc b with
@@ -5273,10 +5324,10 @@ partial def dsStmt (o : Bool) (fname : String) (sc : SL) (st : St) (rest : StL) 
     | StL.cons _ _ => if ifNeedsDup e sc then dsIfDup o fname sc e rest else (match dsE o fname sc e with
       | DE.mk e1 d1 => (match dsStmts o fname sc rest with
         | DE.mk rd d2 => DE.mk (bindOpt o e1 "_" rd) (appendDL d1 d2))))
-  | St.sret e => (match rest with
-    | StL.nil => (match dsE o fname sc e with
-      | DE.mk e1 d => DE.mk (if o then Expr.call "pure" (EL.cons e1 EL.nil) else e1) d)
-    | StL.cons _ _ => dsE o fname sc e)
+  | St.sret e => if isJmp e then dsE o fname sc (jmpArg e) else (match rest with
+      | StL.nil => (match dsE o fname sc e with
+        | DE.mk e1 d => DE.mk (if o then Expr.call "pure" (EL.cons e1 EL.nil) else e1) d)
+      | StL.cons _ _ => dsE o fname sc e)
   | St.smut x e => dsStmt o fname sc (St.slet x e) rest
   | St.slet x e => (match dsE o fname sc e with
     | DE.mk e1 d1 => (match dsStmts o fname (SL.cons x sc) rest with
@@ -5371,7 +5422,7 @@ partial def dsForLoop (o : Bool) (fname : String) (sc : SL) (x : String) (a : Ex
   | ps => (match carriedL body sc with
     | vs => (match loopNameOf fname x vs with
       | lname => (match loopRB o body with
-        | rb => (match dsStmts o fname ps (appendStL (if rb then retToDoR body else body) (StL.cons (St.sexp (Expr.call lname (argsRec ps x))) StL.nil)) with
+        | rb => (match dsStmts o fname ps (appendStL (jmpSts (if rb then retToDoR body else body) (Expr.call lname (argsRec ps x)) (loopExit rb vs (lname ++ "_st"))) (StL.cons (St.sexp (Expr.call lname (argsRec ps x))) StL.nil)) with
         | DE.mk lb d1 => DE2.mk (Expr.call lname (argsInit ps x a b)) vs
           (appendDL (loopStructs vs (lname ++ "_st")) (DL.cons (Decl.funcD lname ps (anyTysL ps) anyTy
             (Expr.ifE (Expr.bin "<" (Expr.var x) (Expr.var "_stop")) (subRer lb rb) (loopExit rb vs (lname ++ "_st")))) d1))))))
@@ -5381,7 +5432,7 @@ partial def dsForLoopList (o : Bool) (fname : String) (sc : SL) (x : String) (e 
   | ps => (match carriedL body sc with
     | vs => (match loopNameOf fname x vs with
       | lname => (match loopRB o body with
-        | rb => (match dsStmts o fname ps (appendStL (if rb then retToDoR body else body) (StL.cons (St.sexp (Expr.call lname (argsRecL ps x))) StL.nil)) with
+        | rb => (match dsStmts o fname ps (appendStL (jmpSts (if rb then retToDoR body else body) (Expr.call lname (argsRecL ps x)) (loopExit rb vs (lname ++ "_st"))) (StL.cons (St.sexp (Expr.call lname (argsRecL ps x))) StL.nil)) with
         | DE.mk lb d1 => DE2.mk (Expr.call lname (argsInitL ps x (Expr.call "forInL" (EL.cons e EL.nil)))) vs
           (appendDL (loopStructs vs (lname ++ "_st")) (DL.cons (Decl.funcD lname ps (anyTysL ps) anyTy
             (Expr.mat (Expr.var x) (AL.cons "List.cons" (SL.cons x (SL.cons "_tl" SL.nil)) (subRer lb rb)
@@ -5393,7 +5444,7 @@ partial def dsWhileLoop (o : Bool) (fname : String) (sc : SL) (c : Expr) (body :
     | vs => (match loopNameOfW fname vs with
       | lname => (match dsE o fname ps c with
         | DE.mk ce d0 => (match loopRB o body with
-          | rb => (match dsStmts o fname ps (appendStL (if rb then retToDoR body else body) (StL.cons (St.sexp (Expr.call lname (varsEL ps))) StL.nil)) with
+          | rb => (match dsStmts o fname ps (appendStL (jmpSts (if rb then retToDoR body else body) (Expr.call lname (varsEL ps)) (loopExit rb vs (lname ++ "_st"))) (StL.cons (St.sexp (Expr.call lname (varsEL ps))) StL.nil)) with
           | DE.mk lb d1 => DE2.mk (Expr.call lname (varsEL ps)) vs (appendDL (loopStructs vs (lname ++ "_st")) (appendDL d0 (DL.cons (Decl.funcD lname ps (anyTysL ps) anyTy (Expr.ifE ce (subRer lb rb) (loopExit rb vs (lname ++ "_st")))) d1))))))))
 end
 
