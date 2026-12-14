@@ -77,8 +77,8 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 
 ## 5. 差異與子集限制（相對完整 Lean 4）
 
-- 編譯器本身單檔編譯；多模組由 `lake0` 串接（依賴在前、跨模組重名
-  檢查，見 `tools/lake0`）。
+- 多模組經分檔編譯（v2.0，見 §7）：每模組獨立成 C，靠 extern 原型鏈結；
+  跨模組重名不支援（`lake0` 建置期檢查後拒絕）。
 - 型別為簡單單態推斷：無依值型別、無宇宙、無證明。
 - 通用泛型以型別變數（`a`/`b`）與單參數型別類（`#C` 字典）支援。
 - `String.length` 與真 Lean 一致為字元數；`strLen` 為位元組數。
@@ -98,8 +98,28 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 | Nat 任意精度 | 支援 | word boxing + bignum（v1.4） |
 | 泛型 | 部分 | 型別變數 + 單參數型別類（`#C` 字典） |
 | IO | 部分 | `println/print/eprint/eprintln/FS.readFile` |
-| 多模組 | 部分 | 編譯器單檔；`lake0` 串接 + path 依賴 |
+| 多模組 | 支援 | 分檔編譯（v2.0，§7）；跨模組重名/型別類別不支援 |
 | 部分應用 | 不支援 | `unit/neg/partial_app.lean` |
 | `let rec`／證明／依值型別／宇宙／`syntax` 巨集 | 不支援 | |
 | `theorem` `lemma` `example` `abbrev` `axiom` `variable` `universe` `set_option` `attribute` `@[...]` `#eval` `private`/`protected` `noncomputable` `unsafe` | 跳過 | parse-only |
 | `String.rev`/`dropRight`/`takeRight`/`trim` | 不支援 | 對應 API 於 Lean 4.36 已移除或受限 |
+
+## 7. 分檔編譯與介面檔（v2.0）
+
+編譯器主體 `compile (src deps opts : String)` 由環境變數 `LEAN0_OPTS`
+選擇三種逐模組模式（未設定時為舊單檔行為，輸出完全不變）：
+
+| `LEAN0_OPTS` | 作用 | 輸入 |
+|---|---|---|
+| `--prelude` | 只輸出 prelude 的 C 定義（`f_List_*` 等），無 `main` | `deps` 忽略 |
+| `--interface` | 只輸出本模組的**介面**（`.i0`：`def`/`inductive` 名稱、型別、ctor 參數數、欄位表；body 皆 `:= 0`） | `deps`=依賴 `.i0` 串接、`src`=本模組 |
+| `--module` | 輸出本模組的 C（自有 `f_*` 定義 + 對 prelude/依賴以原型引用 + ctor/字典 static） | 同上 |
+
+- 驅動程式（編譯後執行檔）以 `argv[argc-2]` 讀依賴、`argv[argc-1]` 讀原始碼，
+  `LEAN0_OPTS` 決定模式；串接整包時只給一個檔名（舊行為）。
+- 介面 `.i0` 為**文字**格式，可 diff／手改；`lake0` 逐模組產 `.i0`、`.c`，
+  最後一次 `cc` 鏈結。
+- 限制：跨模組**不得重名**（`lake0` 以 `check_names` 拒絕）；跨模組
+  **型別類別/字典**不支援（呼叫端會因字典標籤不一致而在鏈結期報未定義
+  符號，屬 loud failure）；依賴介面不得定義 `main`/`compile`（解析停止點）。
+- `lake0 build --concat` 保留舊單檔串接路徑一版，供問題二分。

@@ -1,14 +1,16 @@
 #!/bin/bash
-# lake0 v0.2 —— lean0 專案建置工具（v0.2：依賴、增量快取、test）
+# lake0 v0.2 —— lean0 專案建置工具（v2.0：分檔編譯；--concat 保留舊串接路徑）
 # 用法：
 #   lake0 new <name>   建立 lakefile.toml、src/ 與 tests/ 骨架
-#   lake0 build        編譯專案（lakefile.toml + src/ + 依賴）→ build/<name>
+#   lake0 build [--concat]  分檔編譯（預設；--concat 走舊單檔串接）→ build/<name>
 #   lake0 run          build 後執行
-#   lake0 test         編譯並執行 tests/*.lean，比對 tests/expected/*.out
+#   lake0 test [--concat]   編譯並執行 tests/*.lean，比對 tests/expected/*.out
 #   lake0 clean        清除 build/
 #
 # lakefile.toml 欄位：name、src（原始碼目錄，預設 src）、main（主檔，預設 Main.lean）、
 #                    deps（相依專案目錄清單，例如 deps = ["../lib"]，可略）
+# 分檔編譯：每模組介面 build/<mod>.i0（LEAN0_OPTS=--interface）、物件 build/<mod>.c
+#          （--module + 依賴 .i0）、prelude 一次 build/prelude.c（--prelude），最後一次 link。
 # 編譯器：使用 $LEAN0_HOME/build/stage2（lean0 自舉產生的原生編譯器），
 #         LEAN0_HOME 未設定時以本腳本位置往上推算。
 set -eu
@@ -109,6 +111,53 @@ compile_program() { # compile_program <concat 檔> <輸出名稱>；內容與編
   echo "lake0: 建置完成 build/$out"
 }
 
+mod_id() { local f="${1%.lean}"; echo "$f" | tr '/' '_'; }
+
+errcheck() { # errcheck <檔案>；編譯器錯誤（#error 開頭）直接中止
+  case "$(head -c 6 "$1" 2>/dev/null)" in
+    "#error") die "$(cat "$1")";;
+  esac
+}
+
+build_sep() { # build_sep <主檔路徑> <輸出名稱>；分檔編譯＋增量快取
+  local mainf="$1" out="$2" f mid c
+  local acc="build/.acc.i0"
+  local csrcs=()
+  : > "$acc"
+  local pkey pk="build/.key.prelude"
+  pkey=$(cksum "$COMPILER" | awk '{print $1 "-" $2}')
+  if [ -f "$pk" ] && [ "$(cat "$pk")" = "$pkey" ] && [ -f build/prelude.c ]; then
+    :
+  else
+    LEAN0_OPTS=--prelude "$COMPILER" /dev/null "$mainf" > build/prelude.c
+    errcheck build/prelude.c
+    echo "$pkey" > "$pk"
+  fi
+  for f in "${ORDER[@]}"; do
+    mid=$(mod_id "$f")
+    local i0="build/$mid.i0" cc="build/$mid.c" kf="build/.key.$mid" key
+    key=$( { cat "$f"; cat "$acc"; cksum "$COMPILER"; } | cksum | awk '{print $1 "-" $2}' )
+    if [ -f "$kf" ] && [ "$(cat "$kf")" = "$key" ] && [ -f "$i0" ] && [ -f "$cc" ]; then
+      :
+    else
+      LEAN0_OPTS=--interface "$COMPILER" "$acc" "$f" > "$i0"; errcheck "$i0"
+      LEAN0_OPTS=--module "$COMPILER" "$acc" "$f" > "$cc"; errcheck "$cc"
+      echo "$key" > "$kf"
+    fi
+    cat "$i0" >> "$acc"
+    csrcs+=("$cc")
+  done
+  local lk="build/.key.link.$out" lkey
+  lkey=$( { cat build/prelude.c; for c in "${csrcs[@]}"; do cat "$c"; done; } | cksum | awk '{print $1 "-" $2}' )
+  if [ -f "$lk" ] && [ "$(cat "$lk")" = "$lkey" ] && [ -x "build/$out" ]; then
+    echo "lake0: 快取命中 build/$out"
+  else
+    cc -O2 -w build/prelude.c "${csrcs[@]}" -o "build/$out"
+    echo "$lkey" > "$lk"
+    echo "lake0: 建置完成 build/$out"
+  fi
+}
+
 cmd="${1:-help}"
 case "$cmd" in
   new)
@@ -140,16 +189,21 @@ LEAN
     echo "lake0: 已建立 $target/"
     ;;
   build)
+    concat=0; [ "${2:-}" = "--concat" ] && concat=1
     load_config
     [ -f "$srcdir/$mainf" ] || die "找不到原始碼 $srcdir/$mainf"
     mkdir -p build
     VISITED=" "; INPROG=" "; ORDER=()
     collect "$srcdir/$mainf"
     check_names
-    CONCAT="build/$name.concat.lean"
-    concat_modules "$CONCAT"
     echo "lake0: 模組順序（${#ORDER[@]}）: ${ORDER[*]}"
-    compile_program "$CONCAT" "$name"
+    if [ "$concat" = 1 ]; then
+      CONCAT="build/$name.concat.lean"
+      concat_modules "$CONCAT"
+      compile_program "$CONCAT" "$name"
+    else
+      build_sep "$srcdir/$mainf" "$name"
+    fi
     ;;
   run)
     "$0" build > /dev/null
@@ -157,6 +211,7 @@ LEAN
     exec "build/$name"
     ;;
   test)
+    concat=0; [ "${2:-}" = "--concat" ] && concat=1
     load_config
     [ -d tests ] || { echo "lake0: 無 tests/ 目錄，略過"; exit 0; }
     mkdir -p build
@@ -166,9 +221,14 @@ LEAN
       base=$(basename "$t" .lean)
       VISITED=" "; INPROG=" "; ORDER=()
       collect "$t"
-      CONCAT="build/test_$base.concat.lean"
-      concat_modules "$CONCAT"
-      compile_program "$CONCAT" "test_$base"
+      check_names
+      if [ "$concat" = 1 ]; then
+        CONCAT="build/test_$base.concat.lean"
+        concat_modules "$CONCAT"
+        compile_program "$CONCAT" "test_$base"
+      else
+        build_sep "$t" "test_$base"
+      fi
       if ./build/test_"$base" > "build/test_$base.out" 2>&1; then
         if [ -f "tests/expected/$base.out" ]; then
           if diff -u "tests/expected/$base.out" "build/test_$base.out" > /dev/null; then
@@ -193,6 +253,6 @@ LEAN
     echo "lake0: 已清除 build/"
     ;;
   help|*)
-    sed -n '2,12p' "$SELF" | sed 's/^# \{0,1\}//'
+    sed -n '2,15p' "$SELF" | sed 's/^# \{0,1\}//'
     ;;
 esac

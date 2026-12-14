@@ -12,13 +12,15 @@ else
   FULL=1 ./bootstrap.sh
 fi
 
-echo "[ci 2/3] lake0 範例專案（建置、增量快取、test、依賴）"
+echo "[ci 2/3] lake0 範例專案（分檔編譯、增量快取、test、依賴、--concat 相容）"
 ( cd examples/demo && ../../tools/lake0 build > /dev/null && ./build/demo > /dev/null \
-    && ../../tools/lake0 build > /dev/null && ../../tools/lake0 test > /dev/null )
-echo "  demo：建置、快取、test 成功"
+    && ../../tools/lake0 build > /dev/null && ../../tools/lake0 test > /dev/null \
+    && ../../tools/lake0 build --concat > /dev/null && ./build/demo > /dev/null )
+echo "  demo：分檔建置、快取、test、--concat 成功"
 ( cd examples/multi && ../../tools/lake0 build > /dev/null && ./build/multi > /dev/null \
+    && ../../tools/lake0 build --concat > /dev/null && ./build/multi > /dev/null \
     && ../../tools/lake0 test > /dev/null )
-echo "  multi：路徑依賴（../lib）與 test 成功"
+echo "  multi：路徑依賴（../lib）、分檔與 --concat 輸出一致、test 成功"
 
 echo "[ci 3/3] 效能門檻（stage2 編譯 fib / lean0）"
 tools/bench.sh --check 3

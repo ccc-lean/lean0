@@ -120,11 +120,16 @@
   `tests/Smoke.lean`（含黄金檔）骨架。
 - `lake0 build`：读取 `lakefile.toml`（字段 `name`、`src`、`main`、`deps`），
   从主模块沿 `import` 拓扑排序（依赖在前、循环 import 报错、缺模块报错），
-  做跨模块顶层重名检查，串接（剥离 import 行）后用 `build/stage2` 编译到
-  `build/<name>.c`，再用 `cc -O2` 链接为 `build/<name>`。
+  做跨模块顶层重名检查。**分档编译（v2.0）**：每模块先产介面
+  `build/<mod>.i0`（`LEAN0_OPTS=--interface`）、再产物件 `build/<mod>.c`
+  （`--module` + 依赖 `.i0`）；prelude 只出一次 `build/prelude.c`
+  （`--prelude`）；最后 `cc -O2` 一次链接为 `build/<name>`。
+- `lake0 build --concat`：保留旧的单档串接路径（剥离 `import` 行后整包编译），
+  用于问题二分；`lake0 test --concat` 同。
 - `deps = ["../lib"]`：路径依赖；`import` 会先查本专案 `src/`，再依序查依赖的
   `src/`（示例见 `examples/multi` → `examples/lib` 的 `Lib.triple`）。
-- 增量快取：以「串接内容 + 编译器 cksum」为键，未变更时跳过编译与链接。
+- 增量快取：分档模式以「该模块源码 + 依赖 `.i0` 累积内容 + 编译器 cksum」
+  为每模块键，改一个模块只重编它与其下游；链接键另计。
 - `lake0 test`：编译并执行 `tests/*.lean`，有 `tests/expected/<name>.out` 时逐字比对。
 - `lake0 run`：build 后执行；`lake0 clean`：清除 `build/`。
 - 范例见 `examples/demo`（`../../tools/lake0 run` 与 `../../tools/lake0 test`）。
@@ -299,7 +304,9 @@ cmp stage2.c stage3.c
 - 部分应用不支持；全局函数不能当值传递（须包 lambda）。
 - arena 不逐个回收，短命暂存直到程式结束才释放，长跑回圈仍会成长（v1.5 已知取舍，RC 延后）。
 - 解释执行 lean0 需要解释器有足够的栈；大文件的词法分析依赖尾递归优化。
-- 版本冻结：v1.9 起仅收 bug 修复；语法覆盖矩阵见 `doc/lang.md` §6。
+- 分档编译（v2.0）：跨模块顶层重名仍不允许（`lake0` 建置期拒绝）；
+  跨模块 typeclass/字典不支援（链接期未定义符号，loud failure）。
+- 版本冻结：v1.9 仅收 bug 修复；v2.0 起走 `doc/roadmap2.x.md`；语法覆盖矩阵见 `doc/lang.md` §6。
 
 ## 怎样确认它确实是自举的
 

@@ -44,7 +44,7 @@ namespace/open 名稱解析、行號診斷、lake0 v0.2（path 依賴、增量�
 
 | 版本 | 代號 | 主題 | 關鍵交付 | 粗估 |
 |---|---|---|---|---|
-| lean0 v2.0 | Modules III | 分檔編譯 | 每模組獨立 C + 介面檔；重名限制解除；compileP 修復 | L |
+| lean0 v2.0 ✅ | Modules III | 分檔編譯 | 每模組獨立 C + 文字介面 `.i0`；compileP fallback 修復；lake0 分檔建置 | L |
 | lean0 v2.1 | IR | Typed IR 與降階 | 自尾遞迴→迴圈；match 跳躍表；`rt_apply` 特化 | L |
 | lean0 v2.2 | Runtime III | 引用計數 | 長跑 RSS 有界；arena 保留為退路 | L |
 | lean0 v2.3 | Data & FFI | Array/UInt*/Float 與 `@[extern]` | 繫結 C 函式；語料與真 Lean 一致 | M |
@@ -66,7 +66,16 @@ lean0 v2.1–v2.3 可並行。
 
 ## 3. 版本細節
 
-### v2.0 — 分檔編譯（Modules III）
+### v2.0 — 分檔編譯（Modules III）【已完成】
+
+**實際交付**：`compile (src deps opts)` 以 `LEAN0_OPTS` 分 `--prelude`/
+`--interface`/`--module` 三模式（預設空值＝舊單檔路徑，輸出逐位元不變）；
+`.i0` 為文字介面（`def`/`inductive` 簽名，body `:= 0`）；驅動程式以
+`argv[argc-2]` 讀依賴、`argv[argc-1]` 讀原始碼；lake0 逐模組產 `.i0`/`.c`、
+prelude 一次、最後一次 link（每模組增量快取，`--concat` 保留舊路徑）；
+compileP 以矩陣展開修復 structure scrutinee 混用 pattern 的 fallback
+（`tests/struct_fallback.lean` 回歸）。跨模組**重名仍受限**（未解除，
+由 lake0 建置期拒絕）、跨模組型別類別不支援（loud link error）。
 
 **目標**：一個執行檔由多個模組各自編譯、最後鏈結；串接限制解除。
 

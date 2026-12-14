@@ -850,6 +850,42 @@ partial def allWildLitN (g : NGL) : Bool :=
   | NGL.cons grp rest => (match grp with
     | NGrp.mk k _ _ _ => (strEq k "_" || isLitKey k) && allWildLitN rest)
 
+-- 矩陣展開：把「_」組的列（fallback）下推進每個構造子組，
+-- 使巢狀 match 在子模式不匹配時仍能回退（修正 v1.3 記錄的
+-- structure scrutinee「建構子+變數混用」缺 fallback 問題）。
+partial def defVarsN (g : NGL) : SL :=
+  match g with
+  | NGL.nil => SL.nil
+  | NGL.cons grp rest => (match grp with
+    | NGrp.mk k nv _ _ => if strEq k "_" then nv else defVarsN rest)
+
+partial def defRowsN (g : NGL) : NRL :=
+  match g with
+  | NGL.nil => NRL.nil
+  | NGL.cons grp rest => (match grp with
+    | NGrp.mk k _ _ ns => if strEq k "_" then ns else defRowsN rest)
+
+partial def repWildP (n : Nat) (acc : PL2) : PL2 :=
+  if natEq n 0 then acc else repWildP (n - 1) (PL2.cons P.pwild acc)
+
+partial def pushRowsN (dsrc : NRL) (dv : SL) (k : Nat) (s : Expr) : NRL :=
+  match dsrc with
+  | NRL.nil => NRL.nil
+  | NRL.cons r rest =>
+    NRL.cons (NR.mk (repWildP k r.nps) (bindLitVars dv s r.nbody))
+      (pushRowsN rest dv k s)
+
+partial def pushGrpsN (g : NGL) (dsrc : NRL) (dv : SL) (s : Expr) : NGL :=
+  match g with
+  | NGL.nil => NGL.nil
+  | NGL.cons grp rest => (match grp with
+    | NGrp.mk k nv nss ns =>
+      (if strEq k "_" || isLitKey k then
+        NGL.cons grp (pushGrpsN rest dsrc dv s)
+       else
+        NGL.cons (NGrp.mk k nv nss (appendNRL ns (pushRowsN dsrc dv (slLen nv) s)))
+          (pushGrpsN rest dsrc dv s)))
+
 mutual
 partial def wildN (s : Expr) (g : NGL) : Expr :=
   match g with
@@ -884,7 +920,7 @@ partial def compileP (ss : EL) (rows : NRL) : Expr :=
       (let g := groupN rows rest NGL.nil;
        if allWildN g then wildN s g
        else if allWildLitN g then litN s g
-       else Expr.mat s (alN g)))
+       else Expr.mat s (alN (pushGrpsN g (defRowsN g) (defVarsN g) s))))
 end
 
 mutual
@@ -3086,7 +3122,7 @@ partial def mainUnit (ds : DL) : Bool :=
 
 def genDriver (ds : DL) : String :=
   if natEq (fnArity ds "main") 1 then (if mainUnit ds then "int main(void) { if (getenv(\"LEAN0_MEM\")) atexit(rt_memstat); f_main(); return 0; }\n" else "int main(void) { if (getenv(\"LEAN0_MEM\")) atexit(rt_memstat); rt_println(rt_natToStr(f_main())); return 0; }\n")
-  else if natEq (fnArity ds "compile") 2 then "int main(int argc, char **argv) { if (getenv(\"LEAN0_MEM\")) atexit(rt_memstat); rt_print(f_compile(rt_readfile(argv[argc - 1]))); return 0; }\n"
+  else if natEq (fnArity ds "compile") 4 then "int main(int argc, char **argv) { if (getenv(\"LEAN0_MEM\")) atexit(rt_memstat); const char *o = getenv(\"LEAN0_OPTS\"); V opts = rt_mk(o ? o : \"\", o ? strlen(o) : 0); V dep = argc > 2 ? rt_readfile(argv[argc - 2]) : rt_mk(\"\", 0); rt_print(f_compile(rt_readfile(argv[argc - 1]), dep, opts)); return 0; }\n"
   else ""
 
 -- ============ 9. C 运行时（prelude）与入口 ============
@@ -3536,8 +3572,129 @@ def compileDL (ds0 : DL) : String :=
   else if strEq (mutProgErr ds0) "" then compileExp (desugarProg (expandAll (resolveNs ds0)))
   else "#error " ++ mutProgErr ds0 ++ "\n"
 
-def compile (src : String) : String :=
-  compileDL (parseProgram (lexFrom (preludeSrc ++ src) 0))
+partial def countDL (ds : DL) : Nat :=
+  match ds with
+  | DL.nil => 0
+  | DL.cons _ r => 1 + countDL r
+
+-- ============ 5c. 多模組編譯（v2.0 分檔） ============
+-- 三種模式（由 opts 選擇，deps 為依賴介面（.i0）內容）：
+--   --prelude   生成 prelude.c：runtime C + preludeSrc 函式定義（全專案一份）
+--   --module    生成單一模組 C：own = 本模組宣告（僅這些生成 f_ 定義），
+--               ext = prelude + 依賴介面（只生成原型；inductive 仍生成 static c_）
+--   --interface 生成模組介面 .i0：own 宣告的 Lean 簽名語法（函式體以 := 0 佔位）
+--   預設（opts 為空）：單檔編譯，行為與 v1.9 完全一致（走 compileDL）。
+-- 約束：跨模組不得重名（lake0 建置期檢查）；跨模組 typeclass（instance
+--   定義在他模組）不支援——呼叫會在 C 鏈結期報未定義符號。
+
+partial def takeDL (ds : DL) (k : Nat) : DL :=
+  match ds with
+  | DL.nil => DL.nil
+  | DL.cons d r => if natEq k 0 then DL.nil else DL.cons d (takeDL r (k - 1))
+
+partial def dropDL (ds : DL) (k : Nat) : DL :=
+  match ds with
+  | DL.nil => DL.nil
+  | DL.cons _ r => if natEq k 0 then ds else dropDL r (k - 1)
+
+-- 型別的「可解析」印出（與 showTy 不同：Ty.gen 不加 ' 前綴，供 .i0 使用）
+mutual
+partial def sigTy (t : Ty) : String :=
+  match t with
+  | Ty.con n args => (match args with
+    | TyL.nil => n
+    | TyL.cons _ _ => "(" ++ n ++ sigArgs args ++ ")")
+  | Ty.fn a b => "(" ++ sigTy a ++ " -> " ++ sigTy b ++ ")"
+  | Ty.gen g => g
+  | Ty.mv k => "?" ++ natToStr k
+
+partial def sigArgs (l : TyL) : String :=
+  match l with
+  | TyL.nil => ""
+  | TyL.cons h r => " " ++ sigTy h ++ sigArgs r
+end
+
+partial def paramSig (ps : SL) (ptys : TyL) : String :=
+  match ps with
+  | SL.nil => ""
+  | SL.cons p r => (match ptys with
+    | TyL.cons t tr => " (" ++ p ++ " : " ++ sigTy t ++ ")" ++ paramSig r tr
+    | TyL.nil => " (" ++ p ++ " : Nat)" ++ paramSig r TyL.nil)
+
+partial def ctorSigArgs (tys : TyL) (i : Nat) : String :=
+  match tys with
+  | TyL.nil => ""
+  | TyL.cons t r => " (x" ++ natToStr i ++ " : " ++ sigTy t ++ ")" ++ ctorSigArgs r (i + 1)
+
+partial def sigCtors (cl : CL) : String :=
+  match cl with
+  | CL.nil => ""
+  | CL.cons cn _ tys rest => "\n  | " ++ cn ++ ctorSigArgs tys 0 ++ sigCtors rest
+
+partial def sigFields (fl : SL) (ftys : TyL) : String :=
+  match fl with
+  | SL.nil => ""
+  | SL.cons f r => (match ftys with
+    | TyL.cons t tr => "\n  " ++ f ++ " : " ++ sigTy t ++ sigFields r tr
+    | TyL.nil => sigFields r TyL.nil)
+
+partial def indParams (ps : SL) : String :=
+  match ps with
+  | SL.nil => ""
+  | SL.cons p r => " (" ++ p ++ " : Type)" ++ indParams r
+
+def sigOfDecl (d : Decl) : String :=
+  match d with
+  | Decl.inductiveD tn ps cl => "inductive " ++ tn ++ indParams ps ++ " where" ++ sigCtors cl ++ "\n"
+  | Decl.structD sn fl ftys => "structure " ++ sn ++ " where" ++ sigFields fl ftys ++ "\n"
+  | Decl.classD cn p ms mtys => "class " ++ cn ++ " (" ++ p ++ " : Type) where" ++ sigFields ms mtys ++ "\n"
+  | Decl.funcD n ps ptys ret _ => "def " ++ n ++ paramSig ps ptys ++ " : " ++ sigTy ret ++ " := 0\n"
+  | _ => ""
+
+partial def sigOfDeclsL (ds : DL) : List String :=
+  match ds with
+  | DL.nil => List.nil
+  | DL.cons d r => List.cons (sigOfDecl d) (sigOfDeclsL r)
+
+def sigOfDecls (ds : DL) : String := strConcat (sigOfDeclsL ds)
+
+def genFnsAllM (ds cur : DL) : String := strConcat (genFnsL ds cur)
+
+-- ext：外部宣告（prelude + 依賴介面，只出原型）；cur：本模組（提升後，出定義）
+def genProgramM (ext cur : DL) : String :=
+  prelude ++ genCtorsAll (appendDL ext cur) ++ genProtosAll ext ++ genProtosAll cur ++ genFnsAllM (appendDL ext cur) cur ++ genDriver (appendDL ext cur)
+
+def compileExpM (ext cur : DL) : String :=
+  match elabDecls (appendDL ext cur) cur (TSt.mk SubL.nil 0 "" CsL.nil) with
+  | SD.mk st out => (match st with
+    | TSt.mk _ _ e _ => if strEq e "" then genProgramM ext (liftProg out) else "#error " ++ e ++ "\n")
+
+def compileDLM (src deps opts : String) : String :=
+  (let all := parseProgram (lexFrom (preludeSrc ++ deps ++ src) 0);
+   let pn := countDL (parseProgram (lexFrom preludeSrc 0));
+   let en := countDL (parseProgram (lexFrom deps 0));
+   let own := if strEq opts "--prelude" then takeDL all pn else dropDL all (pn + en);
+   let ext := if strEq opts "--prelude" then DL.nil else takeDL all (pn + en);
+   if hasErrD own then
+    (let l := firstErrLine own;
+     if strEq l "" || strEq l "?" then "#error syntax error\n"
+     else
+       (let off := countNL preludeSrc 0 (strLen preludeSrc) + countNL deps 0 (strLen deps);
+        "#error syntax error (行 " ++ natToStr (strToNat l 0 0 - off + 1) ++ ")\n"))
+   else if strEq (mutProgErr own) "" then
+    (let ek := if strEq opts "--prelude" then 0 else pn + en;
+     let rnAll := resolveNs (appendDL ext own);
+     let rnExt := takeDL rnAll ek;
+     let rnOwn := dropDL rnAll ek;
+     if strEq opts "--interface" then sigOfDecls rnOwn
+     else
+      (let dsg := desugarProg (appendDL (expandProg rnAll rnOwn 0) (dispatchAll rnOwn rnOwn));
+       compileExpM rnExt dsg))
+   else "#error " ++ mutProgErr own ++ "\n")
+
+def compile (src deps opts : String) : String :=
+  if strEq opts "--prelude" || strEq opts "--module" || strEq opts "--interface" then compileDLM src deps opts
+  else compileDL (parseProgram (lexFrom (preludeSrc ++ src) 0))
 
 -- ============ 10. 宿主驱动（Lean 专用，子集编译器不处理） ============
 
@@ -3575,11 +3732,6 @@ partial def countTL (ts : TL) : Nat :=
   | TL.nil => 0
   | TL.cons _ _ r => 1 + countTL r
 
-partial def countDL (ds : DL) : Nat :=
-  match ds with
-  | DL.nil => 0
-  | DL.cons _ r => 1 + countDL r
-
 def usageMsg : String :=
 "lean0 -- Lean 4 subset self-hosting compiler (compiles to C)\n" ++
 "usage: lean --run lean0.lean [flags] <file.lean>\n" ++
@@ -3594,7 +3746,7 @@ def usageMsg : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v1.9"
+    IO.println "lean0 v2.0"
     return 0
   if args.contains "--help" then
     IO.println usageMsg
@@ -3605,6 +3757,9 @@ def main (args : List String) : IO UInt32 := do
     return 1
   | some path =>
     let src ← IO.FS.readFile path
+    let deps ← (if args.length > 1 then IO.FS.readFile (args[(args.length - 2)]!) else pure "")
+    let optso ← IO.getEnv "LEAN0_OPTS"
+    let opts := match optso with | some v => v | none => ""
     let toks := lexFrom (preludeSrc ++ src) 0
     if args.contains "--stats" then
       IO.eprintln s!"tokens: {countTL toks}"
@@ -3619,7 +3774,7 @@ def main (args : List String) : IO UInt32 := do
       IO.print (dumpDL (desugarProg (expandAll (parseProgram toks))))
       return 0
     else
-      let c := compile src
+      let c := compile src deps opts
       let outPath := (List.zip args (args.drop 1)).filterMap
         (fun p => match p with | ("-o", v) => some v | _ => none) |>.head?
       match outPath with

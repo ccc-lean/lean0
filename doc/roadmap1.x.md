@@ -289,7 +289,7 @@
 | 串接模組名稱衝突 | 靜默錯誤 | lake0 建置期重名檢查（改為錯誤而非警告） |
 | 位置編碼改動破壞 layout | do/match 續行退化 | layout 回歸測試先行（`layout*.lean`） |
 | 直譯器偶發非確定性（曾觀察一次） | 假陽性/假陰性 | CI 重跑策略；必要時以 stage2 複核 |
-| compileP 對 structure scrutinee 混用建構子+變數 pattern 缺 fallback | 靜默垃圾值 | lean0 原始碼規避（扁平 pattern + 內層 match）；v1.9 評估修復 |
+| compileP 對 structure scrutinee 混用建構子+變數 pattern 缺 fallback | 靜默垃圾值 | **v2.0 已修復**（矩陣展開把 `_` 列下推至各建構子組；`tests/struct_fallback.lean`）|
 | arena 不回收短命暫存 | 長跑迴圈配置量仍成長 | 已記錄；方案 B（RC／region reset）於後續版本評估 |
 
 ## 6. 決策點
