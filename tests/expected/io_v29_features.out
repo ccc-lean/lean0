@@ -1,0 +1,11 @@
+(true, false)
+(true, false)
+(true, (false, true))
+hi red
+ok 7
+error bad: x
+error zero
+((some 20), (none, none))
+fizz one two
+(55, 89)
+[3, 2, 1, 0]

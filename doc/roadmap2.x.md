@@ -54,7 +54,8 @@ namespace/open 名稱解析、行號診斷、lake0 v0.2（path 依賴、增量�
 | lean0 v2.7 ✅ | Data III & FFI | `ByteArray`、二進位 IO、`@[extern]` | `ByteArray`、`IO.FS.readBinFile/writeBinFile`；`@[extern "c"]` 繫結 C 函式（`lean0_ffi.h`、lake0 `csrc`）；管線 `|>`／`<|`／`|>.`；`IO.println` 接受任意 ToString 值 | M |
 | lean0 v2.8 ✅ | Speed | 編譯器效能 | 全域宣告雜湊索引、名稱解析雜湊、Nat 快速路徑 inline、字串繩；自編譯 0.88s → 0.20s；`^` 運算子；Nat 乘法溢位修正 | M |
 | lake0 v0.3 ✅ | Packages | git 依賴、manifest | Lake 寫法的 `[[require]]`（path／git／rev／subDir）、遞迴依賴、`lake-manifest.json` 鎖定、`lake0 update`／`deps`；依賴的 `csrc` | M |
-| lean0 v2.9 | RC | 盤點與凍結 | 覆蓋矩陣更新、文件同步、v2.9.x 凍結 | S |
+| lean0 v2.9 ✅ | Corpus I | 真實程式語料 | 8 支真 Lean 風格語料全過：`Except`／`throw`／型別導向 `pure`／`←`（Option、Except）；`deriving BEq`；`instance : C T := ⟨…⟩`；型別類別方法 `C.m`；do 區塊 `match`、`if let`、`(a, b) := …`；項層級 `let` 換行；`{ x := 1 : T }` | M |
+| lean0 v2.10 | RC | 盤點與凍結 | 覆蓋矩陣更新、文件同步、v2.10.x 凍結 | S |
 | lean0 v3.x | Lean-compat | 輸出 `.olean`、銜接 ruolean、走向 Lean 自舉與 Mathlib | 見 `doc/roadmap3.x.md` | XXL |
 
 （v2.2 起「引用計數」改為保守式 GC，理由見 v2.2 節。v2.3 起計畫修正：
@@ -376,10 +377,34 @@ Lake 的 `lakefile.lean` 設定檔不支援（v3.x 能直譯 Lean 後再說）�
 剩下的時間主要在配置與 GC（約 35%）和 codegen 的字串組裝，下一步若要再快，
 要改成直接寫入輸出緩衝區，留給 v3.x 的新後端。
 
-### v2.9 — RC：盤點與凍結
+### v2.9 ✅ — 真實程式語料（Corpus I）
+
+原本 v2.9 是 RC，但先拿 8 支「照真 Lean 慣用寫法寫、沒有為 lean0 調整」的小程式
+（單字統計、結構與實例、二元樹、Array 篩法、型別類別、字串處理、Option/Except 單子、
+mutual 遞迴與 zip）去跑，一開始只過 3 支，所以先補語料缺口，RC 移到 v2.10。
+
+| 缺口 | 做法 |
+|---|---|
+| `Except`、`throw`、`pure`、do 裡的 `←` | prelude 加 `Except`（`toOption`／`isOk`／`map`／`mapError`／`bind`）；`←` 變成 `#bindM` 約束，依被綁定值的型別解成 Option 或 Except 的 match；`pure x` 依期望型別變成 `some`／`.ok`／原值；`throw` → `Except.error` |
+| `deriving BEq` | 依型別宣告產生 `T.beq` 原始碼再解析（structure 逐欄、inductive 逐建構子）；`==` 對 List／Array／Option 元素走 `beqBy` |
+| `instance : C T := ⟨f, g⟩`、使用者的 `Add`／`Append` 實例 | 位置形式依類別方法順序命名；算術與 `++` 找不到內建時改呼叫實例 |
+| 型別類別方法 `Shape.area x`、`Shape.name α` | `C.m` 解成方法；方法型別不含類別參數時，第一個引數當型別 |
+| do 區塊的 `match`、`if let`、`(a, b) := (b, a + b)` | 分支是語句串，可重新賦值 mut 變數、可 return；元組重新賦值變成 match |
+| 方程式定義 `| 0 => true | n + 1 => …` 回傳非 Nat | 最後一個 `n+k` 樣式不再產生「找不到」的 `0` 分支 |
+| 項層級 `let` 跨行、`{ x := 1 : T }` | `let` 值以縮排與括號深度切割；structure 字面值可帶型別標註 |
+| `&&`／`||` 吃掉別人的運算子約束 | 舊 bug：它們不記約束，改寫時不再消耗 `#op:` |
+
+- 驗收：語料 `tests/io_corpus1..8` 與 `tests/io_v29_features` 與真 Lean 輸出相同；負面測試
+  `bind_list`（List 上的 `←`）、`except_mismatch`；三階段不動點；`lean lean0.lean` 無錯誤；
+  `FULL=1 tools/ci.sh` 綠燈；自編譯約 0.17s。
+
+**未做**：使用者程式的 `def main (args : List String)`；`StateM`／`ReaderT` 等其他單子與
+`do` 裡的 `try … catch`；`Except` 以外的 `throw`（`IO` 例外）。
+
+### v2.10 — RC：盤點與凍結
 
 - `doc/lang.md` 覆蓋矩陣更新（IR/FFI/依值型別旗標狀態）；README/
-  roadmap 同步；版本凍結 v2.9.x，僅收 bug。
+  roadmap 同步；版本凍結 v2.10.x，僅收 bug。
 - 驗收：`tools/ci.sh` 完整模式綠燈；文件與實作一致抽查。
 
 ---
