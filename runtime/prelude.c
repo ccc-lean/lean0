@@ -141,8 +141,24 @@ static void __attribute__((noinline)) rt_gc(void) {
 }
 static void rt_gcinit(void *base) { if (!rt_H.init) rt_hinit(); rt_H.stackbase = (char*)base; }
 static void rt_memstat(void) { fprintf(stderr, "[lean0-mem] total=%llu chunks=%llu gc=%llu live=%llu peak=%llu", rt_H.total, (unsigned long long)(rt_H.peak / RT_SEG), rt_H.ngc, (unsigned long long)rt_H.live, (unsigned long long)rt_H.peak); fputc(10, stderr); }
-static Str *rt_s(V v) { return (Str *)v; }
+/* v2.8 字串繩（rope）：長字串串接不複製，建 {n, p=NULL, l, r} 節點（GC 會掃描）；第一次需要內容時才攤平（就地改寫 p）。 */
+typedef struct { long n; const char *p; V l, r; } RtRope;
+static void rt_flat(Str *s);
+static inline __attribute__((always_inline)) Str *rt_s(V v) { Str *s = (Str *)v; if (__builtin_expect(s->p == 0, 0)) rt_flat(s); return s; }
+static inline __attribute__((always_inline)) long rt_sn(V v) { return ((Str *)v)->n; }
 static V rt_mkS(long n) { Str *s = (Str*)rt_allocK(sizeof(Str) + n + 1, 1); char *q = (char*)(s + 1); q[n] = 0; s->n = n; s->p = q; return (V)s; }
+static void rt_flat(Str *s) {
+  long n = s->n, pos = n, sp = 0, cap = 64; V buf = rt_mkS(n); char *q = (char*)((Str*)buf)->p;
+  V *stk = (V*)malloc(cap * sizeof(V));
+  stk[sp++] = (V)s;
+  while (sp > 0) {
+    Str *x = (Str*)stk[--sp];
+    if (x->p) { pos -= x->n; memcpy(q + pos, x->p, x->n); }
+    else { RtRope *r = (RtRope*)x; if (sp + 2 > cap) { cap *= 2; stk = (V*)realloc(stk, cap * sizeof(V)); } stk[sp++] = r->l; stk[sp++] = r->r; }
+  }
+  free(stk);
+  ((RtRope*)s)->l = 0; ((RtRope*)s)->r = 0; s->p = q;
+}
 static V rt_mk(const char *p, long n) { V v = rt_mkS(n); memcpy((char*)rt_s(v)->p, p, n); return v; }
 static V rt_lit(const char *p, long n) {
   RtHeap *H = &rt_H; size_t h, m; Str *s;
@@ -155,9 +171,9 @@ static V rt_lit(const char *p, long n) {
 /* 每個字串字面值出現處各有一格靜態快取：只有第一次求值查雜湊表 */
 #define RT_LIT(p, n) ({ static V rt_lc_ = 0; rt_lc_ ? rt_lc_ : (rt_lc_ = rt_lit(p, n)); })
 static V rt_node(long tag, long n, V *f) { Node *x = (Node*)rt_allocK(sizeof(Node) + n * sizeof(V), 0); long i; x->tag = tag; for (i = 0; i < n; i++) x->f[i] = f[i]; return (V)x; }
-static int rt_isS(V v) { return (v & 1) != 0 || v == 0; }
-static long long rt_getS(V v) { return v == 0 ? 0 : ((long long)v) >> 1; }
-static V rt_small(long long v) { return v == 0 ? 0 : (V)((((unsigned long long)v) << 1) | 1); }
+static inline __attribute__((always_inline)) int rt_isS(V v) { return (v & 1) != 0 || v == 0; }
+static inline __attribute__((always_inline)) long long rt_getS(V v) { return v == 0 ? 0 : ((long long)v) >> 1; }
+static inline __attribute__((always_inline)) V rt_small(long long v) { return v == 0 ? 0 : (V)((((unsigned long long)v) << 1) | 1); }
 #define RT_SMAX 4611686018427387903LL
 static Big *rt_bigN(long n) { Big *b = (Big*)rt_allocK(sizeof(Big) + (n > 0 ? n : 1) * sizeof(unsigned int), 1); b->n = n > 0 ? n : 1; { long i; for (i = 0; i < b->n; i++) b->d[i] = 0; } return b; }
 static Big *rt_trimB(Big *b) { while (b->n > 1 && b->d[b->n - 1] == 0) b->n--; return b; }
@@ -165,33 +181,39 @@ static V rt_fromBig(Big *b) { rt_trimB(b); if (b->n == 0 || (b->n == 1 && b->d[0
 static Big *rt_toBig(V v) { if (rt_isS(v)) { long long x = rt_getS(v); Big *b = rt_bigN(3); b->d[0] = (unsigned int)(x & 0x3FFFFFFF); b->d[1] = (unsigned int)(((unsigned long long)x >> 30) & 0x3FFFFFFF); b->d[2] = (unsigned int)((unsigned long long)x >> 60); return rt_trimB(b); } return (Big*)v; }
 static V rt_fromLL(long long v) { if (v <= RT_SMAX) return rt_small(v); Big *b = rt_bigN(3); unsigned long long u = (unsigned long long)v; b->d[0] = (unsigned int)(u & 0x3FFFFFFF); b->d[1] = (unsigned int)((u >> 30) & 0x3FFFFFFF); b->d[2] = (unsigned int)(u >> 60); return rt_fromBig(b); }
 static int rt_bigcmp(Big *a, Big *b) { if (a->n != b->n) return a->n < b->n ? -1 : 1; long i; for (i = a->n - 1; i >= 0; i--) if (a->d[i] != b->d[i]) return a->d[i] < b->d[i] ? -1 : 1; return 0; }
-static int rt_cmpV(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); return x < y ? -1 : (x > y ? 1 : 0); } return rt_bigcmp(rt_toBig(a), rt_toBig(b)); }
+static __attribute__((noinline)) int rt_cmpVslow(V a, V b) { return rt_bigcmp(rt_toBig(a), rt_toBig(b)); }
+static inline __attribute__((always_inline)) int rt_cmpV(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); return x < y ? -1 : (x > y ? 1 : 0); } return rt_cmpVslow(a, b); }
 static V rt_bigadd(Big *a, Big *b) { long n = (a->n > b->n ? a->n : b->n) + 1; Big *r = rt_bigN(n); unsigned int c = 0; long i; for (i = 0; i < n; i++) { unsigned int t = c; if (i < a->n) t += a->d[i]; if (i < b->n) t += b->d[i]; r->d[i] = t & 0x3FFFFFFFu; c = t >> 30; } return rt_fromBig(r); }
 static Big *rt_bigsubB(Big *a, Big *b) { Big *r = rt_bigN(a->n); long i; unsigned int br = 0; for (i = 0; i < a->n; i++) { long long t = (long long)a->d[i] - br - (i < b->n ? (long long)b->d[i] : 0); if (t < 0) { t += 1073741824LL; br = 1; } else br = 0; r->d[i] = (unsigned int)t; } return rt_trimB(r); }
 static V rt_bigmul(Big *a, Big *b) { long n = a->n + b->n; Big *r = rt_bigN(n); long i, j; for (i = 0; i < n; i++) r->d[i] = 0; for (i = 0; i < a->n; i++) { unsigned long long c = 0; for (j = 0; j < b->n; j++) { unsigned long long t = (unsigned long long)a->d[i] * b->d[j] + r->d[i + j] + c; r->d[i + j] = (unsigned int)(t & 0x3FFFFFFFull); c = t >> 30; } long k = i + b->n; while (c && k < n) { unsigned long long t = r->d[k] + c; r->d[k] = (unsigned int)(t & 0x3FFFFFFFull); c = t >> 30; k++; } } return rt_fromBig(r); }
 static Big *rt_shl1(Big *b, unsigned int bit) { Big *r = rt_bigN(b->n + 1); long i; unsigned int c = bit; for (i = 0; i < b->n; i++) { unsigned int nv = ((b->d[i] << 1) | c) & 0x3FFFFFFFu; c = (b->d[i] >> 29) & 1u; r->d[i] = nv; } r->d[b->n] = c; return rt_trimB(r); }
 static unsigned int rt_bit(Big *b, long i) { if (i < 0 || i >= b->n * 30) return 0; return (b->d[i / 30] >> (i % 30)) & 1u; }
 static void rt_divmod(Big *a, Big *b, Big **qo, Big **ro) { Big *q = rt_bigN(a->n); Big *r = rt_bigN(1); long bit; for (bit = a->n * 30 - 1; bit >= 0; bit--) { r = rt_shl1(r, rt_bit(a, bit)); if (rt_bigcmp(r, b) >= 0) { r = rt_bigsubB(r, b); q->d[bit / 30] |= (1u << (bit % 30)); } } *qo = rt_trimB(q); *ro = rt_trimB(r); }
-static V rt_nadd(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); unsigned long long r = (unsigned long long)x + (unsigned long long)y; if (r <= (unsigned long long)RT_SMAX) return rt_small((long long)r); } return rt_bigadd(rt_toBig(a), rt_toBig(b)); }
-static V rt_nsub(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); return x >= y ? rt_small(x - y) : 0; } int c = rt_cmpV(a, b); if (c <= 0) return 0; return rt_fromBig(rt_bigsubB(rt_toBig(a), rt_toBig(b))); }
-static V rt_nmul(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); if (x == 0 || y == 0) return 0; unsigned long long r = (unsigned long long)x * (unsigned long long)y; if (r <= (unsigned long long)RT_SMAX) return rt_small((long long)r); } return rt_bigmul(rt_toBig(a), rt_toBig(b)); }
-static V rt_ndiv(V a, V b) { if (rt_isS(b) && rt_getS(b) == 0) return 0; if (rt_isS(a) && rt_isS(b)) { long long y = rt_getS(b); return rt_small(rt_getS(a) / y); } Big *qa, *ra; rt_divmod(rt_toBig(a), rt_toBig(b), &qa, &ra); return rt_fromBig(qa); }
-static V rt_nmod(V a, V b) { if (rt_isS(b) && rt_getS(b) == 0) return a; if (rt_isS(a) && rt_isS(b)) { long long y = rt_getS(b); return rt_small(rt_getS(a) % y); } Big *qa, *ra; rt_divmod(rt_toBig(a), rt_toBig(b), &qa, &ra); return rt_fromBig(ra); }
-static V rt_nlt(V a, V b) { return rt_cmpV(a, b) < 0 ? rt_small(1) : 0; }
-static V rt_nle(V a, V b) { return rt_cmpV(a, b) <= 0 ? rt_small(1) : 0; }
-static V rt_ngt(V a, V b) { return rt_cmpV(a, b) > 0 ? rt_small(1) : 0; }
-static V rt_nge(V a, V b) { return rt_cmpV(a, b) >= 0 ? rt_small(1) : 0; }
-static V rt_neq(V a, V b) { return rt_cmpV(a, b) == 0 ? rt_small(1) : 0; }
-static V rt_natEq(V a, V b) { return rt_neq(a, b); }
-static int rt_truthy(V v) { return v != 0; }
-static V rt_not(V v) { return v ? 0 : rt_small(1); }
-static V rt_b(V v) { return v ? rt_small(1) : 0; }
+static __attribute__((noinline)) V rt_naddslow(V a, V b) { return rt_bigadd(rt_toBig(a), rt_toBig(b)); }
+static inline __attribute__((always_inline)) V rt_nadd(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); unsigned long long r = (unsigned long long)x + (unsigned long long)y; if (r <= (unsigned long long)RT_SMAX) return rt_small((long long)r); } return rt_naddslow(a, b); }
+static __attribute__((noinline)) V rt_nsubslow(V a, V b) { int c = rt_cmpV(a, b); if (c <= 0) return 0; return rt_fromBig(rt_bigsubB(rt_toBig(a), rt_toBig(b))); }
+static inline __attribute__((always_inline)) V rt_nsub(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); return x >= y ? rt_small(x - y) : 0; } return rt_nsubslow(a, b); }
+static __attribute__((noinline)) V rt_nmulslow(V a, V b) { return rt_bigmul(rt_toBig(a), rt_toBig(b)); }
+static inline __attribute__((always_inline)) V rt_nmul(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); if (x == 0 || y == 0) return 0; unsigned long long r; if (!__builtin_mul_overflow((unsigned long long)x, (unsigned long long)y, &r) && r <= (unsigned long long)RT_SMAX) return rt_small((long long)r); } return rt_nmulslow(a, b); }
+static __attribute__((noinline)) V rt_ndivslow(V a, V b) { Big *qa, *ra; rt_divmod(rt_toBig(a), rt_toBig(b), &qa, &ra); return rt_fromBig(qa); }
+static inline __attribute__((always_inline)) V rt_ndiv(V a, V b) { if (rt_isS(b) && rt_getS(b) == 0) return 0; if (rt_isS(a) && rt_isS(b)) { long long y = rt_getS(b); return rt_small(rt_getS(a) / y); } return rt_ndivslow(a, b); }
+static __attribute__((noinline)) V rt_nmodslow(V a, V b) { Big *qa, *ra; rt_divmod(rt_toBig(a), rt_toBig(b), &qa, &ra); return rt_fromBig(ra); }
+static inline __attribute__((always_inline)) V rt_nmod(V a, V b) { if (rt_isS(b) && rt_getS(b) == 0) return a; if (rt_isS(a) && rt_isS(b)) { long long y = rt_getS(b); return rt_small(rt_getS(a) % y); } return rt_nmodslow(a, b); }
+static inline __attribute__((always_inline)) V rt_nlt(V a, V b) { return rt_cmpV(a, b) < 0 ? rt_small(1) : 0; }
+static inline __attribute__((always_inline)) V rt_nle(V a, V b) { return rt_cmpV(a, b) <= 0 ? rt_small(1) : 0; }
+static inline __attribute__((always_inline)) V rt_ngt(V a, V b) { return rt_cmpV(a, b) > 0 ? rt_small(1) : 0; }
+static inline __attribute__((always_inline)) V rt_nge(V a, V b) { return rt_cmpV(a, b) >= 0 ? rt_small(1) : 0; }
+static inline __attribute__((always_inline)) V rt_neq(V a, V b) { return rt_cmpV(a, b) == 0 ? rt_small(1) : 0; }
+static inline __attribute__((always_inline)) V rt_natEq(V a, V b) { return rt_neq(a, b); }
+static inline __attribute__((always_inline)) int rt_truthy(V v) { return v != 0; }
+static inline __attribute__((always_inline)) V rt_not(V v) { return v ? 0 : rt_small(1); }
+static inline __attribute__((always_inline)) V rt_b(V v) { return v ? rt_small(1) : 0; }
 static V rt_bigFromStr(const char *s) { long len = strlen(s); V acc = 0; long i; for (i = 0; i < len; i++) acc = rt_nadd(rt_nmul(acc, rt_small(10)), rt_small(s[i] - '0')); return acc; }
 static V rt_natToStr(V v) { if (rt_isS(v)) { char buf[32]; snprintf(buf, sizeof buf, "%lld", rt_getS(v)); return rt_mk(buf, strlen(buf)); } Big *b = (Big*)v; if (b->n == 0 || (b->n == 1 && b->d[0] == 0)) return rt_mk("0", 1); unsigned int *t = (unsigned int*)malloc(b->n * sizeof(unsigned int)); long n = b->n, i, j; for (i = 0; i < n; i++) t[i] = b->d[i]; char *out = (char*)malloc(n * 10 + 4); long pos = 0; while (n > 0) { unsigned long long rem = 0; for (j = n - 1; j >= 0; j--) { unsigned long long cur = (rem << 30) | t[j]; t[j] = (unsigned int)(cur / 1000000000ull); rem = cur % 1000000000ull; } while (n > 0 && t[n - 1] == 0) n--; char tmp[16]; int L = snprintf(tmp, sizeof tmp, n > 0 ? "%09llu" : "%llu", rem); for (j = L - 1; j >= 0; j--) out[pos++] = tmp[j]; } long lo = 0, hi = pos - 1; while (lo < hi) { char c = out[lo]; out[lo] = out[hi]; out[hi] = c; lo++; hi--; } V r = rt_mk(out, pos); free(t); free(out); return r; }
-static V rt_strLen(V s) { return rt_small(rt_s(s)->n); }
+static V rt_strLen(V s) { return rt_small(rt_sn(s)); }
 static V rt_strByte(V s, V i) { long long k = rt_getS(i); return k < rt_s(s)->n ? rt_small((unsigned char)rt_s(s)->p[k]) : 0; }
 static V rt_strSub(V s, V i, V j) { long n = rt_s(s)->n; long long ii = rt_getS(i), jj = rt_getS(j); if (jj > n) jj = n; if (ii >= jj) return rt_mk("", 0); return rt_mk(rt_s(s)->p + ii, jj - ii); }
-static V rt_strCat(V a, V b) { long na = rt_s(a)->n, nb = rt_s(b)->n; V r; char *q; if (na == 0) return b; if (nb == 0) return a; r = rt_mkS(na + nb); q = (char*)rt_s(r)->p; memcpy(q, rt_s(a)->p, na); memcpy(q + na, rt_s(b)->p, nb); return r; }
+static V rt_strCat(V a, V b) { long na = rt_sn(a), nb = rt_sn(b); V r; char *q; if (na == 0) return b; if (nb == 0) return a; if (na + nb > 256) { RtRope *x = (RtRope*)rt_allocK(sizeof(RtRope), 0); x->n = na + nb; x->p = 0; x->l = a; x->r = b; return (V)x; } r = rt_mkS(na + nb); q = (char*)rt_s(r)->p; memcpy(q, rt_s(a)->p, na); memcpy(q + na, rt_s(b)->p, nb); return r; }
 static V rt_strConcat(V xs) { long total = 0, pos = 0; V p = xs, r; char *q; while (((Node*)p)->tag != 0) { total += rt_s(((Node*)p)->f[0])->n; p = ((Node*)p)->f[1]; } r = rt_mkS(total); q = (char*)rt_s(r)->p; p = xs; while (((Node*)p)->tag != 0) { V s = ((Node*)p)->f[0]; long n = rt_s(s)->n; memcpy(q + pos, rt_s(s)->p, n); pos += n; p = ((Node*)p)->f[1]; } return r; }
 static V rt_readfile(const char *path) { FILE *f = fopen(path, "rb"); long n; V r; if (!f) { fprintf(stderr, "cannot open %s", path); fputc(10, stderr); exit(1); } fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET); r = rt_mkS(n); if (fread((char*)rt_s(r)->p, 1, n, f) != (size_t)n) { fprintf(stderr, "cannot read %s", path); fputc(10, stderr); exit(1); } fclose(f); return r; }
 static V rt_strEq(V a, V b) { return rt_s(a)->n == rt_s(b)->n && memcmp(rt_s(a)->p, rt_s(b)->p, rt_s(a)->n) == 0 ? rt_small(1) : 0; }
@@ -355,6 +377,19 @@ static V rt_baEq(V av, V bv) { RtBA *a = rt_ba(av), *b = rt_ba(bv); return a->le
 static V rt_baWrite(V path, V av) { RtBA *a = rt_ba(av); FILE *f = fopen(rt_s(path)->p, "wb"); if (!f) { fprintf(stderr, "cannot open %s", rt_s(path)->p); fputc(10, stderr); exit(1); } if (a->len && fwrite(a->b->d, 1, a->len, f) != (size_t)a->len) { fprintf(stderr, "cannot write %s", rt_s(path)->p); fputc(10, stderr); exit(1); } fclose(f); return 0; }
 static V rt_baRead(V path) { V s = rt_readfileV(path); return rt_baOf((const unsigned char*)rt_s(s)->p, rt_s(s)->n); }
 static V rt_strWrite(V path, V s) { FILE *f = fopen(rt_s(path)->p, "wb"); if (!f) { fprintf(stderr, "cannot open %s", rt_s(path)->p); fputc(10, stderr); exit(1); } fwrite(rt_s(s)->p, 1, rt_s(s)->n, f); fclose(f); return 0; }
+/* v2.8 詞法排版位置：(pos - 行首) * 2 + (行首到 pos 全是空白 ? 1 : 0)。
+   詞法器由前往後呼叫，快取上一次的行首與第一個非空白位置，整體為線性時間。 */
+static const char *rt_lp_src = 0; static long rt_lp_pos = 0, rt_lp_ls = 0, rt_lp_nb = -1;
+/* v2.8 雜湊桶索引：與 lean0.lean 的 hsKey 相同（h = (h*31 + b) mod 1048573，起始 7，再 mod 4096） */
+static V rt_hsKey(V sv) { Str *s = rt_s(sv); long long h = 7; long i; for (i = 0; i < s->n; i++) h = (h * 31 + (unsigned char)s->p[i]) % 1048573; return rt_small(h % 4096); }
+static V rt_layoutPos(V src, V pos) {
+  Str *s = rt_s(src); long p = (long)rt_getS(pos), i;
+  if (p > s->n) p = s->n;
+  if (s->p != rt_lp_src || p < rt_lp_pos) { rt_lp_src = s->p; rt_lp_pos = 0; rt_lp_ls = 0; rt_lp_nb = -1; }
+  for (i = rt_lp_pos; i < p; i++) { char c = s->p[i]; if (c == 10) { rt_lp_ls = i + 1; rt_lp_nb = -1; } else if (rt_lp_nb < 0 && c != 32 && c != 9) rt_lp_nb = i; }
+  rt_lp_pos = p;
+  return rt_small((p - rt_lp_ls) * 2 + (rt_lp_nb < 0 ? 1 : 0));
+}
 /* v2.7 @[extern] FFI：給使用者 C 函式的匯出輔助（weak：分檔連結時多份定義不衝突）。宣告見 runtime/lean0_ffi.h */
 __attribute__((weak)) V lean0_box_nat(unsigned long long n) { return rt_small((long long)n); }
 __attribute__((weak)) unsigned long long lean0_unbox_nat(V v) { return (unsigned long long)rt_getS(v); }

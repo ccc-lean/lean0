@@ -52,7 +52,7 @@ namespace/open 名稱解析、行號診斷、lake0 v0.2（path 依賴、增量�
 | lean0 v2.5 ✅ | Lang I | `Int`、`Char`、匿名建構子、點記法鏈 | `Int`（Euclid 除法、大整數）；`Char` 獨立型別；`⟨a, b⟩`（運算式／樣式／let）；`a.f.g`、`"s".f`；全域函式當值與部分套用 | M |
 | lean0 v2.6 ✅ | Lang II | 真 Lean 慣用寫法 | 前置點建構子 `.c`、建構子箭頭簽名、方程式風格定義、`n+k` 樣式；帶參數 structure、`Prod`／`(a, b)`／`α × β`；`(· + 1)`、`fun (x : T)`、樣式 lambda；Nat→Int 自動轉型 | M |
 | lean0 v2.7 ✅ | Data III & FFI | `ByteArray`、二進位 IO、`@[extern]` | `ByteArray`、`IO.FS.readBinFile/writeBinFile`；`@[extern "c"]` 繫結 C 函式（`lean0_ffi.h`、lake0 `csrc`）；管線 `|>`／`<|`／`|>.`；`IO.println` 接受任意 ToString 值 | M |
-| lean0 v2.8 | Speed | 編譯器效能 | 符號表改雜湊／trie；if 複製改 join point；自舉時間再減半 | M |
+| lean0 v2.8 ✅ | Speed | 編譯器效能 | 全域宣告雜湊索引、名稱解析雜湊、Nat 快速路徑 inline、字串繩；自編譯 0.88s → 0.20s；`^` 運算子；Nat 乘法溢位修正 | M |
 | lake0 v0.3 | Packages | git 依賴、manifest、介面重用 | 依賴鎖定；分檔增量建置 | M |
 | lean0 v2.9 | RC | 盤點與凍結 | 覆蓋矩陣更新、文件同步、v2.9.x 凍結 | S |
 | lean0 v3.x | Lean-compat | 輸出 `.olean`、銜接 ruolean、走向 Lean 自舉與 Mathlib | 見 `doc/roadmap3.x.md` | XXL |
@@ -343,13 +343,28 @@ v3.0 要寫出 `.olean`，需要位元組陣列與二進位檔案輸出，所以
 - 驗收：示範套件（含 git 依賴）從零建置；修改單一模組僅重建受影響
   產物；`lake0 test` 行為不變。
 
-### v2.8 — 編譯器效能（Speed）
+### v2.8 ✅ — 編譯器效能（Speed）
 
-- 全域符號表（DL 線性搜尋）改雜湊或 trie；型別推斷的環境查找同步改。
-- do 區塊 if 分支「複製其餘程式碼」改為 join point（產生一個區域
-  helper），避免程式碼量指數成長。
-- 目標：自舉編譯 lean0 再減半（約 0.45s → 0.25s 以下），並把 bench
-  門檻收緊。
+先用 callgrind 量熱點，再逐項改，每一步都確認輸出的 C 與前一版逐位元相同：
+
+| 步驟 | 自編譯 lean0 |
+|---|---|
+| v2.7 起點 | 0.88s |
+| 全域宣告雜湊索引（`Decl.idxD`：ctorTag/fnArity/fieldIdx/globalTy/methodClassOf/classParamOf/instExists/funcPtysOf 直接查桶） | 0.57s |
+| 名稱解析的名稱集合改雜湊（`Array SL`） | 0.57s |
+| `layoutPos` 改 C 內建（記住上次位置，線性而非平方） | 0.40s |
+| Nat 快速路徑 `always_inline`，慢路徑 noinline | 0.31s |
+| `hsKey` 改 C 內建、除法／餘數快速路徑 | 0.24s |
+| 字串繩：超過 256 位元組的串接只建節點，第一次讀內容時才攤平（就地改寫） | 0.20s |
+
+- 新功能：`^` 運算子（Nat 平方求冪、`Int.pow`、Float；右結合）。
+- 修正：小 Nat 相乘溢出 62 位元時回傳 0（`2^40 * 2^40`），改用 `__builtin_mul_overflow` 轉大整數。
+- bench 門檻：編譯 lean0 由 1.50s 收緊到 0.60s。
+- 驗收：三階段不動點；golden `io_nat_mul`、`io_pow`、`io_rope`（含 GC 壓力）與真 Lean 相同；負面測試 `pow_str`；`FULL=1 tools/ci.sh` 綠燈；`lean lean0.lean` 無錯誤。
+
+**未做**：do 區塊 if 的 join point（目前語料沒有出現程式碼量爆炸，延到需要時再做）；
+剩下的時間主要在配置與 GC（約 35%）和 codegen 的字串組裝，下一步若要再快，
+要改成直接寫入輸出緩衝區，留給 v3.x 的新後端。
 
 ### v2.9 — RC：盤點與凍結
 

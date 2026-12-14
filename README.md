@@ -99,6 +99,16 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v2.8 变更（编译器效能、`^` 运算子）
+
+- 自编译 lean0 从约 0.88 秒降到约 0.20 秒（同一台机器，输出的 C 逐位元相同）：
+  全域宣告加上雜湊索引（建构子、函式参数数、栏位、型别、类别、实例查找不再线性扫描）、
+  名称解析改雜湊集合、`layoutPos`/`hsKey` 改为 C 内建、Nat 快速路径 inline、
+  长字串串接改为字串绳（rope，第一次读取内容时才攤平）。
+- `a ^ b`：Nat（平方求幂）、`Int.pow`（指数为 Nat）、`Float`；右结合。
+- 修正：两个小 Nat 相乘溢出 62 位元时结果为 0（如 `2^40 * 2^40`），改用溢出检查走大整数。
+- bench 门槛收紧：编译 lean0 ≤ 0.60 秒。
+
 ## v2.7 变更（ByteArray、二进位 IO、`@[extern]` FFI、管线）
 
 - `ByteArray`：`empty`/`push`/`size`/`get!`/`b[i]!`/`set!`/`++`/`extract`/`toList`/`data`/`foldl`/`==`/`toString`，`String.toUTF8`、`String.fromUTF8!`；push 在独占尾端时就地追加（摊销 O(1)）。
@@ -188,11 +198,11 @@
 
 ## 编译速度
 
-- 原生编译器（stage2）编译 fib：约 7 毫秒；编译 lean0 自身：v2.3 约 0.45 秒（v2.2 约 0.5 秒，v2.1 约 0.9～1.8 秒，视机器而定）。
+- 原生编译器（stage2）编译 fib：约 7 毫秒；编译 lean0 自身：v2.8 约 0.20 秒（v2.7 约 0.88 秒，v2.3 约 0.45 秒（v2.2 约 0.5 秒，v2.1 约 0.9～1.8 秒，视机器而定））。
 - 解释执行 lean0（`lean --run lean0.lean ...`）编译 fib：约 2.0 秒，编译 lean0 自身约 17 秒（解释器的开销）。
 - `./bootstrap.sh`（默认）：约 44 秒。解释执行只用于必需的检查（种子、与原生一致性），其余全部用原生 stage2。
 - 基准测量：`tools/bench.sh [N]`（重复 N 次取最佳，v0.4.0 起提供）。
-- 效能门槛（v1.7）：`tools/bench.sh --check` 以预算把关——stage2 编译 fib ≤ 0.10 秒、编译 lean0 ≤ 1.50 秒（可用 `BENCH_MAX_FIB`/`BENCH_MAX_LEAN0` 覆写）；`tools/ci.sh` 会执行。
+- 效能门槛（v1.7）：`tools/bench.sh --check` 以预算把关——stage2 编译 fib ≤ 0.10 秒、编译 lean0 ≤ 0.60 秒（v2.8 起；之前 1.50 秒）（可用 `BENCH_MAX_FIB`/`BENCH_MAX_LEAN0` 覆写）；`tools/ci.sh` 会执行。
 - `FULL=1 ./bootstrap.sh`：额外用真正的 Lean 做即时比对，并更新黄金檔 `tests/expected/`。
 
 ## 記憶體管理（v2.2：保守式 mark-sweep GC）
