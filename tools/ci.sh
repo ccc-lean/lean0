@@ -12,7 +12,7 @@ else
   FULL=1 ./bootstrap.sh
 fi
 
-echo "[ci 2/3] lake0 範例專案（分檔編譯、增量快取、test、依賴、--concat 相容）"
+echo "[ci 2/3] lake0 範例專案（分檔編譯、增量快取、test、依賴、--concat 相容、跨模組 GC）"
 ( cd examples/demo && ../../tools/lake0 build > /dev/null && ./build/demo > /dev/null \
     && ../../tools/lake0 build > /dev/null && ../../tools/lake0 test > /dev/null \
     && ../../tools/lake0 build --concat > /dev/null && ./build/demo > /dev/null )
@@ -21,6 +21,11 @@ echo "  demo：分檔建置、快取、test、--concat 成功"
     && ../../tools/lake0 build --concat > /dev/null && ./build/multi > /dev/null \
     && ../../tools/lake0 test > /dev/null )
 echo "  multi：路徑依賴（../lib）、分檔與 --concat 輸出一致、test 成功"
+( cd examples/gcmulti && ../../tools/lake0 build > /dev/null \
+    && [ "$(./build/gcmulti)" = "$(printf '1776000\n1992')" ] \
+    && [ "$(LEAN0_GC=8192 ./build/gcmulti)" = "$(printf '1776000\n1992')" ] \
+    && [ "$(LEAN0_GC=0 ./build/gcmulti)" = "$(printf '1776000\n1992')" ] )
+echo "  gcmulti：分檔編譯下跨模組物件在高壓 GC（LEAN0_GC=8192）下存活、輸出一致"
 
 echo "[ci 3/3] 效能門檻（stage2 編譯 fib / lean0）"
 tools/bench.sh --check 3

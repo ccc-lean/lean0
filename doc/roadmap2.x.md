@@ -32,7 +32,7 @@ namespace/open 名稱解析、行號診斷、lake0 v0.2（path 依賴、增量�
 |---|---|---|
 | 模組系統 | lake0 串接編譯；重名靠建置期檢查 | 無法分開編譯；編譯時間隨規模線性；olean0 無從落地 |
 | 中間表示 | AST 直接生成 C | 尾遞迴靠 cc -O2；match 逐 arm 比較；最佳化空間受限 |
-| 記憶體 | arena 不回收（RC 兩度延後） | 長跑程式配置量持續成長 |
+| 記憶體 | arena 不回收（RC 兩度延後）→ v2.2 保守式 GC 已解決 | 長跑程式配置量持續成長 |
 | 資料型別 | 無 Array/ByteArray/UInt*/Float | 表達力與語料相容性不足 |
 | FFI | 無 | 無法繫結 C 函式庫；生態封閉 |
 | 型別系統 | 單態推斷 + 單參數型別類 | 無依值型別/universe/kernel；研究目標未啟動 |
@@ -46,7 +46,7 @@ namespace/open 名稱解析、行號診斷、lake0 v0.2（path 依賴、增量�
 |---|---|---|---|---|
 | lean0 v2.0 ✅ | Modules III | 分檔編譯 | 每模組獨立 C + 文字介面 `.i0`；compileP fallback 修復；lake0 分檔建置 | L |
 | lean0 v2.1 ✅ | IR | Typed IR 與降階 | 語句式 IR；自尾遞迴→迴圈；`rt_ap0..3` 特化；無 GNU 語句運算式 | L |
-| lean0 v2.2 | Runtime III | 引用計數 | 長跑 RSS 有界；arena 保留為退路 | L |
+| lean0 v2.2 ✅ | Runtime III | 記憶體回收（改為保守式 GC） | 長跑堆積有界；`LEAN0_GC=0` 退回 arena；型別推斷 O(log n) 替換表 | L |
 | lean0 v2.3 | Data & FFI | Array/UInt*/Float 與 `@[extern]` | 繫結 C 函式；語料與真 Lean 一致 | M |
 | lake0 v0.3 | Packages | git 依賴、manifest、介面重用 | 依賴鎖定；分檔增量建置 | M |
 | lean0 v2.4 | Elab I | universe + metavariable | 依值型別子集 elaborate；`--check` 獨立型別檢查 | XL |
@@ -54,6 +54,8 @@ namespace/open 名稱解析、行號診斷、lake0 v0.2（path 依賴、增量�
 | lake0 v1.0 | Stdlib | 端到端建置 `Init`/`Std` | CI 從零建置成功 | L |
 | lean0 v2.6 | Tactic | 最小 tactic 框架 | `exact`/`rw`/`simp` 子集於語料運作 | XL |
 | lean0 v2.9 | RC | 盤點與凍結 | 覆蓋矩陣更新、文件同步、v2.9.x 凍結 | S |
+
+（v2.2 起「引用計數」改為保守式 GC，理由見 v2.2 節。）
 
 排序理由：分檔編譯（v2.0）解鎖介面檔與 lake0 套件化，且是編譯時間
 規模化的前提，故居首；IR（v2.1）先於 RC（v2.2），因為釋放點的安插
@@ -127,7 +129,44 @@ v2.0 約 18.4s 退化），C 輸出 +13%（IR 展開的暫存與語句），列�
 - 風險：IR 改動觸碰全部 codegen；分兩步（先 IR 直譯到 C 的純降階，
   再逐項最佳化），每步全測試。
 
-### v2.2 — 引用計數（Runtime III）
+### v2.2 — 記憶體回收（Runtime III）【已完成，計畫修正：RC → 保守式 GC】
+
+**計畫修正（記錄）**：原訂引用計數需要在 IR 上做所有權／借用推斷，並在每個
+賦值、match 分支、閉包捕獲處安插 retain/release，牽動全部 codegen；而目前
+物件沒有種類標頭，`Node` 欄位也無型別資訊。改採**保守式 mark-sweep GC**：
+只改 runtime，codegen 幾乎不動（僅字面量與 `main` 入口），一樣達成「長跑
+堆積有界」，且不受閉包環影響（決策點 3 因此消解）。RC 保留為 v2.x 之後、
+IR 具備生命週期資訊時的選項（可做原地更新最佳化）。
+
+**實際交付**：
+- runtime 移出成 `runtime/prelude.c`（唯一來源），`tools/genprelude.py` 生成
+  `lean0.lean` 的 `def prelude`，`bootstrap.sh` 開頭 `--check` 同步。
+- 配置器：大小類別（8 位元組級距至 256、之後至 4096）＋ 64 KiB 對齊區段
+  （每區段單一類別、單一種類），大物件個別 `malloc`；區段雜湊表支援內部指標
+  （含未對齊的字元指標）。`Str` 字元與表頭同塊；字面量 `rt_lit` 以位址快取、
+  指向靜態資料。
+- 回收：根＝C 堆疊（`main` 記下 `__builtin_frame_address(0)`，`setjmp` ＋
+  `__builtin_unwind_init` 溢出暫存器）＋ `rt_root` 靜態槽；顯式標記堆疊；
+  sweep 重建 free list，全空區段回收再利用。門檻 `max(存活量, 32 MiB)`。
+- 分檔編譯：所有 runtime 狀態集中在弱符號 `rt_H`，各模組的 runtime 副本共用
+  同一堆積（lake0 範例驗證）。
+- `LEAN0_GC=0` 關閉回收（arena 退路）、`LEAN0_GC=<位元組>` 固定間隔壓力回收；
+  `LEAN0_MEM` 增加 `gc=`/`live=`/`peak=`。
+- 效能（順帶修復 v2.1 起 CI bench 門檻失敗）：型別替換表 `SubL` 由跨宣告累積
+  的關聯串列改為持久 trie（O(n) → O(log n)）；零參數、非 IO 的常數定義只求值
+  一次（CAF 快取，快取槽登記為 GC 根）。
+
+**結果**：stage2 編譯 lean0 由約 1.8 秒（本機與 CI 皆超過 1.5 秒門檻）降至約
+0.5 秒；累計配置 794 MB → 約 180 MB（字面量不再複製），堆積峰值約 50 MB（原 arena 即為累計量）。
+`tests/io_gc_long.lean` 累計配置約 490 MB、堆積峰值 ≤ 64 MiB（arena 約 500 MB）。
+`LEAN0_GC=0`／`LEAN0_GC=262144` 下編譯 lean0 與不動點逐位元相同；gcc/clang
+-O0～-O3 皆驗證。
+
+**已知限制**：保守式掃描可能讓少量垃圾多活一輪；單執行緒、堆疊向下成長
+（x86_64/arm64 的 Linux/macOS）；ASan 與保守式堆疊掃描不相容（改以
+`LEAN0_GC` 壓力測試與自舉逐位元比對把關）。
+
+<details><summary>原 RC 計畫（保留作參考）</summary>
 
 **目標**：長跑程式 RSS 有界；arena 保留為退路。
 
@@ -142,6 +181,8 @@ v2.0 約 18.4s 退化），C 輸出 +13%（IR 展開的暫存與語句），列�
   一個 job 或本地腳本）。
 - 風險：計數開銷觸碰所有賦值路徑；以 bench 門檻把關，超標則僅對
   heap 物件計數（small int 不計）。
+
+</details>
 
 ### v2.3 — Array/UInt*/Float 與 FFI（Data & FFI）
 
@@ -226,7 +267,7 @@ v2.0 約 18.4s 退化），C 輸出 +13%（IR 展開的暫存與語句），列�
 | 風險 | 影響 | 對策 |
 |---|---|---|
 | IR 改動觸碰全部 codegen | 自舉破壞 | 兩步走（先純降階再最佳化）；黃金檔逐位元保護 |
-| RC 計數開銷超標 | 編譯器自舉變慢 | bench 門檻；僅 heap 物件計數；arena 退路保留 |
+| GC 保守掃描誤留／漏根 | 記憶體偏高或懸空指標 | 內部指標支援；`LEAN0_GC` 壓力測試＋自舉逐位元比對；`LEAN0_GC=0` 退路 |
 | 分檔後直譯器與編譯器語義漂移 | 假陽性 | 黃金檔機制不變；直譯器維持 AST 路徑 |
 | unification 爆炸 | 編譯掛死 | 限 pattern fragment；逾時即拒絕 |
 | Float 顯示格式與真 Lean 不一致 | 語料比對失敗 | 列為已知差異或延後支援（決策點 4） |
@@ -237,7 +278,7 @@ v2.0 約 18.4s 退化），C 輸出 +13%（IR 展開的暫存與語句），列�
 1. v2.0 介面格式：文字 `.i0` 先行；何時升二進位 olean0（lake0 v0.3 視
    增量收益決定）。
 2. v2.1 直譯器是否改走 IR（共用可除重複，但雙路徑互查價值高）。
-3. v2.2 閉包環：接受洩漏（先）vs 弱引用（後）。
+3. ~~v2.2 閉包環：接受洩漏（先）vs 弱引用（後）。~~ 改用追蹤式 GC 後不存在此問題（v2.2）。
 4. v2.3 Float：顯示格式對齊 shortest repr 的成本；UInt 包裝語義確認。
 5. 研究期（v2.4+）是否搬獨立分支/repo（主線凍結於 v2.3）。
 
