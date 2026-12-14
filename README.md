@@ -99,6 +99,17 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v2.3 变更（Array、点记法、do 记法修正）
+
+- `Array`：持久向量实作（`push`/`set!`/`pop` 不破坏旧值）；`#[1, 2, 3]`、`a[i]!`、`a[i]`、`a[i]?`；
+  `for x in arr`；prelude 提供 `map/foldl/foldr/filter/any/all/mapIdx/range/extract` 等（见 `doc/lang.md` §4）。
+- 点记法：`x.f args` 依 `x` 的类型派送到 `T.f`（型别未知时延后决定）；`(e).f` 亦可。
+- `toString` 依类型派送（Nat／String／Bool／使用者定义的 `T.toString`）。
+- do 记法：区块式 `if`／`else if`、循环内提前 `return`、`for _ in`；修正四个原本会静默产生错误程式码的情况
+  （区块结尾 `match`、循环内条件赋值、巢状循环外层 `mut`、`for _`）。
+- 编译 lean0 自身约 0.45 秒（字串字面值改为每个呼叫点快取一次）。
+- 计划：v2.x 余下版本见 `doc/roadmap2.x.md`；产出 `.olean`、衔接 ruolean、走向 Lean 自举与 Mathlib 的长期计划见 `doc/roadmap3.x.md`。
+
 ## 文件與範例
 
 - `doc/lang.md`：子集語言參考（詞法、宣告、運算式、prelude、限制）。
@@ -139,7 +150,7 @@
 
 ## 编译速度
 
-- 原生编译器（stage2）编译 fib：约 7 毫秒；编译 lean0 自身：v2.2 约 0.5 秒（v2.1 约 0.9～1.8 秒，视机器而定）。
+- 原生编译器（stage2）编译 fib：约 7 毫秒；编译 lean0 自身：v2.3 约 0.45 秒（v2.2 约 0.5 秒，v2.1 约 0.9～1.8 秒，视机器而定）。
 - 解释执行 lean0（`lean --run lean0.lean ...`）编译 fib：约 2.0 秒，编译 lean0 自身约 17 秒（解释器的开销）。
 - `./bootstrap.sh`（默认）：约 44 秒。解释执行只用于必需的检查（种子、与原生一致性），其余全部用原生 stage2。
 - 基准测量：`tools/bench.sh [N]`（重复 N 次取最佳，v0.4.0 起提供）。

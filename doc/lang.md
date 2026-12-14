@@ -54,19 +54,26 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
   續呼叫）。
 - do：`do s1; s2 ...`；`let x ← e`（bind）、`let x := e`、
   `let mut x : T := v`（可變）、`x := e`、`for i in [a:b] do ...`（範圍）、
-  `for x in xs do ...`（List）、`while c do ...`、`return e`、
-  `Id.run do ...`（純 do）。
+  `for x in xs do ...`（List 或 Array；`for _ in` 亦可）、`while c do ...`、`return e`、
+  `Id.run do ...`（純 do）；區塊式 `if c then ... else if ... else ...`（可省略 else、
+  分支內可賦值 `mut` 變數或 `return`），迴圈內可提前 `return`（v2.3）。
+- 陣列（v2.3）：`#[a, b]`、`a[i]!`（越界印 PANIC 並回傳預設值）、`a[i]`、`a[i]?`。
+- 點記法（v2.3）：`x.f args` 依 `x` 的型別派送到 `T.f`，接收者放在第一個型別頭為
+  `T` 的參數；structure 欄位投影亦同；`(e).f` 可用。尚不支援鏈 `a.f.g`（v2.5）。
 - 限制：函式呼叫參數須為原子運算式（複雜運算式加括號）；跨行參數建議
   加括號（無完整 offside layout）；插值內不可含未轉義的 `"`/`{`/`}`。
 
 ## 4. prelude 函式庫
 
 - 內建（C runtime）：`natEq strEq strLen strByte strSub natToStr byteStr
-  utf8Str strConcat toString`。`strLen` 為位元組數；`toString` 僅接受
-  `Nat`；`strConcat : List String → String`（v1.7，O(總長) 拼接）。
+  utf8Str strConcat toString`。`strLen` 為位元組數；`toString` 依型別派送
+  （Nat／String／Bool／使用者的 `T.toString`，v2.3）；`strConcat : List String → String`（v1.7，O(總長) 拼接）。
 - List：`length append map foldl foldr filter take drop all any isEmpty
   getD headD sum reverse range rangeR`（`all`/`any` 為 list 在前）。
 - Option：`map isSome isNone getD`。
+- Array（v2.3，持久向量）：`empty mkEmpty push size getD set! modify pop back! back?
+  isEmpty toList foldl foldr map mapIdx filter any all reverse append range
+  replicate findIdx? find? extract take drop`、`List.toArray`。
 - String：`length`（字元數）、`drop`/`take`（字元級）、`push`、
   `startsWith`；v1.6 起增加 `isEmpty endsWith isPrefixOf toList foldl map
   splitOn join intercalate toUpper toLower capitalize`（大小寫轉換僅
@@ -92,7 +99,10 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 | `def`／`partial def`／`mutual`／`where` | 支援 | |
 | `namespace` 名稱解析／`open` | 支援 | 前綴、unqualified 解析（v1.1） |
 | `let`／`have`／`show`／`@f`／`fun` | 支援 | `let rec` 不支援 |
-| `do`（`let mut`、`for`、`while`、`return`、`Id.run`） | 支援 | `let mut` 僅限 do 內 |
+| `do`（`let mut`、`for`、`while`、`return`、`Id.run`） | 支援 | `let mut` 僅限 do 內；區塊 if 與迴圈內 return（v2.3） |
+| `Array`、`#[..]`、`a[i]!`/`a[i]?` | 支援 | v2.3 |
+| 點記法 `x.f` | 部分 | v2.3；鏈 `a.f.g` 待 v2.5 |
+| `UInt*`／`Float`／structure 字面值 `{ x := .. }` | 不支援 | v2.4 |
 | `match`（巢狀、多 scrutinee、串列、Nat 字面量、具名） | 支援 | |
 | `s!"..."` 插值、raw string、`\xHH`/`\uHHHH` 轉義 | 支援 | 插值顯示限 `Nat` |
 | Nat 任意精度 | 支援 | word boxing + bignum（v1.4） |

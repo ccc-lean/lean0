@@ -33,10 +33,10 @@ namespace/open 名稱解析、行號診斷、lake0 v0.2（path 依賴、增量�
 | 模組系統 | lake0 串接編譯；重名靠建置期檢查 | 無法分開編譯；編譯時間隨規模線性；olean0 無從落地 |
 | 中間表示 | AST 直接生成 C | 尾遞迴靠 cc -O2；match 逐 arm 比較；最佳化空間受限 |
 | 記憶體 | arena 不回收（RC 兩度延後）→ v2.2 保守式 GC 已解決 | 長跑程式配置量持續成長 |
-| 資料型別 | 無 Array/ByteArray/UInt*/Float | 表達力與語料相容性不足 |
+| 資料型別 | ~~無 Array~~ → v2.3 持久向量 Array；仍缺 ByteArray/UInt*/Float | 表達力與語料相容性不足 |
 | FFI | 無 | 無法繫結 C 函式庫；生態封閉 |
 | 型別系統 | 單態推斷 + 單參數型別類 | 無依值型別/universe/kernel；研究目標未啟動 |
-| 正確性債 | compileP 對 structure scrutinee 混用 pattern 缺 fallback | 靜默垃圾值（lean0 自身規避中，v1.3 發現） |
+| 正確性債 | compileP fallback（v2.0 已修）；**剖析失敗時常靜默產生錯誤程式碼**（v2.3 修掉 do 區塊結尾 match、迴圈內條件賦值、巢狀迴圈外層變數三例） | 靜默錯誤結果；v2.5 改為一律報錯 |
 
 ---
 
@@ -47,22 +47,26 @@ namespace/open 名稱解析、行號診斷、lake0 v0.2（path 依賴、增量�
 | lean0 v2.0 ✅ | Modules III | 分檔編譯 | 每模組獨立 C + 文字介面 `.i0`；compileP fallback 修復；lake0 分檔建置 | L |
 | lean0 v2.1 ✅ | IR | Typed IR 與降階 | 語句式 IR；自尾遞迴→迴圈；`rt_ap0..3` 特化；無 GNU 語句運算式 | L |
 | lean0 v2.2 ✅ | Runtime III | 記憶體回收（改為保守式 GC） | 長跑堆積有界；`LEAN0_GC=0` 退回 arena；型別推斷 O(log n) 替換表 | L |
-| lean0 v2.3 | Data & FFI | Array/UInt*/Float 與 `@[extern]` | 繫結 C 函式；語料與真 Lean 一致 | M |
+| lean0 v2.3 ✅ | Data I | Array 與點記法 | 持久向量 `Array`、`a[i]!`/`a[i]?`、`#[..]`；`x.f` 依型別派送；do 區塊 if／提前 return 修正 | M |
+| lean0 v2.4 | Data II | 數值型別與型別導向派送 | `UInt8/16/32/64`、`Float`；數字字面值多型；`++`/`==`/`toString` 依型別派送；structure 字面值 `{ x := .. }` | M |
+| lean0 v2.5 | FFI & Diag | `@[extern]` 與診斷 | 繫結 C 函式；點記法鏈 `a.f.g`；剖析失敗一律報錯（消除靜默錯誤碼） | M |
 | lake0 v0.3 | Packages | git 依賴、manifest、介面重用 | 依賴鎖定；分檔增量建置 | M |
-| lean0 v2.4 | Elab I | universe + metavariable | 依值型別子集 elaborate；`--check` 獨立型別檢查 | XL |
-| lean0 v2.5 | Kernel | 可信 kernel 與 `Init` 語料 | 非 tactic 宣告過檢；假證明全拒 | XL |
-| lake0 v1.0 | Stdlib | 端到端建置 `Init`/`Std` | CI 從零建置成功 | L |
-| lean0 v2.6 | Tactic | 最小 tactic 框架 | `exact`/`rw`/`simp` 子集於語料運作 | XL |
+| lean0 v2.6 | Speed | 編譯器效能 | 符號表改雜湊／trie；if 複製改 join point；自舉時間再減半 | M |
 | lean0 v2.9 | RC | 盤點與凍結 | 覆蓋矩陣更新、文件同步、v2.9.x 凍結 | S |
+| lean0 v3.x | Lean-compat | 輸出 `.olean`、銜接 ruolean、走向 Lean 自舉與 Mathlib | 見 `doc/roadmap3.x.md` | XXL |
 
-（v2.2 起「引用計數」改為保守式 GC，理由見 v2.2 節。）
+（v2.2 起「引用計數」改為保守式 GC，理由見 v2.2 節。v2.3 起計畫修正：
+原 v2.4–v2.6 的研究項目（universe/metavariable、kernel、tactic）併入 v3.x，
+因為使用者的長期目標是讓 lean0 產出真 Lean 能讀的 `.olean`，研究期必須直接
+對齊 Lean 4 的 `Expr`／kernel 而不是自建一套；v2.x 剩下的版本專注在
+「讓 lean0 能編譯更多真實 Lean 程式碼」與編譯器效能。）
 
 排序理由：分檔編譯（v2.0）解鎖介面檔與 lake0 套件化，且是編譯時間
 規模化的前提，故居首；IR（v2.1）先於 RC（v2.2），因為釋放點的安插
 需要 IR 的生命週期資訊，物件模型一次定好避免二次翻修；資料型別與
-FFI（v2.3）依賴 IR 的表示層；研究期（v2.4–v2.6）不依賴 C runtime 的
-演進，但需要穩定的地基與語料，置於工程期之後。lake0 v0.3 與
-lean0 v2.1–v2.3 可並行。
+FFI（v2.3–v2.5）依賴 IR 的表示層；v2.6 的效能工作放在語言面補齊之後，
+避免最佳化被新語法打掉。研究級工作（依值型別、kernel、tactic、`.olean`）
+全部移到 v3.x。lake0 v0.3 與 lean0 v2.4–v2.6 可並行。
 
 ---
 
@@ -184,20 +188,60 @@ IR 具備生命週期資訊時的選項（可做原地更新最佳化）。
 
 </details>
 
-### v2.3 — Array/UInt*/Float 與 FFI（Data & FFI）
+### v2.3 — Array 與點記法（Data I）【已完成】
 
-**目標**：補齊常用資料型別，打開 C 生態。
+**交付**
 
-- runtime：`Array`（動態陣列，push 攤銷 O(1)）、`ByteArray`、
-  `UInt8/32/64`（wrapping 語義與真 Lean 一致）、`Float`（IEEE 754）。
-- `@[extern "c_name"]`：宣告直接呼叫 C 函式；參數/回傳型別對應表
-  （Nat→int63/bignum 規則須明確文件化）。
-- 語料：新函式與真 Lean `#eval` 逐位元比對；Float 列印格式若與真
-  Lean（shortest repr）對齊成本過高，先支援讀寫與運算、顯示列為
-  已知差異（決策點 4）。
-- 驗收：`tests/array_float.lean` 等新語料全綠；FFI 範例（繫結
-  `strlen`/`getenv`）可建置執行；負面測試（extern 簽章不符）被拒。
-- 風險：Float 語義邊角（NaN/−0/格式化）；先窄後寬。
+- runtime：`Array` 以持久向量（32 路 trie + tail，同 Clojure）實作，
+  `push`/`set!`/`pop` 為 O(log₃₂ n) 且不破壞舊值；越界 `a[i]!` 印
+  `PANIC: index out of bounds` 後回傳預設值，與真 Lean 編譯後行為一致。
+- 語法：`#[a, b, c]`、`a[i]!`、`a[i]`、`a[i]?`、`(e).f`；識別字可含
+  `!`／`?`（`set!`、`findIdx?`）。
+- prelude：`Array.empty/mkEmpty/push/size/getD/set!/modify/pop/back!/back?/
+  isEmpty/toList/foldl/foldr/map/mapIdx/filter/any/all/reverse/append/
+  range/replicate/findIdx?/find?/extract/take/drop`、`List.toArray`；
+  `for x in arr` 直接走訪陣列。
+- 點記法（原排在 v2.5，提前做）：`x.f args` 依 `x` 的型別派送到
+  `T.f`，接收者放在第一個型別頭為 `T` 的參數（與 Lean 相同）；型別
+  未知時延後到約束解完再決定；structure 投影也走同一路徑。
+- `toString` 依型別派送（Nat／String／Bool／使用者型別）。
+- 迴圈 helper 與母函式一起做型別推斷（loop group inference），
+  去掉 helper 參數必須能單獨推出型別的限制。
+- do 記法修正（四個既有的靜默錯誤）：區塊結尾 `match`、迴圈內
+  `if` 條件賦值、巢狀迴圈攜帶外層 `mut`、`for _ in`；新增區塊式
+  `if`／`else if` 與迴圈內提前 `return`（`DoR` 內部型別）。
+- 效能：字串字面值改為每個呼叫點快取一次（`RT_LIT`），自舉編譯
+  lean0 從約 0.56s 降到約 0.45s。
+- 驗收：`tests/io_array`、`io_field`、`io_do_mut` 與真 Lean 逐位元一致；
+  `unit/neg` 新增 4 項（陣列無此方法、元素型別混用、元素型別不符、
+  非 `mut` 變數在 if 中賦值），真 Lean 同樣拒絕。
+
+**計畫修正**：UInt*/Float 移到 v2.4，`@[extern]` 移到 v2.5，ByteArray
+隨 v2.5 FFI 一起做（主要用途是 IO 與 C 介接）。
+
+### v2.4 — 數值型別與型別導向派送（Data II）
+
+**目標**：讓常見的數值程式碼直接能編。
+
+- runtime：`UInt8/16/32/64`（wrapping 語義與真 Lean 一致，unboxed 小值）、
+  `Float`（IEEE 754，boxed double）；`toFloat`、`toUInt64`、`Float.toString`
+  （shortest repr，對齊真 Lean 輸出）。
+- 型別導向派送：`+ - * / % < ==` 依運算元型別選 runtime 函式；數字字面值
+  依期望型別決定（`(3 : UInt8)`、`x + 1` 中的 `1`）。
+- `++`、`==`、`toString` 對 List／Array／Option 派送；`deriving Repr` 先不做。
+- structure 字面值 `{ x := 1, y := 2 }` 與 `{ p with x := 3 }`。
+- 驗收：`tests/io_num.lean`（溢位、除以零、Float 運算與列印）與真 Lean
+  逐位元一致；負面測試：UInt8 與 Nat 混用、字面值超出範圍。
+
+### v2.5 — `@[extern]` FFI 與診斷（FFI & Diag）
+
+- `@[extern "c_name"]`：宣告直接呼叫 C 函式；參數／回傳對應表（Nat→
+  int63/bignum、String→`{n,p}`、UInt*→原生整數）文件化；`ByteArray`。
+- 點記法鏈 `a.f.g`、`a.1`、`xs.map (·.f)`。
+- **剖析失敗一律報錯**：目前剖析器遇到不認得的語法時常回傳空節點，
+  導致靜默產生錯誤程式碼；改為帶行號的錯誤，並以負面測試鎖住。
+- 驗收：FFI 範例（`strlen`/`getenv`）可建置執行；extern 簽章不符被拒；
+  一組「不支援語法」負面測試全部報錯而不是產生程式碼。
 
 ### lake0 v0.3 — git 依賴、manifest 與介面重用
 
@@ -208,43 +252,13 @@ IR 具備生命週期資訊時的選項（可做原地更新最佳化）。
 - 驗收：示範套件（含 git 依賴）從零建置；修改單一模組僅重建受影響
   產物；`lake0 test` 行為不變。
 
-### v2.4 — Elab I：universe 與 metavariable（研究期開始）
+### v2.6 — 編譯器效能（Speed）
 
-**目標**：從「型別用來跳過與單態推斷」進到真正的依值型別檢查地基。
-
-- 型別層引入 `Sort u`；universe 推斷與檢查為獨立 pass，不觸碰 codegen。
-- metavariable 與簡單 pattern unification（一階為限）；依賴類型
-  （`Vec n`、`Id a` 風格）可表達。
-- 新 CLI `--check`：僅型別檢查不生成 C（kernel 前身，可獨立執行）。
-- 研究旗標 `--elab`：elaboration pass 預設關閉，主線路徑零影響。
-- 驗收：依值型別小語料 `#check` 結果與真 Lean 一致；`unit/neg` 補
-  universe 違規、依值型別錯誤、instance 找不到等負面測試。
-- 風險：unification 爆炸半徑；只接受 pattern fragment，錯誤即拒絕。
-
-### v2.5 — Kernel 與 `Init` 語料
-
-**目標**：可信的獨立型別檢查器。
-
-- de Bruijn 表示、whnf、β/δ/ι/ζ 規約；kernel 與編譯器共用 AST 但
-  獨立於 C 生成與 runtime。
-- `Init` 非 tactic 宣告抽樣過檢（`Nat`/`List`/`Option`/`String` 層）。
-- 驗收：構造的假證明（`False` 居住者）全部被拒；語料過檢清單入
-  `doc/`；kernel 拒絕案例入 `unit/neg`。
-
-### lake0 v1.0 — 端到端 `Init` 建置
-
-- CI 從零（無快取）建置 `Init`/`Std` 非 tactic 部分；建置圖與並行度
-  （先序列化）；失敗重試與日誌。
-- 驗收：GitHub Actions 從零建置成功且時間有預算。
-
-### v2.6 — 最小 tactic 框架
-
-**目標**：證明互動的最小子集（研究級，旗標保護）。
-
-- 目標/證明狀態、`exact`、`apply`、`rw`、`simp`（用 kernel 驗證結果）；
-  組合子 `constructor`/`intro`/`refl`。
-- 驗收：`Init` 語料中的簡單引理（`Nat.add_comm` 量級）可證；假證明
-  被 kernel 拒絕。
+- 全域符號表（DL 線性搜尋）改雜湊或 trie；型別推斷的環境查找同步改。
+- do 區塊 if 分支「複製其餘程式碼」改為 join point（產生一個區域
+  helper），避免程式碼量指數成長。
+- 目標：自舉編譯 lean0 再減半（約 0.45s → 0.25s 以下），並把 bench
+  門檻收緊。
 
 ### v2.9 — RC：盤點與凍結
 
@@ -280,11 +294,10 @@ IR 具備生命週期資訊時的選項（可做原地更新最佳化）。
 2. v2.1 直譯器是否改走 IR（共用可除重複，但雙路徑互查價值高）。
 3. ~~v2.2 閉包環：接受洩漏（先）vs 弱引用（後）。~~ 改用追蹤式 GC 後不存在此問題（v2.2）。
 4. v2.3 Float：顯示格式對齊 shortest repr 的成本；UInt 包裝語義確認。
-5. 研究期（v2.4+）是否搬獨立分支/repo（主線凍結於 v2.3）。
+5. ~~研究期（v2.4+）是否搬獨立分支/repo~~ 研究項目併入 v3.x，直接對齊 Lean 4 的 `Expr`／kernel／`.olean`（v2.3 決定）。
 
 ## 7. 非目標（v2.x 範圍外）
 
 - 與真 Lean 位元級 ABI 相容；完整 `lake`/`Lake` 功能面。
 - 多執行緒、`Task` 語意；Windows 原生支援。
-- 完整 tactic/巨集體系（`elab`、`macro_rules`、自訂 conbinator 僅願景）。
-- 完整 `Init` 含 tactic 部分的建置（lake0 v1.0 以非 tactic 為限）。
+- 依值型別、kernel、tactic、巨集、`.olean`：移到 v3.x（`doc/roadmap3.x.md`）。

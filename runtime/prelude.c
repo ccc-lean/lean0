@@ -152,6 +152,8 @@ static V rt_lit(const char *p, long n) {
   s = (Str*)malloc(sizeof(Str)); s->n = n; s->p = p; H->lits[h].k = p; H->lits[h].s = s; H->nlits++;
   return (V)s;
 }
+/* 每個字串字面值出現處各有一格靜態快取：只有第一次求值查雜湊表 */
+#define RT_LIT(p, n) ({ static V rt_lc_ = 0; rt_lc_ ? rt_lc_ : (rt_lc_ = rt_lit(p, n)); })
 static V rt_node(long tag, long n, V *f) { Node *x = (Node*)rt_allocK(sizeof(Node) + n * sizeof(V), 0); long i; x->tag = tag; for (i = 0; i < n; i++) x->f[i] = f[i]; return (V)x; }
 static int rt_isS(V v) { return (v & 1) != 0 || v == 0; }
 static long long rt_getS(V v) { return v == 0 ? 0 : ((long long)v) >> 1; }
@@ -201,3 +203,50 @@ static V rt_readfileV(V path) { return rt_readfile(rt_s(path)->p); }
 static V rt_print(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stdout); return 0; }
 static V rt_byteStr(V b) { char c = (char)rt_getS(b); return rt_mk(&c, 1); }
 static V rt_utf8Str(V n) { long long x = rt_getS(n); char q[4]; long k = 0; if (x < 0x80) q[k++] = (char)x; else if (x < 0x800) { q[k++] = (char)(0xC0 | (x >> 6)); q[k++] = (char)(0x80 | (x & 0x3F)); } else if (x < 0x10000) { q[k++] = (char)(0xE0 | (x >> 12)); q[k++] = (char)(0x80 | ((x >> 6) & 0x3F)); q[k++] = (char)(0x80 | (x & 0x3F)); } else { q[k++] = (char)(0xF0 | (x >> 18)); q[k++] = (char)(0x80 | ((x >> 12) & 0x3F)); q[k++] = (char)(0x80 | ((x >> 6) & 0x3F)); q[k++] = (char)(0x80 | (x & 0x3F)); } return rt_mk(q, k); }
+/* ---- v2.3 Array：持久向量（32 叉 trie + tail），全部操作非破壞性 ---- */
+#define RT_ARR 1000000009L
+#define RT_AN 1000000010L
+typedef struct { long tag; long cnt; long shift; Node *root; Node *tail; } RtArr;
+static Node *rt_anew(long n) { Node *x = (Node*)rt_allocK(sizeof(Node) + n * sizeof(V), 0); long i; x->tag = RT_AN; for (i = 0; i < n; i++) x->f[i] = 0; return x; }
+static Node *rt_acopy(Node *s, long n, long m) { Node *x = rt_anew(m); long i; for (i = 0; i < n && i < m; i++) x->f[i] = s->f[i]; return x; }
+static V rt_amk(long cnt, long shift, Node *root, Node *tail) { RtArr *a = (RtArr*)rt_allocK(sizeof(RtArr), 0); a->tag = RT_ARR; a->cnt = cnt; a->shift = shift; a->root = root; a->tail = tail; return (V)a; }
+static long rt_atoff(long cnt) { return cnt < 32 ? 0 : ((cnt - 1) >> 5) << 5; }
+static long rt_idx(V i) { if (i == 0) return 0; if (i & 1) return (long)(i >> 1); return -1; }
+static V rt_arrEmpty(void) { return rt_amk(0, 5, rt_anew(32), rt_anew(0)); }
+static V rt_arrSize(V v) { return rt_small(((RtArr*)v)->cnt); }
+static Node *rt_aleaf(RtArr *a, long i) { Node *n; long lv; if (i >= rt_atoff(a->cnt)) return a->tail; n = a->root; for (lv = a->shift; lv > 0; lv -= 5) n = (Node*)n->f[(i >> lv) & 31]; return n; }
+static V rt_arrPanic(void) { fputs("PANIC: index out of bounds", stderr); fputc(10, stderr); return 0; }
+static V rt_arrGet(V v, V iv) { RtArr *a = (RtArr*)v; long i = rt_idx(iv); if (i < 0 || i >= a->cnt) return rt_arrPanic(); return rt_aleaf(a, i)->f[i & 31]; }
+static Node *rt_anewpath(long lv, Node *n) { Node *r; if (lv == 0) return n; r = rt_anew(32); r->f[0] = (V)rt_anewpath(lv - 5, n); return r; }
+static Node *rt_apushtail(long cnt, long lv, Node *p, Node *t) { long sub = ((cnt - 1) >> lv) & 31; Node *r = rt_acopy(p, 32, 32); if (lv == 5) r->f[sub] = (V)t; else { Node *c = (Node*)p->f[sub]; r->f[sub] = (V)(c ? rt_apushtail(cnt, lv - 5, c, t) : rt_anewpath(lv - 5, t)); } return r; }
+static V rt_arrPush(V v, V x) {
+  RtArr *a = (RtArr*)v; long cnt = a->cnt, tl = cnt - rt_atoff(cnt); Node *nt, *nr; long sh = a->shift;
+  if (tl < 32) { nt = rt_acopy(a->tail, tl, tl + 1); nt->f[tl] = x; return rt_amk(cnt + 1, sh, a->root, nt); }
+  if ((cnt >> 5) > (1L << sh)) { nr = rt_anew(32); nr->f[0] = (V)a->root; nr->f[1] = (V)rt_anewpath(sh, a->tail); sh += 5; }
+  else nr = rt_apushtail(cnt, sh, a->root, a->tail);
+  nt = rt_anew(1); nt->f[0] = x; return rt_amk(cnt + 1, sh, nr, nt);
+}
+static Node *rt_aassoc(long lv, Node *n, long i, V x) { Node *r = rt_acopy(n, 32, 32); if (lv == 0) r->f[i & 31] = x; else { long sub = (i >> lv) & 31; r->f[sub] = (V)rt_aassoc(lv - 5, (Node*)n->f[sub], i, x); } return r; }
+static V rt_arrSet(V v, V iv, V x) {
+  RtArr *a = (RtArr*)v; long i = rt_idx(iv), off = rt_atoff(a->cnt);
+  if (i < 0 || i >= a->cnt) { rt_arrPanic(); return v; }
+  if (i >= off) { Node *nt = rt_acopy(a->tail, a->cnt - off, a->cnt - off); nt->f[i - off] = x; return rt_amk(a->cnt, a->shift, a->root, nt); }
+  return rt_amk(a->cnt, a->shift, rt_aassoc(a->shift, a->root, i, x), a->tail);
+}
+static Node *rt_apoptail(long cnt, long lv, Node *n) {
+  long sub = ((cnt - 2) >> lv) & 31; Node *r;
+  if (lv > 5) { Node *c = rt_apoptail(cnt, lv - 5, (Node*)n->f[sub]); if (!c && sub == 0) return 0; r = rt_acopy(n, 32, 32); r->f[sub] = (V)c; return r; }
+  if (sub == 0) return 0;
+  r = rt_acopy(n, 32, 32); r->f[sub] = 0; return r;
+}
+static V rt_arrPop(V v) {
+  RtArr *a = (RtArr*)v; long cnt = a->cnt, off = rt_atoff(cnt), sh = a->shift; Node *nt, *nr;
+  if (cnt == 0) return v;
+  if (cnt == 1) return rt_arrEmpty();
+  if (cnt - off > 1) { nt = rt_acopy(a->tail, cnt - off - 1, cnt - off - 1); return rt_amk(cnt - 1, sh, a->root, nt); }
+  nt = rt_aleaf(a, cnt - 2); nr = rt_apoptail(cnt, sh, a->root); if (!nr) nr = rt_anew(32);
+  if (sh > 5 && nr->f[1] == 0) { nr = (Node*)nr->f[0]; sh -= 5; }
+  return rt_amk(cnt - 1, sh, nr, nt);
+}
+static V rt_arrToList(V v) { RtArr *a = (RtArr*)v; long i; V r = rt_node(0, 0, 0); for (i = a->cnt - 1; i >= 0; i--) { V f[2]; f[0] = rt_aleaf(a, i)->f[i & 31]; f[1] = r; r = rt_node(1, 2, f); } return r; }
+static V rt_forInL(V v) { if (v && !(v & 1) && ((Node*)v)->tag == RT_ARR) return rt_arrToList(v); return v; }
