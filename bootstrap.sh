@@ -18,6 +18,11 @@ CC=${CC:-cc}
 FULL=${FULL:-0}
 mkdir -p build tests/expected
 
+if command -v python3 > /dev/null; then
+  echo "[-] runtime/prelude.c 與 lean0.lean 的 prelude 必須同步"
+  python3 tools/genprelude.py --check
+fi
+
 echo "[0] 解释执行 lean0 编译 lean0 自身（种子）-> build/stage1.c"
 $LEAN --run lean0.lean lean0.lean > build/stage1.c
 $CC -O2 -w build/stage1.c -o build/stage1
@@ -39,13 +44,25 @@ $CC -w build/fib_lean.c -o build/fib
 RESULT=$(./build/fib)
 [ "$RESULT" = "6765" ] || { echo "fib 结果错误: $RESULT"; exit 1; }
 
-echo "[3b] LEAN0_MEM：記憶體統計（arena）"
+echo "[3b] LEAN0_MEM：記憶體統計（GC）"
 LEAN0_MEM=1 ./build/stage2 fib.lean > /dev/null 2> build/mem_fib.txt
 grep -q '\[lean0-mem\] total=' build/mem_fib.txt || { echo "fib 未輸出記憶體統計"; exit 1; }
 LEAN0_MEM=1 ./build/stage2 lean0.lean > /dev/null 2> build/mem_lean0.txt
 grep -q '\[lean0-mem\] total=' build/mem_lean0.txt || { echo "編譯 lean0 未輸出記憶體統計"; exit 1; }
 echo "  fib: $(cat build/mem_fib.txt)"
 echo "  lean0: $(cat build/mem_lean0.txt)"
+
+echo "[3c] GC（v2.2）：關閉回收／高壓回收下編譯 lean0 的輸出必須與不動點逐位元相同"
+LEAN0_GC=0 ./build/stage2 lean0.lean > build/stage3_nogc.c
+cmp build/stage3.c build/stage3_nogc.c
+LEAN0_GC=262144 ./build/stage2 lean0.lean > build/stage3_gcstress.c
+cmp build/stage3.c build/stage3_gcstress.c
+./build/stage2 tests/io_gc_long.lean > build/gc_long.c
+$CC -O2 -w build/gc_long.c -o build/gc_long
+LEAN0_MEM=1 ./build/gc_long > /dev/null 2> build/mem_gc_long.txt
+PEAK=$(sed -E 's/.*peak=([0-9]+).*/\1/' build/mem_gc_long.txt)
+[ "$PEAK" -le 67108864 ] || { echo "io_gc_long 記憶體峰值超過 64MB：$(cat build/mem_gc_long.txt)"; exit 1; }
+echo "  io_gc_long: $(cat build/mem_gc_long.txt)"
 
 echo "[4] 用户指定的两种命令形式输出必须一致（解释执行）"
 $LEAN --run lean0.lean lean0.lean fib.lean > build/fibX.c
@@ -60,7 +77,7 @@ for t in tests/*.lean; do
   name=$(basename "$t" .lean)
   case "$name" in io_*) continue;; esac
   ./build/stage2 "$t" > build/t_$name.c
-  $CC -w build/t_$name.c -o build/t_$name
+  $CC -w build/t_$name.c -o build/t_$name -lm
   OUT=$(./build/t_$name)
   if [ "$FULL" = "1" ]; then
     # 真正的 Lean 要求 main 的类型是 IO，所以参考版本把 main 改名为 entry 再 #eval
@@ -78,7 +95,7 @@ echo "[5b] tests/io_*.lean：完整输出与黄金檔比较"
 for t in tests/io_*.lean; do
   name=$(basename "$t" .lean)
   ./build/stage2 "$t" > build/t_$name.c
-  $CC -w build/t_$name.c -o build/t_$name
+  $CC -w build/t_$name.c -o build/t_$name -lm
   OUT=$(./build/t_$name)
   if [ "$FULL" = "1" ]; then
     REF=$($LEAN --run "$t")

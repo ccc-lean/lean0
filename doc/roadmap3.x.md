@@ -1,0 +1,67 @@
+# lean0 v3.x 以後：長期計畫（走向 Lean 自舉與 Mathlib）
+
+> 寫於 v2.3（2026-12-14）。使用者的長期目標：一版一版做，直到 lean0
+> 能跑完整的 Lean 系統自舉、能跑 Mathlib，速度和 Lean 接近或更快；
+> 最好能輸出 `.olean`，再用 [ruolean](https://github.com/ccc-lean/ruolean)
+> 執行 Lean 自舉與 Mathlib 的 olean。本文件把這個目標拆成可驗收的版本。
+> 計畫會隨實作修正，修正記錄在文末。
+
+## 0. 誠實的規模估計
+
+- 真 Lean 4 的編譯器＋elaborator＋kernel 約 30 萬行 Lean 與 C++；
+  `Init`/`Std`/`Lean` 依賴完整依值型別、巨集、型別類合成、tactic。
+  Mathlib 約 200 萬行，幾乎每個檔都用 tactic 與 `simp`。
+- lean0 目前是約 6k 行、HM 型別推斷、輸出 C 的子集編譯器。兩者差距
+  不是「再補幾個語法」，而是要重做前端的核心：依值型別的 `Expr`、
+  統一化（unification）、型別類合成、巨集展開、tactic 框架。
+- 因此 v3.x 的策略是**借力**：ruolean 已能讀寫真 Lean 的 `.olean`、
+  JIT 執行其中的 IR，並能用 JIT 執行真 Lean 的前端。lean0 先做到
+  「產出 ruolean 與真 Lean 能吃的 `.olean`」，再逐步把前端換成自己的。
+
+## 1. 兩條路線與選擇
+
+| 路線 | 做法 | 優點 | 缺點 |
+|---|---|---|---|
+| A. 自建前端 | lean0 自己實作 Lean 4 elaborator／kernel，產出 olean | 完全自主；速度可自行最佳化 | 工作量極大（數年級） |
+| B. 混合 | lean0 先產出相容 olean（IR＋kernel `Expr`），能 `import` 真 Lean 的 olean；前端逐步取代 | 每一步都能和真生態互通、可驗收 | 必須逐位元對齊 Lean 的資料格式 |
+
+採用 **B**：每一版都有「真 Lean 或 ruolean 能讀」的可驗收產出。
+
+## 2. 版本總覽
+
+| 版本 | 主題 | 關鍵交付 | 驗收 |
+|---|---|---|---|
+| v3.0 | olean 寫出器 | 以 Lean 4.36 compacted region 格式寫出 `.olean`（檔頭、物件圖、`Name`、`ModuleData`） | `ruolean inspect` 與真 Lean 的 `#eval` 讀回內容一致 |
+| v3.1 | λRC IR 輸出 | lean0 的 typed IR 降到 Lean 的 `IR.Decl`（`FnBody`/`Expr`/`IRType`），寫進 olean 的 IR 擴充 | `ruolean run X.olean main` 輸出與 lean0 原生執行逐位元一致；lean0 自舉產物可在 ruolean 上跑 |
+| v3.2 | kernel `Expr` | 為每個宣告產生 kernel 層 `Expr`／`ConstantInfo`（先限 inductive、def、structure） | 真 Lean `import` lean0 產出的 olean 並 `#check`／`#eval` 成功；kernel 重新檢查通過 |
+| v3.3 | 讀真 `Init` | lean0 讀真 Lean 的 `Init` olean（名稱、型別、IR），用真 `Nat`/`List`/`String`/`Array` 取代自帶 prelude | lean0 程式 `import Init` 後編譯，連結真 Lean 的 runtime（或在 ruolean 執行） |
+| v3.4 | Elab I | 依值型別 `Expr`、universe、metavariable、一階 pattern unification；`--check` | 依值型別小語料 `#check` 結果與真 Lean 一致 |
+| v3.5 | Elab II | 型別類合成（tabled resolution）、隱式參數、coercion、`do` 記法完整版 | `Init` 中非 tactic 檔案可由 lean0 elaborate 並產出 olean，真 Lean kernel 接受 |
+| v3.6 | 巨集與語法擴充 | `syntax`／`macro_rules`／`notation`、可擴充 parser（Pratt＋token table） | `Init/Prelude.lean`、`Init/Core.lean` 剖析與展開結果與真 Lean 一致 |
+| v3.7 | Tactic I | `intro`/`exact`/`apply`/`rfl`/`rw`/`cases`/`induction`，證明由 kernel 驗證 | `Init` 中簡單引理（`Nat.add_comm` 量級）可證 |
+| v3.8 | Tactic II | `simp`（含 simp set、`@[simp]` 屬性）、`omega`、`decide` | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用） |
+| v3.9 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
+| v4.x | Mathlib | 補齊 Mathlib 用到的 tactic 與 elaborator 功能；平行建置 | Mathlib 全部建置；時間與真 Lean 比較 |
+
+## 3. 速度目標
+
+- v3.1 起每版記錄三個數字：lean0 自舉時間、`ruolean run` 執行 lean0 產物的
+  時間、與真 Lean 編譯同一份程式的時間。
+- v3.5 起 elaboration 速度與真 Lean 比較（同一檔案、同一台機器）；目標是
+  v3.9 時在 `Init` 建置上不慢於真 Lean 的 1.5 倍，v4.x 追平或更快。
+- 加速手段：平行 elaborate（每個宣告獨立）、olean 以 mmap 載入、符號表
+  雜湊化（v2.8 進行）、ruolean 的 JIT 機器碼快取。
+
+## 4. 相依與風險
+
+| 風險 | 對策 |
+|---|---|
+| olean 格式隨 Lean 版本變動 | 固定在 Lean 4.36.0（與 ruolean 共同支援的版本），版本號寫進檔頭並在讀取時檢查 |
+| kernel `Expr` 雜湊、`Name` 雜湊需與 Lean 逐位元一致 | 沿用 ruolean 已驗證的雜湊實作（`hash.rs`）當參考；差分測試 |
+| 依值型別 elaborator 工作量 | 每版只做能被真 Lean 驗收的子集；以真 Lean 的 `Init` 原始碼當語料 |
+| 速度目標 | 每版量測；必要時把熱點（unifier、whnf）寫成 C runtime 原語 |
+
+## 5. 修正紀錄
+
+- 2026-12-14（v2.3）：建立本文件；原 roadmap2.x 的 v2.4 Elab、v2.5 Kernel、
+  v2.6 Tactic、lake0 v1.0 併入 v3.4–v3.8。

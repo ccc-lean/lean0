@@ -6,7 +6,7 @@
 #
 # 門檻可由環境變數覆寫：
 #   BENCH_MAX_FIB    stage2 編譯 fib 的上限秒數（預設 0.10）
-#   BENCH_MAX_LEAN0  stage2 編譯 lean0 自身的上限秒數（預設 1.50）
+#   BENCH_MAX_LEAN0  stage2 編譯 lean0 自身的上限秒數（預設 0.60，v2.8 起）
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -37,7 +37,7 @@ bench() { # bench <label> <cmd...>
 if [ "$MODE" = "--check" ]; then
   echo "[bench] --check：重複 $N 次，取最佳，比對門檻"
   MAX_FIB="${BENCH_MAX_FIB:-0.10}"
-  MAX_LEAN0="${BENCH_MAX_LEAN0:-1.50}"
+  MAX_LEAN0="${BENCH_MAX_LEAN0:-0.60}"
   fail=0
   bench "stage2（原生）編譯 fib" ./build/stage2 tests/fib.lean
   python3 -c "import sys; sys.exit(0 if float('$BEST') <= float('$MAX_FIB') else 1)" \

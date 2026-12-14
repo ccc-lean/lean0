@@ -1,14 +1,21 @@
 #!/bin/bash
-# lake0 v0.2 —— lean0 專案建置工具（v2.0：分檔編譯；--concat 保留舊串接路徑）
+# lake0 v0.3 —— lean0 專案建置工具（v2.0：分檔編譯；--concat 保留舊串接路徑）
 # 用法：
 #   lake0 new <name>   建立 lakefile.toml、src/ 與 tests/ 骨架
 #   lake0 build [--concat]  分檔編譯（預設；--concat 走舊單檔串接）→ build/<name>
 #   lake0 run          build 後執行
 #   lake0 test [--concat]   編譯並執行 tests/*.lean，比對 tests/expected/*.out
+#   lake0 update [名稱]  重新解析 git 依賴（忽略鎖定，取 rev 最新的 commit），改寫 lake-manifest.json
+#   lake0 deps         列出解析後的依賴（名稱、類型、目錄、commit）
 #   lake0 clean        清除 build/
 #
 # lakefile.toml 欄位：name、src（原始碼目錄，預設 src）、main（主檔，預設 Main.lean）、
 #                    deps（相依專案目錄清單，例如 deps = ["../lib"]，可略）
+#                    csrc（v2.7：@[extern] 用的 C 原始檔清單，例如 csrc = ["c/ffi.c"]，可略）
+#                    [[require]]（v2.9，與 Lake 相同寫法）：name ＋ path = "../lib"，
+#                      或 name ＋ git = "<url>" ＋ rev = "<分支/標籤/commit>"（可略，預設遠端 HEAD）＋ subDir（可略）
+# git 依賴下載到 .lake/packages/<name>，實際 commit 鎖在 lake-manifest.json（Lake 的 manifest 格式）；
+# 之後的 build 一律用鎖定的 commit，要升級請 lake0 update。依賴自己的 [[require]] 也會遞迴解析。
 # 分檔編譯：每模組介面 build/<mod>.i0（LEAN0_OPTS=--interface）、物件 build/<mod>.c
 #          （--module + 依賴 .i0）、prelude 一次 build/prelude.c（--prelude），最後一次 link。
 # 編譯器：使用 $LEAN0_HOME/build/stage2（lean0 自舉產生的原生編譯器），
@@ -31,22 +38,167 @@ load_config() {
   [ -f lakefile.toml ] || die "找不到 lakefile.toml"
   [ -x "$COMPILER" ] || die "找不到編譯器 $COMPILER（請先在 lean0 執行 ./bootstrap.sh，或設 LEAN0_HOME）"
   name=$(toml_get name lakefile.toml "proj")
+  UPDATE_ALL="${UPDATE_ALL:-0}"; UPDATE_ONLY="${UPDATE_ONLY:-}"
   srcdir=$(toml_get src lakefile.toml "src")
   mainf=$(toml_get main lakefile.toml "Main.lean")
   resolve_deps
+  resolve_csrc
+}
+
+resolve_csrc() { # v2.7：@[extern] FFI 的 C 原始檔，link 時一起編譯（v2.9：依賴套件的 csrc 也算）
+  CEXTRA=()
+  local p
+  add_csrc .
+  for p in $DEPDIRS; do add_csrc "$p"; done
+}
+
+add_csrc() { # add_csrc <專案目錄>
+  local dir="$1" line c f
+  line=$(grep -E '^[[:space:]]*csrc[[:space:]]*=' "$dir/lakefile.toml" 2>/dev/null | head -1) || true
+  [ -z "$line" ] && return 0
+  for c in $(echo "$line" | sed -E 's/^[^=]*=//' | tr -d '[]"' | tr ',' ' '); do
+    if [ "$dir" = . ]; then f="$c"; else f="$dir/$c"; fi
+    [ -f "$f" ] || die "找不到 C 原始檔：$f"
+    CEXTRA+=("$f")
+  done
+}
+
+cextra_sum() { local c; for c in ${CEXTRA[@]+"${CEXTRA[@]}"}; do cat "$c"; done; }
+
+# ---- 依賴解析（v2.9：[[require]]、git 依賴、lake-manifest.json） ----
+# DEPS：依賴的原始碼目錄（給 findmod）；DEPDIRS：依賴的專案目錄；MANI：要寫入 manifest 的套件（每行一筆 JSON）
+
+parse_requires() { # parse_requires <lakefile>；每個 [[require]] 輸出一行 name|path|git|rev|subDir
+  awk '
+    function flush() { if (inreq) print n "|" p "|" g "|" r "|" sd; inreq = 0; n = p = g = r = sd = "" }
+    /^[[:space:]]*\[\[require\]\][[:space:]]*$/ { flush(); inreq = 1; next }
+    /^[[:space:]]*\[/ { flush(); next }
+    inreq && /^[[:space:]]*[A-Za-z]+[[:space:]]*=/ {
+      k = $0; sub(/^[[:space:]]*/, "", k); sub(/[[:space:]]*=.*/, "", k)
+      v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); sub(/[[:space:]]*(#.*)?$/, "", v); gsub(/^"|"$/, "", v)
+      if (k == "name") n = v; else if (k == "path") p = v; else if (k == "git") g = v
+      else if (k == "rev") r = v; else if (k == "subDir") sd = v
+    }
+    END { flush() }' "$1"
+}
+
+manifest_rev() { # manifest_rev <套件名>；讀 lake-manifest.json 鎖定的 commit（一個套件一行）
+  [ -f lake-manifest.json ] || return 0
+  grep -F "\"name\": \"$1\"" lake-manifest.json | grep -F '"type": "git"' | head -1 \
+    | sed -nE 's/.*"rev": "([0-9a-f]+)".*/\1/p'
+}
+
+git_target() { # git_target <目錄> <rev>；把分支/標籤/commit 轉成 commit
+  local dir="$1" rev="$2" c
+  if [ -z "$rev" ]; then git -C "$dir" rev-parse -q --verify "origin/HEAD^{commit}" 2>/dev/null || git -C "$dir" rev-parse HEAD; return; fi
+  c=$(git -C "$dir" rev-parse -q --verify "origin/$rev^{commit}" 2>/dev/null) && { echo "$c"; return; }
+  git -C "$dir" rev-parse -q --verify "$rev^{commit}" 2>/dev/null
+}
+
+ensure_git() { # ensure_git <名稱> <url> <rev>；輸出鎖定後的 commit
+  local name="$1" url="$2" rev="$3" dir=".lake/packages/$1" locked want
+  locked=""
+  case " $UPDATE_ALL $UPDATE_ONLY " in *" 1 "*|*" $name "*) ;; *) locked=$(manifest_rev "$name");; esac
+  if [ ! -d "$dir/.git" ]; then
+    mkdir -p .lake/packages
+    echo "lake0: 下載 $name（$url）" >&2
+    git clone -q "$url" "$dir" >&2 || die "git clone 失敗：$url"
+  elif [ -z "$locked" ]; then
+    git -C "$dir" fetch -q --tags origin >&2 || die "git fetch 失敗：$name"
+  fi
+  if [ -n "$locked" ]; then
+    want="$locked"
+    git -C "$dir" cat-file -e "$want^{commit}" 2>/dev/null || git -C "$dir" fetch -q --tags origin >&2 || true
+    git -C "$dir" cat-file -e "$want^{commit}" 2>/dev/null || die "$name：找不到鎖定的 commit $want（請 lake0 update $name）"
+  else
+    want=$(git_target "$dir" "$rev") || true
+    [ -n "$want" ] || die "$name：找不到 rev「$rev」"
+  fi
+  if [ "$(git -C "$dir" rev-parse HEAD)" != "$want" ]; then
+    git -C "$dir" -c advice.detachedHead=false checkout -q "$want" >&2 || die "$name：checkout $want 失敗"
+  fi
+  echo "$want"
+}
+
+dep_add() { # dep_add <名稱> <專案目錄>；登記一個依賴並遞迴解析它自己的依賴
+  local name="$1" dir="$2" ds lname
+  case "$SEEN" in *" $name "*) return 0;; esac
+  SEEN="$SEEN$name "
+  [ -d "$dir" ] || die "依賴目錄不存在：$dir"
+  [ -f "$dir/lakefile.toml" ] || die "依賴缺少 lakefile.toml：$dir"
+  lname=$(toml_get name "$dir/lakefile.toml" "$name")
+  [ "$lname" = "$name" ] || die "依賴名稱不符：require 寫 $name，$dir/lakefile.toml 的 name 是 $lname"
+  ds=$(toml_get src "$dir/lakefile.toml" "src")
+  DEPS="$DEPS $dir/$ds"
+  DEPDIRS="$DEPDIRS $dir"
+  resolve_in "$dir"
+}
+
+resolve_in() { # resolve_in <專案目錄>；deps = [...]（舊寫法，相對該目錄）與 [[require]]
+  local pdir="$1" line d dd n p g r sd rel c base
+  line=$(grep -E '^[[:space:]]*deps[[:space:]]*=' "$pdir/lakefile.toml" 2>/dev/null | head -1) || true
+  if [ -n "$line" ]; then
+    for d in $(echo "$line" | sed -E 's/^[^=]*=//' | tr -d '[]"' | tr ',' ' '); do
+      if [ "$pdir" = . ]; then dd="$d"; else dd="$pdir/$d"; fi
+      [ -f "$dd/lakefile.toml" ] || die "依賴缺少 lakefile.toml：$dd"
+      n=$(toml_get name "$dd/lakefile.toml" "$(basename "$dd")")
+      case "$SEEN" in *" $n "*) ;; *) DEPINFO="$DEPINFO  $n  path  $dd
+";; esac
+      dep_add "$n" "$dd"
+    done
+  fi
+  while IFS='|' read -r n p g r sd; do
+    [ -z "$n" ] && die "$pdir/lakefile.toml：[[require]] 缺少 name"
+    case "$SEEN" in *" $n "*) continue;; esac
+    if [ -n "$g" ]; then
+      HAVE_REQ=1
+      case "$g" in /*|*://*|*@*:*) ;; *) [ "$pdir" = . ] || g="$(cd "$pdir" && cd "$g" 2>/dev/null && pwd || echo "$pdir/$g")";; esac
+      c=$(ensure_git "$n" "$g" "$r")
+      base=".lake/packages/$n"; [ -n "$sd" ] && base="$base/$sd"
+      MANI="$MANI{\"url\": \"$g\", \"type\": \"git\", \"subDir\": $( [ -n "$sd" ] && echo "\"$sd\"" || echo null ), \"scope\": \"\", \"rev\": \"$c\", \"name\": \"$n\", \"manifestFile\": \"lake-manifest.json\", \"inputRev\": $( [ -n "$r" ] && echo "\"$r\"" || echo null ), \"inherited\": $( [ "$pdir" = . ] && echo false || echo true ), \"configFile\": \"lakefile.toml\"}
+"
+      DEPINFO="$DEPINFO  $n  git   $base  ${c:0:7}
+"
+      dep_add "$n" "$base"
+    elif [ -n "$p" ]; then
+      HAVE_REQ=1
+      if [ "$pdir" = . ]; then rel="$p"; else rel="$pdir/$p"; fi
+      MANI="$MANI{\"type\": \"path\", \"scope\": \"\", \"name\": \"$n\", \"manifestFile\": \"lake-manifest.json\", \"inherited\": $( [ "$pdir" = . ] && echo false || echo true ), \"dir\": \"$rel\", \"configFile\": \"lakefile.toml\"}
+"
+      DEPINFO="$DEPINFO  $n  path  $rel
+"
+      dep_add "$n" "$rel"
+    else
+      die "$pdir/lakefile.toml：require $n 需要 path 或 git"
+    fi
+  done < <(parse_requires "$pdir/lakefile.toml")
+}
+
+write_manifest() { # 只在有 [[require]] 時寫；內容不變就不動檔案
+  [ "$HAVE_REQ" = 1 ] || return 0
+  local tmp first=1 l
+  tmp=$(mktemp)
+  {
+    echo '{"version": "1.1.0",'
+    echo ' "packagesDir": ".lake/packages",'
+    echo ' "packages":'
+    printf '  ['
+    while IFS= read -r l; do
+      [ -z "$l" ] && continue
+      if [ "$first" = 1 ]; then first=0; else printf ',\n   '; fi
+      printf '%s' "$l"
+    done <<< "$MANI"
+    echo '],'
+    echo " \"name\": \"$name\","
+    echo ' "lakeDir": ".lake"}'
+  } > "$tmp"
+  if [ -f lake-manifest.json ] && cmp -s "$tmp" lake-manifest.json; then rm -f "$tmp"; else mv "$tmp" lake-manifest.json; fi
 }
 
 resolve_deps() {
-  DEPS=""
-  local line d ds
-  line=$(grep -E '^[[:space:]]*deps[[:space:]]*=' lakefile.toml 2>/dev/null | head -1) || true
-  [ -z "$line" ] && return 0
-  for d in $(echo "$line" | sed -E 's/^[^=]*=//' | tr -d '[]"' | tr ',' ' '); do
-    [ -d "$d" ] || die "依賴目錄不存在：$d"
-    [ -f "$d/lakefile.toml" ] || die "依賴缺少 lakefile.toml：$d"
-    ds=$(toml_get src "$d/lakefile.toml" "src")
-    DEPS="$DEPS $d/$ds"
-  done
+  DEPS=""; DEPDIRS=""; MANI=""; DEPINFO=""; HAVE_REQ=0; SEEN=" $name "
+  resolve_in .
+  write_manifest
 }
 
 findmod() { # findmod <模組路徑不含 .lean>；先找專案 src，再找依賴
@@ -99,14 +251,14 @@ check_names() { # 串接策略的語義保護：跨模組 top-level 不得重名
 compile_program() { # compile_program <concat 檔> <輸出名稱>；內容與編譯器未變則快取
   local concat="$1" out="$2" key kf
   kf="build/.key.$out"
-  key=$( { cat "$concat"; cksum "$COMPILER"; } | cksum | awk '{print $1 "-" $2}' )
+  key=$( { cat "$concat"; cextra_sum; cksum "$COMPILER"; } | cksum | awk '{print $1 "-" $2}' )
   if [ -f "$kf" ] && [ "$(cat "$kf")" = "$key" ] && [ -f "build/$out.c" ] && [ -x "build/$out" ]; then
     echo "lake0: 快取命中 build/$out"
     return 0
   fi
   echo "lake0: 編譯 $concat → build/$out.c"
   "$COMPILER" "$concat" > "build/$out.c"
-  cc -O2 -w "build/$out.c" -o "build/$out"
+  cc -O2 -w "build/$out.c" ${CEXTRA[@]+"${CEXTRA[@]}"} -o "build/$out" -lm
   echo "$key" > "$kf"
   echo "lake0: 建置完成 build/$out"
 }
@@ -148,11 +300,11 @@ build_sep() { # build_sep <主檔路徑> <輸出名稱>；分檔編譯＋增量�
     csrcs+=("$cc")
   done
   local lk="build/.key.link.$out" lkey
-  lkey=$( { cat build/prelude.c; for c in "${csrcs[@]}"; do cat "$c"; done; } | cksum | awk '{print $1 "-" $2}' )
+  lkey=$( { cat build/prelude.c; for c in "${csrcs[@]}"; do cat "$c"; done; cextra_sum; } | cksum | awk '{print $1 "-" $2}' )
   if [ -f "$lk" ] && [ "$(cat "$lk")" = "$lkey" ] && [ -x "build/$out" ]; then
     echo "lake0: 快取命中 build/$out"
   else
-    cc -O2 -w build/prelude.c "${csrcs[@]}" -o "build/$out"
+    cc -O2 -w build/prelude.c "${csrcs[@]}" ${CEXTRA[@]+"${CEXTRA[@]}"} -o "build/$out" -lm
     echo "$lkey" > "$lk"
     echo "lake0: 建置完成 build/$out"
   fi
@@ -186,6 +338,7 @@ def main : IO Unit := do
   IO.println (toString (greet 21))
 LEAN
     echo "42" > "$target/tests/expected/Smoke.out"
+    printf 'build/\n.lake/\n' > "$target/.gitignore"
     echo "lake0: 已建立 $target/"
     ;;
   build)
@@ -248,11 +401,21 @@ LEAN
     echo "lake0: 測試 $npass 通過、$nfail 失敗"
     [ "$nfail" = "0" ] || exit 1
     ;;
+  update)
+    if [ -n "${2:-}" ]; then UPDATE_ONLY="$2"; else UPDATE_ALL=1; fi
+    load_config
+    echo "lake0: 依賴已更新，lake-manifest.json 已寫入"
+    "$0" deps
+    ;;
+  deps)
+    load_config
+    if [ -z "$DEPINFO" ]; then echo "lake0: 沒有依賴"; else printf '%s' "$DEPINFO"; fi
+    ;;
   clean)
     rm -rf build
     echo "lake0: 已清除 build/"
     ;;
   help|*)
-    sed -n '2,15p' "$SELF" | sed 's/^# \{0,1\}//'
+    sed -n '2,19p' "$SELF" | sed 's/^# \{0,1\}//'
     ;;
 esac

@@ -21,59 +21,102 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 ## 2. 宣告
 
 - 歸納型別：`inductive T where | C1 | C2 (x : A) (y : B) ...`（可帶型別參數
-  `(a : Type)`；`deriving Inhabited`）。
-- 結構：`structure S where f : A ...`（欄位存取 `x.f`；建構 `S.mk a b`）。
-- 函式：`def f (a b : A) (c : B) : R := e`、`partial def`、`mutual ... end`。
+  `(α : Type)`；`deriving Inhabited`）；建構子也可寫箭頭簽名
+  `| node : Tree α → α → Tree α → Tree α`（v2.6）。
+- 結構：`structure S where f : A ...`、帶型別參數 `structure Pair (α β : Type) where ...`
+  （v2.6；欄位存取 `x.f`；建構 `S.mk a b`；自動產生投影函式 `S.f`）。
+- 函式：`def f (a b : A) (c : B) : R := e`、`partial def`、`mutual ... end`；
+  隱式參數 `{α : Type}` 會被略過（型別變數自動繫結）；型別變數可用小寫英文或希臘字母。
+- 方程式風格：`def f : A → B → C | p1, q1 => e1 | p2, q2 => e2`（v2.6），
+  等同補上參數後 `match x, y with`。
 - `where` 子句：主定義後的局部定義展開為頂層定義。
 - 型別類：`class C (a : Type) where ...`、`instance ...`（字典傳遞）。
 - 命名空間：`namespace Foo ... end Foo` 有名稱解析語義（宣告前綴、
   unqualified 引用優先本命名空間與 `open` 集合）；`section`/`end` 跳過。
 - 跳過（parse-only）：`import`、
   `theorem`、`lemma`、`example`、`abbrev`、`axiom`、`variable`、`universe`、
-  `set_option`、`attribute`、`@[...]`、`#eval` 等、`private`/`protected`、
+  `set_option`、`attribute`、`@[...]`（`@[extern]` 除外）、`#eval` 等、`private`/`protected`、
   `noncomputable`、`unsafe`。
+- FFI（v2.7）：`@[extern "c_name"] opaque f : A → B`（或 `opaque f (x : A) : B`）、
+  `@[extern "c_name"] def f … := …`：呼叫 C 函式 `c_name`，lean0 ABI（每個參數與回傳值
+  都是 `lean0_obj`），輔助函式與型別對應見 `runtime/lean0_ffi.h`；IO 動作直接執行副作用。
 - 入口：`def main : Nat`（印出值）或 `def main : IO Unit`（執行效果）；
   或 `compile : String → String`（讀檔、編譯、印結果，供自舉使用）。
 
 ## 3. 運算式
 
-- 字面量：Nat、字串、字元、`true`/`false`（視為 1/0）。
-- 運算子（優先級低→高）：`||`、`&&`、`== != < > <= >=`、`++ + -`、`* / %`；
-  前綴 `!`；`-` 與 `/` 飽和（`0 - 1 = 0`、`1 / 0 = 0`）；除零回 0。`==`/`!=` 對字串用
+- 字面量：Nat、字串、字元（`'a'`、`'\n'`、`'é'`，型別 `Char`，v2.5）、`true`/`false`（視為 1/0）；小數 `1.5`、`2.5e-3`（Float）。
+  數字字面值的型別由上下文決定（Nat、Int、UInt8/16/32/64、Float），未定型時為 Nat（v2.4）；
+  `-5` 未定型時為 Int（v2.5）。
+- 型別標註 `(e : T)`、`let x : T := e`（v2.5 起會檢查）；`(n : Int)` 與 `let i : Int := n` 會把 Nat 轉成 Int（v2.5）。
+- structure 字面值 `{ x := 1, y := 2 }`、`{ p with x := 3 }`（v2.4）；匿名建構子 `⟨a, b⟩`
+  （依期望型別換成 structure 的 `T.mk` 或唯一建構子；樣式 `| ⟨a, b⟩ =>`、`let ⟨a, b⟩ := e`，v2.5）。
+- 前置點 `.c args`（v2.6）：依期望型別 `T` 換成 `T.c`（建構子或回傳 `T` 的函式），
+  運算式與樣式皆可；期望型別未知時報錯（與真 Lean 相同）。
+- 序對（v2.6）：`(a, b)`、`(a, b, c)`（右巢狀）、型別 `α × β`、`p.1`/`p.2`/`p.fst`/`p.snd`、
+  樣式 `(a, b)`、`let (a, b) := e`（do 內也可 `let (a, b) ← e`）。
+- 運算子（優先級低→高）：`||`、`&&`、`== != < > <= >=`、`|||`、`^^^`、`&&&`、`++ + -`、`* / %`、`<<< >>>`、`^`（右結合；Nat、`Int.pow`、Float，v2.8）；
+  前綴 `!` 與 `-`（Float、Int）；Nat 的 `-` 與 `/` 飽和（`0 - 1 = 0`、`1 / 0 = 0`），`n % 0 = n`。
+  運算依運算元型別派送（v2.4）：UInt 取模、Float IEEE 754、Int 任意精度（`/`、`%` 為 Euclid 除法，與 Lean 相同，v2.5）、
+  Char 可比較、`++` 可串接 List/Array、
+  `==` 與 `toString` 支援 List/Array/Option，String 可比大小。`==`/`!=` 對字串用
   位元組比較。
 - 控制流：`if c then a else b`、`if h : c then ...`（具名）、
   `if let pat := e then a else b`、`match e with | pat => ... | _ => ...`、
   具名 `match h : e with ...`、多 scrutinee `match a, b with | p, q => ...`、
-  Nat 常量模式 `| 0 => ...`。
-- 模式（可巢狀）：`_`、變數、Nat 字面量、構造子（`some x`、`T.C (D x) y`）、
-  串列（`[]`、`[a, b]`、`x :: y :: rest`）。
+  Nat 常量模式 `| 0 => ...`、字元模式 `| 'a' => ...`（v2.5）、`| n+1 => ...`（v2.6，x ≥ k 時 n := x - k）。
+- 模式（可巢狀）：`_`、變數、Nat／字元字面量、構造子（`some x`、`T.C (D x) y`）、
+  匿名建構子 `⟨a, b⟩`、串列（`[]`、`[a, b]`、`x :: y :: rest`）。
 - 繫結：`let x := v`、`let x : T := v`、`let rec` 不支援；`have x : T := v`、
   匿名 `have : T := v`（綁定 `this`）；`show T from e`；`@f` 顯式應用。
-- lambda：`fun x y => e`、`fun (x : T) (y : U) => e`；閉包捕獲所有可見局部
-  變數；不做部分應用（呼叫參數數須吻合；全域函式多給參數會對回傳閉包
-  續呼叫）。
+- lambda：`fun x y => e`、`fun (x : T) (y : U) => e`（v2.6 起標註參與型別推斷）、
+  樣式參數 `fun (a, b) => e`、`fun acc ⟨x, y⟩ => e`；`(· + 1)`、`(· * ·)`、`(·.length)`
+  簡寫（括號內同層的 `·` 依序成為參數，v2.6）；閉包捕獲所有可見局部
+  變數。全域函式可以當值傳遞（`xs.map inc`）與部分套用（`xs.map (add 10)`），
+  在提升階段做 η 展開（v2.5）；全域函式多給參數會對回傳閉包續呼叫。
 - do：`do s1; s2 ...`；`let x ← e`（bind）、`let x := e`、
   `let mut x : T := v`（可變）、`x := e`、`for i in [a:b] do ...`（範圍）、
-  `for x in xs do ...`（List）、`while c do ...`、`return e`、
-  `Id.run do ...`（純 do）。
+  `for x in xs do ...`（List 或 Array；`for _ in` 亦可）、`while c do ...`、`return e`、
+  `Id.run do ...`（純 do）；區塊式 `if c then ... else if ... else ...`（可省略 else、
+  分支內可賦值 `mut` 變數或 `return`），迴圈內可提前 `return`（v2.3）。
+- 陣列（v2.3）：`#[a, b]`、`a[i]!`（越界印 PANIC 並回傳預設值）、`a[i]`、`a[i]?`；
+  v2.7 起 `b[i]!` 也可用在 `ByteArray`（回傳 `UInt8`）。
+- 點記法（v2.3）：`x.f args` 依 `x` 的型別派送到 `T.f`，接收者放在第一個型別頭為
+  `T` 的參數；structure 欄位投影亦同；`(e).f` 可用。v2.5 起支援鏈 `b.p.x`、
+  `c.toNat.toUInt64`、字串與字元字面值 `"abc".length`、`'a'.toNat`，以及全域常數 `origin.x`。
+  v2.7 起大寫鏈 `ByteArray.empty.isEmpty`（最長的全域前綴當值）。
+- 管線（v2.7）：`x |> f`（= `f x`）、`f <| x`（= `f x`）、`xs |>.map f`（= `xs.map f`）。
 - 限制：函式呼叫參數須為原子運算式（複雜運算式加括號）；跨行參數建議
-  加括號（無完整 offside layout）；插值內不可含未轉義的 `"`/`{`/`}`。
+  加括號（無完整 offside layout）。插值 `{…}` 裡可以有字串字面值（v2.5）。
 
 ## 4. prelude 函式庫
 
 - 內建（C runtime）：`natEq strEq strLen strByte strSub natToStr byteStr
-  utf8Str strConcat toString`。`strLen` 為位元組數；`toString` 僅接受
-  `Nat`；`strConcat : List String → String`（v1.7，O(總長) 拼接）。
+  utf8Str strConcat toString`。`strLen` 為位元組數；`toString` 依型別派送
+  （Nat／String／Bool／使用者的 `T.toString`，v2.3）；`strConcat : List String → String`（v1.7，O(總長) 拼接）。
 - List：`length append map foldl foldr filter take drop all any isEmpty
   getD headD sum reverse range rangeR`（`all`/`any` 為 list 在前）。
 - Option：`map isSome isNone getD`。
+- UInt8/16/32/64（v2.4）：`ofNat toNat toFloat toUIntN land lor xor shiftLeft shiftRight`、`Nat.toUIntN`。
+- Float（v2.4）：`ofNat toString neg abs sqrt floor ceil round exp log sin cos pow toUInt64 toUInt32 toUInt8 max min`、`Nat.toFloat`。
+- Array（v2.3，持久向量）：`empty mkEmpty push size getD set! modify pop back! back?
+  isEmpty toList foldl foldr map mapIdx filter any all reverse append range
+  replicate findIdx? find? extract take drop`、`List.toArray`。
 - String：`length`（字元數）、`drop`/`take`（字元級）、`push`、
   `startsWith`；v1.6 起增加 `isEmpty endsWith isPrefixOf toList foldl map
   splitOn join intercalate toUpper toLower capitalize`（大小寫轉換僅
-  ASCII；`toList`/`map`/`foldl` 以字元碼點表示）。
+  ASCII）；v2.5 起 `toList`/`map`/`foldl` 使用 `Char`，並增加 `any all contains get! front back
+  singleton data`、`String.ofList`/`String.mk`/`List.asString`。
 - Nat：`min max pow gcd`。
-- Char：`Char.toNat`/`Char.ofNat`（恆等）。
-- IO：`IO.println IO.print IO.eprint IO.eprintln IO.FS.readFile`。
+- Int（v2.5）：`ofNat negSucc neg toNat natAbs toString ediv emod tdiv tmod sign toFloat max min`、`Float.ofInt`；
+  小整數與 Nat 同表示，超過 62 位元自動轉為大整數。
+- Char（v2.5，獨立型別，表示同 Nat）：`toNat ofNat toString isDigit isUpper isLower isAlpha isAlphanum
+  isWhitespace toUpper toLower`；`toString 'a'` 為 `"a"`。
+- `decide b`（v2.5）：lean0 的比較本來就是 Bool，`decide` 為恆等。
+- ByteArray（v2.7）：`empty mkEmpty push size isEmpty get! set! append extract toList data foldl mk`、
+  `b[i]!`、`++`、`==`、`toString`、`List.toByteArray`、`String.toUTF8`、`String.fromUTF8!`。
+- IO：`IO.println IO.print IO.eprint IO.eprintln`（v2.7 起接受任意可 `toString` 的值）、
+  `IO.FS.readFile writeFile readBinFile writeBinFile`。
 
 ## 5. 差異與子集限制（相對完整 Lean 4）
 
@@ -82,7 +125,9 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 - 型別為簡單單態推斷：無依值型別、無宇宙、無證明。
 - 通用泛型以型別變數（`a`/`b`）與單參數型別類（`#C` 字典）支援。
 - `String.length` 與真 Lean 一致為字元數；`strLen` 為位元組數。
-- 部分應用不支援（見 `unit/neg/partial_app.lean`）。
+- Nat 與 Int 混合運算（`i + n`、`n < i`）自動把 Nat 那邊包成 `Int.ofNat`（v2.6），
+  但只在兩邊型別於推斷當下都已知時；未標注的 lambda 參數須寫 `fun (x : Int) => …`。
+- `(fun x => e) a`（直接套用括號內的 lambda）尚不支援。
 
 ## 6. 語法覆蓋矩陣（v1.9 盤點）
 
@@ -92,14 +137,21 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 | `def`／`partial def`／`mutual`／`where` | 支援 | |
 | `namespace` 名稱解析／`open` | 支援 | 前綴、unqualified 解析（v1.1） |
 | `let`／`have`／`show`／`@f`／`fun` | 支援 | `let rec` 不支援 |
-| `do`（`let mut`、`for`、`while`、`return`、`Id.run`） | 支援 | `let mut` 僅限 do 內 |
-| `match`（巢狀、多 scrutinee、串列、Nat 字面量、具名） | 支援 | |
+| `do`（`let mut`、`for`、`while`、`return`、`Id.run`） | 支援 | `let mut` 僅限 do 內；區塊 if 與迴圈內 return（v2.3） |
+| `Array`、`#[..]`、`a[i]!`/`a[i]?` | 支援 | v2.3 |
+| 點記法 `x.f`、鏈 `a.f.g` | 支援 | v2.3；鏈與字面值接收者 v2.5 |
+| `UInt*`／`Float`／structure 字面值 `{ x := .. }`／型別標註 | 支援 | v2.4 |
+| `Int`／`Char` 型別／匿名建構子 `⟨..⟩` | 支援 | v2.5 |
+| 前置點建構子 `.c`、建構子箭頭簽名、方程式風格定義、`n+k` 樣式 | 支援 | v2.6 |
+| 帶參數 structure、`Prod`／`(a, b)`／`α × β`／`p.1` | 支援 | v2.6 |
+| `(· + 1)`、`fun (x : T)`、`fun (a, b)`、Nat→Int 自動轉型 | 支援 | v2.6 |
+| `match`（巢狀、多 scrutinee、串列、Nat 字面量、具名、`n+k`、`(a, b)`、`.c`） | 支援 | |
 | `s!"..."` 插值、raw string、`\xHH`/`\uHHHH` 轉義 | 支援 | 插值顯示限 `Nat` |
 | Nat 任意精度 | 支援 | word boxing + bignum（v1.4） |
 | 泛型 | 部分 | 型別變數 + 單參數型別類（`#C` 字典） |
 | IO | 部分 | `println/print/eprint/eprintln/FS.readFile` |
 | 多模組 | 支援 | 分檔編譯（v2.0，§7）；跨模組重名/型別類別不支援 |
-| 部分應用 | 不支援 | `unit/neg/partial_app.lean` |
+| 部分應用、全域函式當值 | 支援 | v2.5（η 展開） |
 | `let rec`／證明／依值型別／宇宙／`syntax` 巨集 | 不支援 | |
 | `theorem` `lemma` `example` `abbrev` `axiom` `variable` `universe` `set_option` `attribute` `@[...]` `#eval` `private`/`protected` `noncomputable` `unsafe` | 跳過 | parse-only |
 | `String.rev`/`dropRight`/`takeRight`/`trim` | 不支援 | 對應 API 於 Lean 4.36 已移除或受限 |

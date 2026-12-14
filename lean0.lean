@@ -107,7 +107,7 @@ inductive CL where
 mutual
 inductive Decl where
   | inductiveD (name : String) (params : SL) (cl : CL)
-  | structD (name : String) (fields : SL) (ftys : TyL)
+  | structD (name : String) (fields : SL) (ftys : TyL) (params : SL)
   | funcD (name : String) (ps : SL) (ptys : TyL) (ret : Ty) (body : Expr)
   | skipD
   | stopD
@@ -116,6 +116,7 @@ inductive Decl where
   | lamD (name : String) (caps : SL) (ps : SL) (body : Expr)
   | classD (name : String) (pname : String) (ms : SL) (mtys : TyL)
   | instD (cls : String) (ity : Ty) (ms : DL)
+  | idxD (bk : Array DL)
   deriving Inhabited
 
 inductive DL where
@@ -161,6 +162,7 @@ inductive P where
   | pwild
   | pvar (x : String)
   | plit (n : Nat)
+  | plitc (n : Nat)
   | pctor (c : String) (args : PL2)
   deriving Inhabited
 
@@ -230,14 +232,52 @@ def isSafeC (b : Nat) : Bool := isLower b || isUpper b || isDigit b || natEq b 9
 def isSpace (b : Nat) : Bool := natEq b 32 || natEq b 10 || natEq b 9 || natEq b 13
 
 def isTwoSym (s : String) : Bool :=
-  strEq s ":=" || strEq s "=>" || strEq s "++" || strEq s "&&" || strEq s "||" || strEq s "==" || strEq s "!=" || strEq s "<=" || strEq s ">=" || strEq s "::" || strEq s "->" || strEq s "<-"
+  strEq s ":=" || strEq s "=>" || strEq s "++" || strEq s "&&" || strEq s "||" || strEq s "==" || strEq s "!=" || strEq s "<=" || strEq s ">=" || strEq s "::" || strEq s "->" || strEq s "<-" || strEq s "|>" || strEq s "<|"
 
 def isReserved (s : String) : Bool :=
   strEq s "def" || strEq s "partial" || strEq s "inductive" || strEq s "structure" || strEq s "where" || strEq s "deriving" || strEq s "mutual" || strEq s "end" || strEq s "if" || strEq s "then" || strEq s "else" || strEq s "match" || strEq s "with" || strEq s "let" || strEq s "private" || strEq s "protected" || strEq s "namespace" || strEq s "section" || strEq s "open" || strEq s "fun" || strEq s "class" || strEq s "instance" || strEq s "do" || strEq s "return" || strEq s "for" || strEq s "while" || strEq s "have" || strEq s "show" || strEq s "from" || strEq s "termination_by" || strEq s "decreasing_by"
   || strEq s "import" || strEq s "theorem" || strEq s "lemma" || strEq s "example" || strEq s "abbrev" || strEq s "opaque" || strEq s "axiom" || strEq s "constant" || strEq s "variable" || strEq s "universe" || strEq s "set_option" || strEq s "attribute" || strEq s "export" || strEq s "noncomputable" || strEq s "unsafe"
 
+def isNumBuiltin (s : String) : Bool :=
+  strEq s "uOfNat" || strEq s "uArith" || strEq s "uCast" || strEq s "fArith" || strEq s "fCmp" || strEq s "fNeg" || strEq s "fAbs"
+  || strEq s "fSqrt" || strEq s "fFloor" || strEq s "fCeil" || strEq s "fRound" || strEq s "fExp" || strEq s "fLog" || strEq s "fSin"
+  || strEq s "fCos" || strEq s "fPow" || strEq s "fOfNat" || strEq s "fToU64" || strEq s "fToStr" || strEq s "strLt" || strEq s "eqD" || strEq s "showD"
+  || strEq s "iOfNat" || strEq s "iNeg" || strEq s "iToNat" || strEq s "iNatAbs" || strEq s "iCmp" || strEq s "iArith" || strEq s "iToStr"
+
+-- v2.7 ByteArray 與二進位檔案 IO 的 runtime 原語
+def isBaBuiltin (s : String) : Bool :=
+  strEq s "baEmpty" || strEq s "baPush" || strEq s "baSize" || strEq s "baGet" || strEq s "baSet" || strEq s "baAppend" || strEq s "baExtract"
+  || strEq s "baOfStr" || strEq s "baToStr" || strEq s "baEq" || strEq s "baWrite" || strEq s "baRead" || strEq s "strWrite"
+  || strEq s "layoutPos" || strEq s "hsKey"
+
+-- v2.7：IO.println／IO.print 等接受任意 ToString 值（真 Lean 是 [ToString α]），推論與改寫時一致地包上 toString
+def isPrintFn (f : String) : Bool := strEq f "IO.println" || strEq f "IO.print" || strEq f "IO.eprintln" || strEq f "IO.eprint"
+
+def needTsWrap (xs : EL) : Bool :=
+  match xs with
+  | EL.cons e r => (match r with
+    | EL.nil => (match e with
+      | Expr.str _ => false
+      | Expr.call g _ => !(strEq g "toString")
+      | _ => true)
+    | _ => false)
+  | EL.nil => false
+
+def wrapTs (xs : EL) : EL := EL.cons (Expr.call "toString" xs) EL.nil
+
 def isBuiltin (s : String) : Bool :=
   strEq s "natEq" || strEq s "strEq" || strEq s "strLen" || strEq s "strByte" || strEq s "strSub" || strEq s "natToStr" || strEq s "byteStr" || strEq s "utf8Str" || strEq s "strConcat"
+  || strEq s "arrEmpty" || strEq s "arrPush" || strEq s "arrGet" || strEq s "arrSet" || strEq s "arrSize" || strEq s "arrPop" || strEq s "arrToList" || strEq s "forInL"
+  || isBaBuiltin s || isNumBuiltin s
+
+partial def startsWith (s : String) (p : String) : Bool :=
+  strLen p <= strLen s && strEq (strSub s 0 (strLen p)) p
+
+-- token 位置的行／欄（供產生唯一的暫時名稱）
+def tokLC (ts : TL) : Nat :=
+  match ts with
+  | TL.nil => 0
+  | TL.cons _ p _ => p
 
 def tokOf (ts : TL) : Tok :=
   match ts with
@@ -298,13 +338,19 @@ def isTopKw (t : Tok) : Bool :=
 
 def eofTL : TL := TL.cons Tok.eof 0 TL.nil
 
+-- 優先級（數字只看相對大小，與 Lean 的次序一致）
 def binPrec (op : String) : Nat :=
-  if strEq op "||" then 1
-  else if strEq op "&&" then 2
-  else if strEq op "==" || strEq op "!=" || strEq op "<" || strEq op ">" || strEq op "<=" || strEq op ">=" then 3
-  else if strEq op "++" || strEq op "+" || strEq op "-" then 4
-  else if strEq op "::" then 5
-  else if strEq op "*" || strEq op "/" || strEq op "%" then 6
+  if strEq op "||" then 10
+  else if strEq op "&&" then 20
+  else if strEq op "==" || strEq op "!=" || strEq op "<" || strEq op ">" || strEq op "<=" || strEq op ">=" then 30
+  else if strEq op "|||" then 33
+  else if strEq op "^^^" then 34
+  else if strEq op "&&&" then 36
+  else if strEq op "++" || strEq op "+" || strEq op "-" then 40
+  else if strEq op "::" then 50
+  else if strEq op "*" || strEq op "/" || strEq op "%" then 60
+  else if strEq op "<<<" || strEq op ">>>" then 70
+  else if strEq op "^" then 75
   else 0
 
 def startsAtom (t : Tok) : Bool :=
@@ -312,8 +358,16 @@ def startsAtom (t : Tok) : Bool :=
   | Tok.num _ => true
   | Tok.str _ => true
   | Tok.id s => !(isReserved s)
-  | Tok.sym s => strEq s "(" || strEq s "!" || strEq s "["
+  | Tok.sym s => strEq s "(" || strEq s "!" || strEq s "[" || strEq s "#[" || strEq s "{" || strEq s "⟨" || strEq s "·"
   | Tok.eof => false
+
+-- v2.6 (· + 1) 簡寫：括號內同層的每個 · 依序成為 lambda 參數 _cd<位置>
+partial def cdotNames (ts : TL) (depth : Nat) : SL :=
+  if isEof (tokOf ts) then SL.nil
+  else if isSym (tokOf ts) "(" || isSym (tokOf ts) "[" || isSym (tokOf ts) "#[" || isSym (tokOf ts) "{" || isSym (tokOf ts) "⟨" then cdotNames (restOf ts) (depth + 1)
+  else if isSym (tokOf ts) ")" || isSym (tokOf ts) "]" || isSym (tokOf ts) "}" || isSym (tokOf ts) "⟩" then (if depth == 0 then SL.nil else cdotNames (restOf ts) (depth - 1))
+  else if depth == 0 && isSym (tokOf ts) "·" then SL.cons ("_cd" ++ toString (tokLC ts)) (cdotNames (restOf ts) depth)
+  else cdotNames (restOf ts) depth
 
 def isHeadId (s : String) : Bool :=
   !(isReserved s) && !(strEq s "true") && !(strEq s "false")
@@ -369,9 +423,17 @@ structure PBR where
 
 -- ============ 3. 词法分析 ============
 
+-- v2.5 識別字裡不包含的 Unicode 符號：⟨ ⟩、箭頭、≤ ≥ ≠ ∧ ∨、¬ · « 等（下標 ₀ 與希臘字母仍可用）
+def isSymU (src : String) (pos : Nat) : Bool :=
+  (natEq (strByte src pos) 226 && (natEq (strByte src (pos + 1)) 128 || natEq (strByte src (pos + 1)) 134 || natEq (strByte src (pos + 1)) 135
+     || natEq (strByte src (pos + 1)) 136 || natEq (strByte src (pos + 1)) 137 || natEq (strByte src (pos + 1)) 138 || natEq (strByte src (pos + 1)) 159))
+  || natEq (strByte src pos) 194 || (natEq (strByte src pos) 195 && natEq (strByte src (pos + 1)) 151)
+
 partial def scanIdent (src : String) (pos : Nat) : Nat :=
-  if isIdChar (strByte src pos) then scanIdent src (pos + 1)
+  if isSymU src pos then pos
+  else if isIdChar (strByte src pos) then scanIdent src (pos + 1)
   else if natEq (strByte src pos) 46 && isIdStart (strByte src (pos + 1)) then scanIdent src (pos + 1)
+  else if natEq (strByte src pos) 33 || natEq (strByte src pos) 63 then scanIdent src (pos + 1)
   else pos
 
 def digitVal (b : Nat) : Nat :=
@@ -481,8 +543,12 @@ structure TP where
   np : Nat
   deriving Inhabited
 
+def isThreeSym (s : String) : Bool :=
+  strEq s "&&&" || strEq s "|||" || strEq s "^^^" || strEq s "<<<" || strEq s ">>>" || strEq s "|>."
+
 def symTok (src : String) (pos : Nat) : TP :=
-  if isTwoAt src pos then TP.mk (Tok.sym (strSub src pos (pos + 2))) (pos + 2)
+  if isThreeSym (strSub src pos (pos + 3)) then TP.mk (Tok.sym (strSub src pos (pos + 3))) (pos + 3)
+  else if isTwoAt src pos then TP.mk (Tok.sym (strSub src pos (pos + 2))) (pos + 2)
   else TP.mk (Tok.sym (strSub src pos (pos + 1))) (pos + 1)
 
 def cp2 (src : String) (pos : Nat) : Nat :=
@@ -492,6 +558,8 @@ def cp3 (src : String) (pos : Nat) : Nat :=
   strByte src pos * 65536 + strByte src (pos + 1) * 256 + strByte src (pos + 2)
 
 -- 把常見的 Unicode 記法映射成子集已有的 ASCII 符號；其餘非 ASCII 視為識別字。
+def u8Len (b : Nat) : Nat := if b < 128 then 1 else if b < 224 then 2 else if b < 240 then 3 else 4
+
 def unicodeTok (src : String) (pos : Nat) : TP :=
   if cp3 src pos == 14845586 then TP.mk (Tok.sym "->") (pos + 3)
   else if cp3 src pos == 14845584 then TP.mk (Tok.sym "<-") (pos + 3)
@@ -501,8 +569,11 @@ def unicodeTok (src : String) (pos : Nat) : TP :=
   else if cp3 src pos == 14846119 then TP.mk (Tok.sym "&&") (pos + 3)
   else if cp3 src pos == 14846120 then TP.mk (Tok.sym "||") (pos + 3)
   else if cp3 src pos == 14845842 then TP.mk (Tok.sym "=>") (pos + 3)
+  else if cp3 src pos == 14852008 then TP.mk (Tok.sym "⟨") (pos + 3)
+  else if cp3 src pos == 14852009 then TP.mk (Tok.sym "⟩") (pos + 3)
   else if cp2 src pos == 49836 then TP.mk (Tok.sym "!") (pos + 2)
   else if cp2 src pos == 52923 then TP.mk (Tok.id "fun") (pos + 2)
+  else if natEq (scanIdent src pos) pos then TP.mk (Tok.sym (strSub src pos (pos + u8Len (strByte src pos)))) (pos + u8Len (strByte src pos))
   else TP.mk (Tok.id (strSub src pos (scanIdent src pos))) (scanIdent src pos)
 
 -- «...» 轉義識別字：內容可以包含空白與符號。
@@ -547,24 +618,73 @@ def rawTry (src : String) (pos : Nat) : RP :=
   else if natEq (strByte src (pos + 1)) 35 then rawHashed src (countHashes src (pos + 1)) pos
   else RP.mk false "" pos
 
+def u8At (src : String) (i : Nat) : Nat :=
+  if strByte src i < 128 then strByte src i
+  else if strByte src i < 224 then (strByte src i - 192) * 64 + (strByte src (i + 1) - 128)
+  else if strByte src i < 240 then (strByte src i - 224) * 4096 + (strByte src (i + 1) - 128) * 64 + (strByte src (i + 2) - 128)
+  else (strByte src i - 240) * 262144 + (strByte src (i + 1) - 128) * 4096 + (strByte src (i + 2) - 128) * 64 + (strByte src (i + 3) - 128)
+
+-- v2.5 字元字面值：跳脫 \n \t \r \0 \\ \' \" 與 UTF-8 多位元組字元
 def charCode (src : String) (pos : Nat) : Nat :=
   if natEq (strByte src (pos + 1)) 92 then
-    (if natEq (strByte src (pos + 2)) 110 then 10 else if natEq (strByte src (pos + 2)) 116 then 9 else strByte src (pos + 2))
-  else strByte src (pos + 1)
+    (if natEq (strByte src (pos + 2)) 110 then 10 else if natEq (strByte src (pos + 2)) 116 then 9
+     else if natEq (strByte src (pos + 2)) 114 then 13 else if natEq (strByte src (pos + 2)) 48 then 0 else strByte src (pos + 2))
+  else u8At src (pos + 1)
 
 def charEnd (src : String) (pos : Nat) : Nat :=
-  if natEq (strByte src (pos + 1)) 92 then pos + 4 else pos + 3
+  if natEq (strByte src (pos + 1)) 92 then pos + 4 else pos + 2 + u8Len (strByte src (pos + 1))
 
 -- 单个自递归函数：所有分支都是对自身的尾调用，便于解释器与 C 编译器优化
 -- s!"..." 插值字串：詞法階段整段掃出（含跳脫不會提前結束），內容原樣存入 token
-partial def interpEnd (src : String) (pos : Nat) : Nat :=
+-- 一般字串字面值的結尾（pos 在開頭引號之後；回傳結尾引號之後的位置）
+partial def strLitEnd (src : String) (pos : Nat) : Nat :=
   if !(pos < strLen src) then pos
-  else if natEq (strByte src pos) 92 then interpEnd src (pos + 2)
-  else if natEq (strByte src pos) 34 then pos
-  else interpEnd src (pos + 1)
+  else if natEq (strByte src pos) 92 then strLitEnd src (pos + 2)
+  else if natEq (strByte src pos) 34 then pos + 1
+  else strLitEnd src (pos + 1)
+
+-- v2.5 `{…}` 裡可以有字串字面值與巢狀大括號（d 為大括號深度）
+partial def interpEndD (src : String) (pos : Nat) (d : Nat) : Nat :=
+  if !(pos < strLen src) then pos
+  else if natEq (strByte src pos) 92 then interpEndD src (pos + 2) d
+  else if natEq (strByte src pos) 34 then (if natEq d 0 then pos else interpEndD src (strLitEnd src (pos + 1)) d)
+  else if natEq (strByte src pos) 123 then interpEndD src (pos + 1) (d + 1)
+  else if natEq (strByte src pos) 125 && 0 < d then interpEndD src (pos + 1) (d - 1)
+  else interpEndD src (pos + 1) d
+
+partial def interpEnd (src : String) (pos : Nat) : Nat := interpEndD src pos 0
 
 def interpScan (src : String) (pos : Nat) : SP :=
   SP.mk (strSub src (pos + 3) (interpEnd src (pos + 3))) (interpEnd src (pos + 3) + 1)
+
+-- v2.4 小數字面值：整數部分之後的 `.數字` 或指數 `e[+-]數字`；回傳結尾（== p 表示不是小數）
+partial def digitsEnd (src : String) (p : Nat) : Nat :=
+  if p < strLen src && isDigit (strByte src p) then digitsEnd src (p + 1) else p
+
+partial def expEnd (src : String) (p : Nat) : Nat :=
+  if p < strLen src && (natEq (strByte src p) 101 || natEq (strByte src p) 69) then
+    (if isDigit (strByte src (p + 1)) then digitsEnd src (p + 1)
+     else if (natEq (strByte src (p + 1)) 43 || natEq (strByte src (p + 1)) 45) && isDigit (strByte src (p + 2)) then digitsEnd src (p + 2)
+     else p)
+  else p
+
+partial def floatEnd (src : String) (p : Nat) : Nat :=
+  if p < strLen src && natEq (strByte src p) 46 && isDigit (strByte src (p + 1)) then expEnd src (digitsEnd src (p + 1))
+  else expEnd src p
+
+-- 緊貼在識別字、`)`、`]`、`!`、`?` 之後的 `[` 是索引（a[i]!），否則是串列字面值
+-- v2.6 投影 p.1 / p.2 → p.fst / p.snd（可連用 p.2.1）
+def isProjAt (src : String) (e : Nat) : Bool :=
+  natEq (strByte src e) 46 && (natEq (strByte src (e + 1)) 49 || natEq (strByte src (e + 1)) 50) && !(isIdChar (strByte src (e + 2)))
+
+partial def projScan (src : String) (e : Nat) (acc : String) : SP :=
+  if isProjAt src e then projScan src (e + 2) (acc ++ (if natEq (strByte src (e + 1)) 49 then ".fst" else ".snd"))
+  else SP.mk acc e
+
+-- v2.6 前置點建構子 `.leaf`：點前是空白或開括號、逗號
+def isDotcPrev (b : Nat) : Bool := natEq b 32 || natEq b 10 || natEq b 9 || natEq b 40 || natEq b 91 || natEq b 44 || natEq b 123
+
+def isIdxPrev (b : Nat) : Bool := isIdChar b || natEq b 41 || natEq b 93 || natEq b 33 || natEq b 63
 
 partial def lexAt (src : String) (pos : Nat) (line : Nat) (acc : TL) : TL :=
   if !(pos < strLen src) then revTL (TL.cons Tok.eof 0 acc) TL.nil
@@ -576,7 +696,7 @@ partial def lexAt (src : String) (pos : Nat) (line : Nat) (acc : TL) : TL :=
   else if isSpace (strByte src pos) then lexAt src (pos + 1) line acc
   else if natEq (strByte src pos) 45 && natEq (strByte src (pos + 1)) 45 then lexAt src (skipLine src pos) (line + countNL src pos (skipLine src pos)) acc
   else if natEq (strByte src pos) 47 && natEq (strByte src (pos + 1)) 45 then lexAt src (skipBlock src (pos + 2)) (line + countNL src pos (skipBlock src (pos + 2))) acc
-  else if natEq (strByte src pos) 39 then lexAt src (charEnd src pos) (line + countNL src pos (charEnd src pos)) (pushT src pos line (Tok.num (charCode src pos)) acc)
+  else if natEq (strByte src pos) 39 then lexAt src (charEnd src pos) (line + countNL src pos (charEnd src pos)) (pushT src pos line (Tok.id ("#C:" ++ natToStr (charCode src pos))) acc)
   else if natEq (strByte src pos) 114 && (natEq (strByte src (pos + 1)) 34 || natEq (strByte src (pos + 1)) 35) then
     (match rawTry src pos with
     | RP.mk ok s p => if ok then lexAt src p (line + countNL src pos p) (pushT src pos line (Tok.str s) acc)
@@ -584,11 +704,20 @@ partial def lexAt (src : String) (pos : Nat) (line : Nat) (acc : TL) : TL :=
   else if natEq (strByte src pos) 115 && natEq (strByte src (pos + 1)) 33 && natEq (strByte src (pos + 2)) 34 then
     (match interpScan src pos with
     | SP.mk raw np => lexAt src np (line + countNL src pos np) (pushT src pos line (Tok.id ("s!" ++ raw)) acc))
-  else if isIdStart (strByte src pos) then lexAt src (scanIdent src pos) (line + countNL src pos (scanIdent src pos)) (pushT src pos line (Tok.id (strSub src pos (scanIdent src pos))) acc)
+  else if isIdStart (strByte src pos) then (match projScan src (scanIdent src pos) (strSub src pos (scanIdent src pos)) with
+    | SP.mk idt np => lexAt src np (line + countNL src pos np) (pushT src pos line (Tok.id idt) acc))
+  else if 0 < pos && (natEq (strByte src (pos - 1)) 41 || natEq (strByte src (pos - 1)) 93) && isProjAt src pos then (match projScan src pos "" with
+    | SP.mk idt np => lexAt src np line (pushT src pos line (Tok.id (strSub idt 1 (strLen idt))) (pushT src pos line (Tok.sym "#dot") acc)))
   else if isDigit (strByte src pos) then (match scanNumber src pos with
-    | NP.mk v p => lexAt src p (line + countNL src pos p) (pushT src pos line (Tok.num v) acc))
+    | NP.mk v p => if floatEnd src p > p && !(natEq (strByte src (pos + 1)) 120) && !(natEq (strByte src (pos + 1)) 98) && !(natEq (strByte src (pos + 1)) 111)
+      then lexAt src (floatEnd src p) line (pushT src pos line (Tok.id ("#F:" ++ strSub src pos (floatEnd src p))) acc)
+      else lexAt src p (line + countNL src pos p) (pushT src pos line (Tok.num v) acc))
   else if natEq (strByte src pos) 34 then (match strBody src (pos + 1) "" with
     | SP.mk s p => lexAt src p (line + countNL src pos p) (pushT src pos line (Tok.str s) acc))
+  else if natEq (strByte src pos) 35 && natEq (strByte src (pos + 1)) 91 then lexAt src (pos + 2) line (pushT src pos line (Tok.sym "#[") acc)
+  else if natEq (strByte src pos) 46 && 0 < pos && (natEq (strByte src (pos - 1)) 41 || natEq (strByte src (pos - 1)) 93 || natEq (strByte src (pos - 1)) 34 || natEq (strByte src (pos - 1)) 39) && isIdStart (strByte src (pos + 1)) then lexAt src (pos + 1) line (pushT src pos line (Tok.sym "#dot") acc)
+  else if natEq (strByte src pos) 46 && 0 < pos && isDotcPrev (strByte src (pos - 1)) && isIdStart (strByte src (pos + 1)) then lexAt src (scanIdent src (pos + 1)) line (pushT src pos line (Tok.id ("#dotc:" ++ strSub src (pos + 1) (scanIdent src (pos + 1)))) acc)
+  else if natEq (strByte src pos) 91 && 0 < pos && isIdxPrev (strByte src (pos - 1)) then lexAt src (pos + 1) line (pushT src pos line (Tok.sym "[idx") acc)
   else (match symTok src pos with
     | TP.mk tk np => lexAt src np (line + countNL src pos np) (pushT src pos line tk acc))
 
@@ -596,7 +725,7 @@ def lexFrom (src : String) (pos : Nat) : TL := lexAt src pos 0 TL.nil
 
 -- ============ 3b. 类型语法分析 ============
 
-def isLowerName (s : String) : Bool := isLower (strByte s 0)
+def isLowerName (s : String) : Bool := isLower (strByte s 0) || natEq (strByte s 0) 206 || natEq (strByte s 0) 207
 
 def startsTyAtom (t : Tok) : Bool :=
   match t with
@@ -606,19 +735,26 @@ def startsTyAtom (t : Tok) : Bool :=
 
 mutual
 partial def parseTyArrow (ts : TL) : TR :=
-  match parseTyApp ts with
+  match parseTyProd ts with
   | TR.mk a r => if isSym (tokOf r) "->" then parseTyArrowRhs a (parseTyArrow (restOf r)) else TR.mk a r
 
 partial def parseTyArrowRhs (a : Ty) (p : TR) : TR :=
   match p with
   | TR.mk b r => TR.mk (Ty.fn a b) r
 
+-- v2.6 α × β → Prod α β（右結合，比 → 緊）
+partial def parseTyProd (ts : TL) : TR :=
+  match parseTyApp ts with
+  | TR.mk a r => if isSym (tokOf r) "×" then (match parseTyProd (restOf r) with
+      | TR.mk b r2 => TR.mk (Ty.con "Prod" (TyL.cons a (TyL.cons b TyL.nil))) r2)
+    else TR.mk a r
+
 partial def parseTyApp (ts : TL) : TR :=
   match tokOf ts with
   | Tok.id s =>
     if isLowerName s then TR.mk (Ty.gen s) (restOf ts)
     else parseTyAppArgs (conName s) (parseTyArgs (restOf ts))
-  | Tok.sym s => if strEq s "(" then parseTyParen (parseTyArrow (restOf ts)) else TR.mk (Ty.con "?" TyL.nil) TL.nil
+  | Tok.sym s => if strEq s "(" then (if isIdTok (tokOf (restOf ts)) && isSym (tokOf (skipN ts 2)) ":" then parseTyParen (parseTyArrow (skipN ts 3)) else parseTyParen (parseTyArrow (restOf ts))) else TR.mk (Ty.con "?" TyL.nil) TL.nil
   | _ => TR.mk (Ty.con "?" TyL.nil) TL.nil
 
 partial def parseTyAppArgs (s : String) (p : TAR) : TR :=
@@ -632,7 +768,7 @@ partial def parseTyParen (p : TR) : TR :=
   match p with
   | TR.mk t r => if isSym (tokOf r) ")" then TR.mk t (restOf r) else TR.mk t TL.nil
 
-partial def conName (s : String) : String := if strEq s "Char" then "Nat" else s
+partial def conName (s : String) : String := s
 
 partial def startsTyAt (ts : TL) : Bool :=
   startsTyAtom (tokOf ts) && !(isSym (tokOf (restOf ts)) ":")
@@ -652,6 +788,54 @@ partial def parseTyAtom (ts : TL) : TR :=
   | _ => TR.mk (Ty.con "?" TyL.nil) TL.nil
 end
 
+-- v2.4 型別標註 (e : T)：型別編成 Expr 樹放進 #asc 呼叫（型別變數用字串，避免被當成區域變數）
+mutual
+partial def tyToE (t : Ty) : Expr :=
+  match t with
+  | Ty.con n args => Expr.call ("#T:" ++ n) (tylToE args)
+  | Ty.fn a b => Expr.call "#T->" (EL.cons (tyToE a) (EL.cons (tyToE b) EL.nil))
+  | Ty.gen g => Expr.str g
+  | Ty.mv _ => Expr.call "#T:?" EL.nil
+
+partial def tylToE (ts : TyL) : EL :=
+  match ts with
+  | TyL.nil => EL.nil
+  | TyL.cons h r => EL.cons (tyToE h) (tylToE r)
+end
+
+-- v2.5 let x : T := e 的標註改成 (e : T)；只用於不含型別變數與 ? 的型別
+mutual
+partial def tyClosed (t : Ty) : Bool :=
+  match t with
+  | Ty.con n args => !(strEq n "?") && tylClosed args
+  | Ty.fn a b => tyClosed a && tyClosed b
+  | _ => false
+
+partial def tylClosed (ts : TyL) : Bool :=
+  match ts with
+  | TyL.nil => true
+  | TyL.cons h r => tyClosed h && tylClosed r
+end
+
+def ascPE (t : Ty) (p : PE) : PE :=
+  match p with
+  | PE.mk e r => PE.mk (Expr.call "#asc" (EL.cons e (EL.cons (tyToE t) EL.nil))) r
+
+mutual
+partial def tyOfE (e : Expr) : Ty :=
+  match e with
+  | Expr.call f xs => if strEq f "#T->" then (match xs with
+      | EL.cons a (EL.cons b EL.nil) => Ty.fn (tyOfE a) (tyOfE b)
+      | _ => Ty.con "?" TyL.nil)
+    else Ty.con (strSub f 3 (strLen f)) (tylOfE xs)
+  | _ => Ty.con "?" TyL.nil
+
+partial def tylOfE (xs : EL) : TyL :=
+  match xs with
+  | EL.nil => TyL.nil
+  | EL.cons h r => TyL.cons (tyOfE h) (tylOfE r)
+end
+
 -- ============ 4. 语法分析：表达式 ============
 -- 约定：出错时把剩余 token 置为 TL.nil，错误在上层以 Decl.errD 报告。
 -- 子集约束：嵌套的 match 一律加括号，本文件中 if/match 的分支也尽量只用函数调用。
@@ -663,10 +847,12 @@ def consE (e : Expr) (t : Expr) : Expr := Expr.call "List.cons" (EL.cons e (EL.c
 
 def nilE : Expr := Expr.call "List.nil" EL.nil
 
-def rhsPrec (op : String) : Nat := if strEq op "::" then binPrec op else binPrec op + 1
+def rhsPrec (op : String) : Nat := if strEq op "::" || strEq op "^" then binPrec op else binPrec op + 1
 
 def mkBin (op : String) (a : Expr) (b : Expr) : Expr :=
-  if strEq op "::" then consE a b else Expr.bin op a b
+  if strEq op "::" then consE a b
+  else if strEq op "^" then Expr.call "#pow" (EL.cons a (EL.cons b EL.nil))
+  else Expr.bin op a b
 
 structure StOne where
   so : St
@@ -708,6 +894,25 @@ def lamCat (names : SL) (p : SR) : SR :=
   match p with
   | SR.mk ps r => SR.mk (slAppend names ps) r
 
+-- v2.6 fun (x : T) => b：參數改名 _lpx，本體前加 let x := (_lpx : T)，讓標註參與型別推斷
+partial def lamRen (xs : SL) : SL :=
+  match xs with
+  | SL.nil => SL.nil
+  | SL.cons x r => SL.cons ("_lp" ++ x) (lamRen r)
+
+partial def lamAsc (xs : SL) (t : Ty) (b : Expr) : Expr :=
+  match xs with
+  | SL.nil => b
+  | SL.cons x r => Expr.letE x (Expr.call "#asc" (EL.cons (Expr.var ("_lp" ++ x)) (EL.cons (tyToE t) EL.nil))) (lamAsc r t b)
+
+-- fun (a, b) => …：括號內同層有逗號 → 樣式 lambda
+partial def parenHasComma (ts : TL) (depth : Nat) : Bool :=
+  if isEof (tokOf ts) then false
+  else if isSym (tokOf ts) "(" || isSym (tokOf ts) "[" || isSym (tokOf ts) "⟨" || isSym (tokOf ts) "{" then parenHasComma (restOf ts) (depth + 1)
+  else if isSym (tokOf ts) ")" || isSym (tokOf ts) "]" || isSym (tokOf ts) "⟩" || isSym (tokOf ts) "}" then (if depth == 0 then false else parenHasComma (restOf ts) (depth - 1))
+  else if depth == 0 && isSym (tokOf ts) "," then true
+  else parenHasComma (restOf ts) depth
+
 mutual
 partial def parseLamParen (ts : TL) : SR :=
   match collectNames (restOf ts) with
@@ -731,7 +936,11 @@ def bindLitVars (vs : SL) (s : Expr) (body : Expr) : Expr :=
   | SL.nil => body
   | SL.cons v rest => if strEq v "_" then bindLitVars rest s body else Expr.letE v s (bindLitVars rest s body)
 
-partial def isLitKey (k : String) : Bool := 5 < strLen k && strEq (strSub k 0 5) "#lit:"
+partial def litKeyE (k : String) : Expr :=
+  if 3 < strLen k && strEq (strSub k 0 3) "#C:" then Expr.call k EL.nil else Expr.nat (strToNat k 0 0)
+
+-- "#suc:k"：v2.6 的 n+k 樣式（x ≥ k 時 n := x - k），與字面值同樣以 if 鏈編譯
+partial def isLitKey (k : String) : Bool := 5 < strLen k && (strEq (strSub k 0 5) "#lit:" || strEq (strSub k 0 5) "#suc:")
 
 mutual
 partial def renameEL (xs : EL) (a : String) (b : String) : EL :=
@@ -791,8 +1000,14 @@ partial def elAppend2 (a : EL) (b : EL) : EL :=
   | EL.nil => b
   | EL.cons h t => EL.cons h (elAppend2 t b)
 
-partial def freshFields (i : Nat) (k : Nat) : SL :=
-  if i < k then SL.cons ("_f" ++ natToStr i) (freshFields (i + 1) k) else SL.nil
+-- v2.5 巢狀樣式的欄位名稱依 scrutinee 加前綴（_f0 底下是 _f0_0…），避免內層覆寫外層
+partial def freshFields (pfx : String) (i : Nat) (k : Nat) : SL :=
+  if i < k then SL.cons (pfx ++ natToStr i) (freshFields pfx (i + 1) k) else SL.nil
+
+def fieldPfx (s : Expr) : String :=
+  match s with
+  | Expr.var v => if 2 < strLen v && strEq (strSub v 0 2) "_f" then v ++ "_" else "_f"
+  | _ => "_f"
 
 partial def appendNRL (a : NRL) (b : NRL) : NRL :=
   match a with
@@ -822,21 +1037,22 @@ partial def addToGrpsN (g : NGL) (key : String) (nv : SL) (nss : EL) (row : NR) 
         | _ => NGL.cons (NGrp.mk k vs subss (appendNRL sub (NRL.cons (zipRenameNR row nv vs) NRL.nil))) rest)
        else NGL.cons grp (addToGrpsN rest key nv nss row)))
 
-partial def groupN (rows : NRL) (rest_s : EL) (acc : NGL) : NGL :=
+partial def groupN (pfx : String) (rows : NRL) (rest_s : EL) (acc : NGL) : NGL :=
   match rows with
   | NRL.nil => acc
   | NRL.cons r rest =>
     (match r.nps with
-    | PL2.nil => groupN rest rest_s acc
+    | PL2.nil => groupN pfx rest rest_s acc
     | PL2.cons p tail =>
       (match p with
-      | P.pwild => groupN rest rest_s (addToGrpsN acc "_" SL.nil rest_s (NR.mk tail r.nbody))
-      | P.pvar x => groupN rest rest_s (addToGrpsN acc "_" (SL.cons x SL.nil) rest_s (NR.mk tail r.nbody))
-      | P.plit n => groupN rest rest_s (addToGrpsN acc ("#lit:" ++ natToStr n) SL.nil rest_s (NR.mk tail r.nbody))
+      | P.pwild => groupN pfx rest rest_s (addToGrpsN acc "_" SL.nil rest_s (NR.mk tail r.nbody))
+      | P.pvar x => groupN pfx rest rest_s (addToGrpsN acc "_" (SL.cons x SL.nil) rest_s (NR.mk tail r.nbody))
+      | P.plit n => groupN pfx rest rest_s (addToGrpsN acc ("#lit:" ++ natToStr n) SL.nil rest_s (NR.mk tail r.nbody))
+      | P.plitc n => groupN pfx rest rest_s (addToGrpsN acc ("#lit:#C:" ++ natToStr n) SL.nil rest_s (NR.mk tail r.nbody))
       | P.pctor c args =>
-        (let nv := freshFields 0 (pl2len args);
+        (let nv := freshFields pfx 0 (pl2len args);
          let nss := elAppend2 (slToEL nv) rest_s;
-         groupN rest rest_s (addToGrpsN acc c nv nss (NR.mk (appendPL2 args tail) r.nbody)))))
+         groupN pfx rest rest_s (addToGrpsN acc c nv nss (NR.mk (appendPL2 args tail) r.nbody)))))
 
 partial def allWildN (g : NGL) : Bool :=
   match g with
@@ -901,7 +1117,9 @@ partial def litN (s : Expr) (g : NGL) : Expr :=
     (match grp with
     | NGrp.mk k nv nss ns =>
       (if strEq k "_" then bindLitVars nv s (compileP nss ns)
-       else Expr.ifE (Expr.bin "==" s (Expr.nat (strToNat (strSub k 5 (strLen k)) 0 0))) (compileP nss ns) (litN s rst)))
+       else if strEq (strSub k 0 5) "#suc:" then (match strToNat (strSub k 5 (strLen k)) 0 0 with
+         | kk => Expr.ifE (Expr.bin "<=" (Expr.nat kk) s) (bindLitVars nv (Expr.bin "-" s (Expr.nat kk)) (compileP nss ns)) (litN s rst))
+       else Expr.ifE (Expr.bin "==" s (litKeyE (strSub k 5 (strLen k)))) (compileP nss ns) (litN s rst)))
 
 partial def alN (g : NGL) : AL :=
   match g with
@@ -917,7 +1135,7 @@ partial def compileP (ss : EL) (rows : NRL) : Expr :=
     (match rows with
     | NRL.nil => Expr.nat 0
     | _ =>
-      (let g := groupN rows rest NGL.nil;
+      (let g := groupN (fieldPfx s) rows rest NGL.nil;
        if allWildN g then wildN s g
        else if allWildLitN g then litN s g
        else Expr.mat s (alN (pushGrpsN g (defRowsN g) (defVarsN g) s))))
@@ -934,13 +1152,38 @@ partial def parseExpr (ts : TL) : PE :=
 
 partial def parseExprAtom (p : PE) : PE :=
   match p with
-  | PE.mk e r => parseBin 1 e r
+  | PE.mk e r => parsePipe (parseBin 1 e r)
+
+-- v2.7 管線（最低優先級）：e |>.f args、e |> f、f <| e
+partial def parsePipe (p : PE) : PE :=
+  match p with
+  | PE.mk e r => if isSym (tokOf r) "|>." && isIdTok (tokOf (restOf r)) then
+      (match "_fld" ++ natToStr (tokLC r) with
+      | t => (match parseHeadPost (PE.mk (Expr.letE t e (chainVar (t ++ "." ++ idText (tokOf (restOf r))) (tokLC r))) (skipN r 2)) with
+        | PE.mk e2 r2 => parsePipe (parseBin 1 e2 r2)))
+    else if isSym (tokOf r) "|>" then (match parseAtom (restOf r) with
+      | PE.mk f r1 => (match parseBin 1 f r1 with
+        | PE.mk f2 r2 => parsePipe (PE.mk (pipeApp f2 e (tokLC r)) r2)))
+    else if isSym (tokOf r) "<|" then (match parseExpr (restOf r) with
+      | PE.mk a r2 => PE.mk (pipeApp e a (tokLC r)) r2)
+    else p
+
+partial def pipeApp (f : Expr) (a : Expr) (k : Nat) : Expr :=
+  match f with
+  | Expr.var x => Expr.call x (EL.cons a EL.nil)
+  | Expr.call x xs => Expr.call x (elAppend2 xs (EL.cons a EL.nil))
+  | _ => (match "_pp" ++ natToStr k with
+    | t => Expr.letE t f (Expr.call t (EL.cons a EL.nil)))
 
 -- s!"..." 插值：把 raw 內容切成字面量段與 {expr} 段，串成 ++ 鏈
-partial def interpBrace (raw : String) (st : Nat) (pos : Nat) : SP :=
+partial def interpBraceD (raw : String) (st : Nat) (pos : Nat) (d : Nat) : SP :=
   if !(pos < strLen raw) then SP.mk (strSub raw st pos) pos
-  else if natEq (strByte raw pos) 125 then SP.mk (strSub raw st pos) (pos + 1)
-  else interpBrace raw st (pos + 1)
+  else if natEq (strByte raw pos) 34 then interpBraceD raw st (strLitEnd raw (pos + 1)) d
+  else if natEq (strByte raw pos) 123 then interpBraceD raw st (pos + 1) (d + 1)
+  else if natEq (strByte raw pos) 125 then (if natEq d 0 then SP.mk (strSub raw st pos) (pos + 1) else interpBraceD raw st (pos + 1) (d - 1))
+  else interpBraceD raw st (pos + 1) d
+
+partial def interpBrace (raw : String) (st : Nat) (pos : Nat) : SP := interpBraceD raw st pos 0
 
 partial def litRun (raw : String) (st : Nat) (i : Nat) : SP :=
   if !(i < strLen raw) then SP.mk (strSub raw st i) i
@@ -971,16 +1214,38 @@ partial def interpOf (s : String) : Expr := interpBuild (strSub s 2 (strLen s)) 
 
 partial def parseAtom (ts : TL) : PE :=
   match tokOf ts with
-  | Tok.id s => if strEq s "Id.run" then parseSimple (restOf ts) else if 1 < strLen s && strEq (strSub s 0 2) "s!" then PE.mk (interpOf s) (restOf ts) else if isHeadId s then parseCall s (restOf ts) else parseSimple ts
-  | Tok.sym s => if strEq s "@" then parseAtom (restOf ts) else parseSimple ts
-  | _ => parseSimple ts
+  | Tok.id s => if strEq s "Id.run" then parseSimple (restOf ts) else if 1 < strLen s && strEq (strSub s 0 2) "s!" then PE.mk (interpOf s) (restOf ts) else if startsWith s "#F:" || startsWith s "#C:" then parseHeadPost (parseSimple ts) else if isHeadId s then parseCall s (restOf ts) else parseSimple ts
+  | Tok.sym s => if strEq s "@" then parseAtom (restOf ts) else parseHeadPost (parseSimple ts)
+  | _ => parseHeadPost (parseSimple ts)
+
+-- v2.5 點記法鏈：小寫開頭且含兩個以上 `.` 的名稱 a.b.c 拆成 let _fldK := a.b; _fldK.c
+partial def dotCountFrom (s : String) (i : Nat) (n : Nat) : Nat :=
+  if i < strLen s then dotCountFrom s (i + 1) (if natEq (strByte s i) 46 then n + 1 else n) else n
+
+partial def lastDotFrom (s : String) (i : Nat) (best : Nat) : Nat :=
+  if i < strLen s then lastDotFrom s (i + 1) (if natEq (strByte s i) 46 then i else best) else best
+
+partial def isDotChain (s : String) : Bool := (isLowerName s || natEq (strByte s 0) 95) && 2 <= dotCountFrom s 0 0
+
+partial def chainVar (s : String) (k : Nat) : Expr :=
+  if isDotChain s then (match lastDotFrom s 0 0 with
+    | j => (match "_fld" ++ natToStr k ++ "c" ++ natToStr j with
+      | t => Expr.letE t (chainVar (strSub s 0 j) k) (Expr.var (t ++ strSub s j (strLen s)))))
+  else if startsWith s "#dotc:" then Expr.call s EL.nil
+  else Expr.var s
+
+partial def chainCall (s : String) (xs : EL) (k : Nat) : Expr :=
+  if isDotChain s then (match lastDotFrom s 0 0 with
+    | j => (match "_fld" ++ natToStr k ++ "c" ++ natToStr j with
+      | t => Expr.letE t (chainVar (strSub s 0 j) k) (Expr.call (t ++ strSub s j (strLen s)) xs)))
+  else Expr.call s xs
 
 partial def parseCall (s : String) (ts : TL) : PE :=
-  parseCallDone s (parseArgs ts)
+  parseCallDone s (tokLC ts) (parseArgs ts)
 
-partial def parseCallDone (s : String) (ar : AR) : PE :=
+partial def parseCallDone (s : String) (k : Nat) (ar : AR) : PE :=
   match ar with
-  | AR.mk xs rx => if elNil xs && strEq (aliasName s) s then PE.mk (Expr.var s) rx else PE.mk (Expr.call (aliasName s) xs) rx
+  | AR.mk xs rx => if elNil xs && strEq (aliasName s) s then parsePostfix (PE.mk (chainVar s k) rx) else PE.mk (chainCall (aliasName s) xs k) rx
 
 partial def methodStartFrom (ts : TL) : Bool :=
   if isIdTok (tokOf ts) then (if isSym (tokOf (restOf ts)) ":=" then true else if isIdTok (tokOf (restOf ts)) then methodStartFrom (restOf ts) else false)
@@ -994,7 +1259,58 @@ partial def parseArgsOne (p : PE) : AR :=
   match p with
   | PE.mk e r => consArg e (parseArgs r)
 
-partial def parseSimple (ts : TL) : PE :=
+partial def parseSimple (ts : TL) : PE := parsePostfix (parseSimple0 ts)
+
+-- 後綴索引：e[i]! / e[i] → arrGet；e[i]? → arrGetOpt
+partial def parsePostfix (p : PE) : PE :=
+  match p with
+  | PE.mk e r => if isSym (tokOf r) "[idx" then parseIdx e (parseExpr (restOf r))
+    else if isSym (tokOf r) "#dot" && isIdTok (tokOf (restOf r)) then
+      (let t := "_fld" ++ natToStr (tokLC r);
+       parsePostfix (PE.mk (Expr.letE t e (chainVar (t ++ "." ++ idText (tokOf (restOf r))) (tokLC r))) (restOf (restOf r))))
+    else p
+
+-- 位於呼叫開頭的 (e).f：後面的引數屬於 f
+partial def isFldChain (e : Expr) : Bool :=
+  match e with
+  | Expr.letE t _ b => startsWith t "_fld" && (match b with
+    | Expr.var x => startsWith x (t ++ ".")
+    | _ => isFldChain b)
+  | _ => false
+
+partial def callify (e : Expr) (xs : EL) : Expr :=
+  match e with
+  | Expr.letE t v b => Expr.letE t v (callify b xs)
+  | Expr.var x => Expr.call x xs
+  | _ => e
+
+partial def parseHeadPost (p : PE) : PE :=
+  match p with
+  | PE.mk e r => if isFldChain e then (match parseArgs r with
+      | AR.mk xs rx => if elNil xs then p else PE.mk (callify e xs) rx)
+    else p
+
+partial def parseIdx (e : Expr) (p : PE) : PE :=
+  match p with
+  | PE.mk i r => if isSym (tokOf r) "]" then
+      (if isSym (tokOf (restOf r)) "!" then parsePostfix (PE.mk (Expr.call "#idx" (EL.cons e (EL.cons i EL.nil))) (restOf (restOf r)))
+       else if isSym (tokOf (restOf r)) "?" then parsePostfix (PE.mk (Expr.call "arrGetOpt" (EL.cons e (EL.cons i EL.nil))) (restOf (restOf r)))
+       else parsePostfix (PE.mk (Expr.call "arrGet" (EL.cons e (EL.cons i EL.nil))) (restOf r)))
+    else PE.mk e TL.nil
+
+-- #[a, b, c]：先解析成串列，再轉成 arrPush 鏈
+partial def arrOfCons (acc : Expr) (e : Expr) : Expr :=
+  match e with
+  | Expr.call f xs => if strEq f "List.cons" then (match xs with
+      | EL.cons h (EL.cons t EL.nil) => arrOfCons (Expr.call "arrPush" (EL.cons acc (EL.cons h EL.nil))) t
+      | _ => acc) else acc
+  | _ => acc
+
+partial def parseArrLit (ts : TL) : PE :=
+  match parseListLit ts with
+  | PE.mk e r => PE.mk (arrOfCons (Expr.call "arrEmpty" EL.nil) e) r
+
+partial def parseSimple0 (ts : TL) : PE :=
   match tokOf ts with
   | Tok.num n => PE.mk (Expr.nat n) (restOf ts)
   | Tok.str s => PE.mk (Expr.str s) (restOf ts)
@@ -1005,21 +1321,74 @@ partial def parseSimple (ts : TL) : PE :=
     else if strEq s "do" then parseDoBlock (restOf ts)
     else if strEq s "none" then PE.mk (Expr.call "Option.none" EL.nil) (restOf ts)
     else if 1 < strLen s && strEq (strSub s 0 2) "s!" then PE.mk (interpOf s) (restOf ts)
+    else if startsWith s "#F:" || startsWith s "#C:" then PE.mk (Expr.call s EL.nil) (restOf ts)
     else if isReserved s then PE.mk (Expr.nat 0) TL.nil
-    else PE.mk (Expr.var s) (restOf ts)
+    else PE.mk (chainVar s (tokLC ts)) (restOf ts)
   | Tok.sym s =>
-    if strEq s "(" then parseParen (restOf ts)
+    if strEq s "(" then (match cdotNames (restOf ts) 0 with
+      | SL.nil => parseParen (restOf ts)
+      | cds => (match parseParen (restOf ts) with
+        | PE.mk e r => PE.mk (Expr.lam cds e) r))
+    else if strEq s "·" then (if isSym (tokOf (restOf ts)) "." && isIdTok (tokOf (skipN ts 2)) then parsePostfix (PE.mk (chainVar ("_cd" ++ toString (tokLC ts) ++ "." ++ idText (tokOf (skipN ts 2))) (tokLC ts)) (skipN ts 3))
+      else PE.mk (Expr.var ("_cd" ++ toString (tokLC ts))) (restOf ts))
     else if strEq s "!" then parseBang (restOf ts)
     else if strEq s "[" then parseListLit (restOf ts)
+    else if strEq s "#[" then parseArrLit (restOf ts)
+    else if strEq s "-" then parseNeg (restOf ts)
+    else if strEq s "{" then parseBrace (restOf ts)
+    else if strEq s "⟨" then parseAnon (restOf ts)
     else PE.mk (Expr.nat 0) TL.nil
   | _ => PE.mk (Expr.nat 0) TL.nil
+
+-- v2.4 structure 字面值：{ x := e, y := e } → #mk，{ p with x := e } → #with（欄位以 名稱字串、運算式 交錯排列）
+partial def isFieldStart (ts : TL) : Bool :=
+  isIdTok (tokOf ts) && isSym (tokOf (restOf ts)) ":="
+
+partial def parseBrace (ts : TL) : PE :=
+  if isFieldStart ts then (match parseSFields ts with
+    | PE.mk e r => (match e with
+      | Expr.call _ xs => PE.mk (Expr.call "#mk" xs) r
+      | _ => PE.mk e TL.nil))
+  else if isSym (tokOf ts) "}" then PE.mk (Expr.nat 0) TL.nil
+  else (match parseExpr ts with
+    | PE.mk b r => if isIdTok (tokOf r) && strEq (idText (tokOf r)) "with" then (match parseSFields (restOf r) with
+        | PE.mk e r2 => (match e with
+          | Expr.call _ xs => PE.mk (Expr.call "#with" (EL.cons b xs)) r2
+          | _ => PE.mk e TL.nil))
+      else PE.mk b TL.nil)
+
+-- 回傳 Expr.call "#fs" [名稱, 值, ...]，吃掉結尾的 }
+partial def parseSFields (ts : TL) : PE :=
+  if isSym (tokOf ts) "}" then PE.mk (Expr.call "#fs" EL.nil) (restOf ts)
+  else if isFieldStart ts then (match parseExpr (restOf (restOf ts)) with
+    | PE.mk v r => (match parseSFields (if isSym (tokOf r) "," then restOf r else r) with
+      | PE.mk rest r2 => (match rest with
+        | Expr.call _ xs => PE.mk (Expr.call "#fs" (EL.cons (Expr.str (idText (tokOf ts))) (EL.cons v xs))) r2
+        | _ => PE.mk rest TL.nil)))
+  else PE.mk (Expr.nat 0) TL.nil
+
+partial def parseNeg (ts : TL) : PE :=
+  match parseSimple ts with
+  | PE.mk e r => PE.mk (Expr.call "#neg" (EL.cons e EL.nil)) r
 
 partial def parseParen (ts : TL) : PE :=
   parseParenEnd (parseExpr ts)
 
+-- v2.6 (a, b, c) → Prod.mk a (Prod.mk b c)
+partial def parseTupleRest (e : Expr) (p : PE) : PE :=
+  match p with
+  | PE.mk e2 r => if isSym (tokOf r) "," then (match parseTupleRest e2 (parseExpr (restOf r)) with
+      | PE.mk t r3 => PE.mk (Expr.call "Prod.mk" (EL.cons e (EL.cons t EL.nil))) r3)
+    else if isSym (tokOf r) ")" then PE.mk (Expr.call "Prod.mk" (EL.cons e (EL.cons e2 EL.nil))) (restOf r)
+    else PE.mk e TL.nil
+
 partial def parseParenEnd (p : PE) : PE :=
   match p with
-  | PE.mk e r => if isSym (tokOf r) ")" then PE.mk e (restOf r) else PE.mk e TL.nil
+  | PE.mk e r => if isSym (tokOf r) ")" then PE.mk e (restOf r)
+    else if isSym (tokOf r) "," then parseTupleRest e (parseExpr (restOf r))
+    else if isSym (tokOf r) ":" then (match parseTyArrow (restOf r) with
+      | TR.mk t r2 => if isSym (tokOf r2) ")" then PE.mk (Expr.call "#asc" (EL.cons e (EL.cons (tyToE t) EL.nil))) (restOf r2) else PE.mk e TL.nil)
+    else PE.mk e TL.nil
 
 partial def parseBang (ts : TL) : PE :=
   match parseSimple ts with
@@ -1042,11 +1411,18 @@ partial def parseBinFin (op : String) (minp : Nat) (lhs : Expr) (p : PE) : PE :=
   | PE.mk rhs r2 => parseBin minp (mkBin op lhs rhs) r2
 
 partial def parseLet (ts : TL) : PE :=
-  if isSym (tokOf (restOf ts)) ":=" then parseLetVal (idText (tokOf ts)) (parseExpr (restOf (restOf ts)))
-  else if isSym (tokOf (restOf ts)) ":" then
-    (match skipToColonEq (restOf (restOf ts)) with
-    | r => if isSym (tokOf r) ":=" then parseLetVal (idText (tokOf ts)) (parseExpr (restOf r))
+  if isSym (tokOf ts) "⟨" || isSym (tokOf ts) "(" then (match parsePatN ts with
+    | PNR.mk pat r => if isSym (tokOf r) ":=" then (match parseExpr (restOf r) with
+        | PE.mk v r2 => (match parseExpr (if isSym (tokOf r2) ";" then restOf r2 else r2) with
+          | PE.mk b r3 => PE.mk (compileP (EL.cons v EL.nil) (NRL.cons (NR.mk (PL2.cons pat PL2.nil) b) NRL.nil)) r3))
       else PE.mk (Expr.nat 0) TL.nil)
+  else if isSym (tokOf (restOf ts)) ":=" then parseLetVal (idText (tokOf ts)) (parseExpr (restOf (restOf ts)))
+  else if isSym (tokOf (restOf ts)) ":" then
+    (match parseTyArrow (restOf (restOf ts)) with
+    | TR.mk t r1 => if isSym (tokOf r1) ":=" && tyClosed t then parseLetVal (idText (tokOf ts)) (ascPE t (parseExpr (restOf r1)))
+      else (match skipToColonEq (restOf (restOf ts)) with
+      | r => if isSym (tokOf r) ":=" then parseLetVal (idText (tokOf ts)) (parseExpr (restOf r))
+        else PE.mk (Expr.nat 0) TL.nil))
   else PE.mk (Expr.nat 0) TL.nil
 
 partial def parseLetVal (name : String) (p : PE) : PE :=
@@ -1082,6 +1458,17 @@ partial def skipToFrom (ts : TL) : TL :=
 partial def parseShow (ts : TL) : PE :=
   parseExpr (skipToFrom ts)
 
+-- v2.5 匿名建構子 ⟨a, b⟩ → #anon（型別檢查後依預期型別換成唯一的建構子）
+partial def parseAnon (ts : TL) : PE :=
+  if isSym (tokOf ts) "⟩" then PE.mk (Expr.call "#anon" EL.nil) (restOf ts)
+  else (match parseExpr ts with
+    | PE.mk e r => if isSym (tokOf r) "," then (match parseAnon (restOf r) with
+        | PE.mk rest r2 => (match rest with
+          | Expr.call _ xs => PE.mk (Expr.call "#anon" (EL.cons e xs)) r2
+          | _ => PE.mk e TL.nil))
+      else if isSym (tokOf r) "⟩" then PE.mk (Expr.call "#anon" (EL.cons e EL.nil)) (restOf r)
+      else PE.mk e TL.nil)
+
 partial def parseListLit (ts : TL) : PE :=
   if isSym (tokOf ts) "]" then PE.mk nilE (restOf ts)
   else parseListElem (parseExpr ts)
@@ -1101,9 +1488,11 @@ partial def parseStmtLet (x : String) (ts : TL) : StOne :=
   if isSym (tokOf ts) "<-" then parseStmtVal (fun e => St.sbind x e) (parseExpr (restOf ts))
   else if isSym (tokOf ts) ":=" then parseStmtVal (fun e => St.slet x e) (parseExpr (restOf ts))
   else if isSym (tokOf ts) ":" then
-    (match skipToColonEq (restOf ts) with
-    | r => if isSym (tokOf r) ":=" then parseStmtVal (fun e => St.slet x e) (parseExpr (restOf r))
-      else StOne.mk (St.sexp (Expr.nat 0)) TL.nil)
+    (match parseTyArrow (restOf ts) with
+    | TR.mk t r1 => if isSym (tokOf r1) ":=" && tyClosed t then parseStmtVal (fun e => St.slet x e) (ascPE t (parseExpr (restOf r1)))
+      else (match skipToColonEq (restOf ts) with
+      | r => if isSym (tokOf r) ":=" then parseStmtVal (fun e => St.slet x e) (parseExpr (restOf r))
+        else StOne.mk (St.sexp (Expr.nat 0)) TL.nil))
   else StOne.mk (St.sexp (Expr.nat 0)) TL.nil
 
 partial def parseStmtVal (mk : Expr -> St) (p : PE) : StOne :=
@@ -1117,8 +1506,26 @@ partial def parseStmt (ts : TL) : StOne :=
   else if isKw (tokOf ts) "return" then parseStmtRet (parseExpr (restOf ts))
   else if isKw (tokOf ts) "for" then parseForStmt (restOf ts)
   else if isKw (tokOf ts) "while" then parseWhileStmt (restOf ts)
+  else if isKw (tokOf ts) "if" && !(isKw (tokOf (restOf ts)) "let") then parseStmtIf (restOf ts)
   else if isIdTok (tokOf ts) && isSym (tokOf (restOf ts)) ":=" then parseStmtSet (idText (tokOf ts)) (restOf (restOf ts))
   else parseStmtExp (parseExpr ts)
+
+-- v2.3 語句層級的 if：if c then <區塊> [else if … | else <區塊>]，分支內可重新賦值 mut 變數、可 return
+partial def parseStmtIf (ts : TL) : StOne :=
+  if isIdTok (tokOf ts) && isSym (tokOf (restOf ts)) ":" then parseStmtIfC (parseExpr (restOf (restOf ts)))
+  else parseStmtIfC (parseExpr ts)
+
+partial def parseStmtIfC (p : PE) : StOne :=
+  match p with
+  | PE.mk c r1 => if isKw (tokOf r1) "then" then
+      (match parseBlock (restOf r1) (posCol (restOf r1)) with
+      | StsR.mk tb r2 => if isKw (tokOf r2) "else" then
+          (if isKw (tokOf (restOf r2)) "if" then (match parseStmtIf (restOf (restOf r2)) with
+              | StOne.mk st r3 => StOne.mk (St.sexp (Expr.ifE c (Expr.dob tb) (Expr.dob (StL.cons st StL.nil)))) r3)
+           else (match parseBlock (restOf r2) (posCol (restOf r2)) with
+              | StsR.mk eb r3 => StOne.mk (St.sexp (Expr.ifE c (Expr.dob tb) (Expr.dob eb))) r3))
+        else StOne.mk (St.sexp (Expr.ifE c (Expr.dob tb) (Expr.dob (StL.cons (St.sexp (Expr.call "Unit.unit" EL.nil)) StL.nil)))) r2)
+    else StOne.mk (St.sexp (Expr.nat 0)) TL.nil
 
 partial def markMut (p : StOne) : StOne :=
   match p with
@@ -1146,11 +1553,14 @@ partial def colonInBracket (d : Nat) (ts : TL) : Bool :=
   else if isSym (tokOf ts) "]" then colonInBracket (d - 1) (restOf ts)
   else colonInBracket d (restOf ts)
 
+-- `for _ in …`：迴圈變數要能傳給展開出的迴圈函式，換成一個不會被寫到的名字
+partial def forVar (x : String) : String := if strEq x "_" then "_loopv" else x
+
 partial def parseForStmt (ts : TL) : StOne :=
   if isIdTok (tokOf ts) && isKw (tokOf (restOf ts)) "in" && isSym (tokOf (restOf (restOf ts))) "[" && colonInBracket 1 (restOf (restOf (restOf ts))) then
-    parseForRange (idText (tokOf ts)) (restOf (restOf (restOf ts)))
+    parseForRange (forVar (idText (tokOf ts))) (restOf (restOf (restOf ts)))
   else if isIdTok (tokOf ts) && isKw (tokOf (restOf ts)) "in" then
-    parseForList (idText (tokOf ts)) (restOf (restOf ts))
+    parseForList (forVar (idText (tokOf ts))) (restOf (restOf ts))
   else StOne.mk (St.sexp (Expr.nat 0)) TL.nil
 
 partial def parseForList (x : String) (ts : TL) : StOne :=
@@ -1213,13 +1623,14 @@ partial def appendStL (a : StL) (b : StL) : StL :=
   | StL.nil => b
   | StL.cons st r => StL.cons st (appendStL r b)
 
--- 切出一个语句：从 ts 开始，直到遇到"行首且欄位 <= bc"的 token（或 eof）。
+-- 切出一个语句：从 ts 开始，直到遇到"行首且欄位 <= bc"的 token（或 eof）。欄位剛好 = bc 的行首 `|` 是 match 分支的延續，不切。
 -- 结果是一个以 eof 结尾的新列表（piece），rest 是原列表中的剩余部分。
 partial def splitGo (ts : TL) (bc : Nat) (acc : TL) : SplitT :=
   match ts with
   | TL.nil => SplitT.mk (revTL acc (TL.cons Tok.eof 0 TL.nil)) TL.nil
   | TL.cons t p r => if isEof t then SplitT.mk (revTL acc (TL.cons Tok.eof 0 TL.nil)) ts
     else if (match acc with | TL.nil => false | TL.cons _ _ _ => true) && natEq (p % 2) 1 && (p % 1048576) / 2 <= bc
+      && !((isSym t "|" || isKw t "else") && natEq ((p % 1048576) / 2) bc)
       then SplitT.mk (revTL acc (TL.cons Tok.eof 0 TL.nil)) ts
       else splitGo r bc (TL.cons t p acc)
 
@@ -1229,8 +1640,36 @@ partial def dropSemiTL (r : TL) : TL :=
 partial def continuesBlock (r : TL) (bc : Nat) : Bool :=
   !(isEofTL r) && posFirst r && natEq (posCol r) bc
 
+-- v2.5 do 區塊裡的 let ⟨a, b⟩ := e / let ⟨a, b⟩ ← e：先綁到暫存變數，再逐一取出樣式變數
+partial def patVarsP (p : P) (acc : SL) : SL :=
+  match p with
+  | P.pvar x => SL.cons x acc
+  | P.pctor _ args => patVarsPL args acc
+  | _ => acc
+
+partial def patVarsPL (ps : PL2) (acc : SL) : SL :=
+  match ps with
+  | PL2.nil => acc
+  | PL2.cons h t => patVarsPL t (patVarsP h acc)
+
+partial def patLets (pat : P) (t : String) (vs : SL) : StL :=
+  match vs with
+  | SL.nil => StL.nil
+  | SL.cons v r => StL.cons (St.slet v (compileP (EL.cons (Expr.var t) EL.nil) (NRL.cons (NR.mk (PL2.cons pat PL2.nil) (Expr.var v)) NRL.nil))) (patLets pat t r)
+
+partial def parseStmtLetPat (ts : TL) : StsR :=
+  match parsePatN ts with
+  | PNR.mk pat r => (match "_pv" ++ natToStr (tokLC ts) with
+    | t => if isSym (tokOf r) ":=" || isSym (tokOf r) "<-" then (match parseExpr (restOf r) with
+        | PE.mk v r2 => StsR.mk (StL.cons (if isSym (tokOf r) ":=" then St.slet t v else St.sbind t v) (patLets pat t (patVarsP pat SL.nil))) r2)
+      else StsR.mk StL.nil TL.nil)
+
 partial def parseStmtsPiece (ts : TL) : StsR :=
-  match parseStmt ts with
+  if isKw (tokOf ts) "let" && (isSym (tokOf (restOf ts)) "⟨" || isSym (tokOf (restOf ts)) "(") then (match parseStmtLetPat (restOf ts) with
+    | StsR.mk ss pr => if isSym (tokOf pr) ";" && !(isEofTL (restOf pr)) then (match parseStmtsPiece (restOf pr) with
+        | StsR.mk ss2 lo => StsR.mk (appendStL ss ss2) lo)
+      else StsR.mk ss pr)
+  else match parseStmt ts with
   | StOne.mk st pr => if isSym (tokOf pr) ";" && !(isEofTL (restOf pr)) then (match parseStmtsPiece (restOf pr) with
     | StsR.mk ss2 lo => StsR.mk (StL.cons st ss2) lo)
     else StsR.mk (StL.cons st StL.nil) pr
@@ -1249,9 +1688,40 @@ partial def parseDoBlock (ts : TL) : PE :=
   match parseBlock ts (posCol ts) with
   | StsR.mk ss r => PE.mk (Expr.dob ss) r
 
+-- v2.6 lambda 參數逐一解析：名稱、(x y : T)（封閉型別時加標註）、樣式 (a, b) / ⟨a, b⟩
 partial def parseLam (ts : TL) : PE :=
-  match parseLamPs ts with
-  | SR.mk ps rv => if isSym (tokOf rv) "=>" then parseLamBody ps (parseExpr (restOf rv)) else PE.mk (Expr.nat 0) TL.nil
+  if isSym (tokOf ts) "=>" then (match parseExpr (restOf ts) with
+    | PE.mk b r => PE.mk (Expr.lam SL.nil b) r)
+  else if isIdTok (tokOf ts) && !(isReserved (idText (tokOf ts))) then lamAdd (idText (tokOf ts)) (parseLam (restOf ts))
+  else if isSym (tokOf ts) "⟨" || (isSym (tokOf ts) "(" && parenHasComma (restOf ts) 0) then (match parsePatN ts with
+    | PNR.mk pat r => lamPat ("_lpv" ++ toString (tokLC ts)) pat (parseLam r))
+  else if isSym (tokOf ts) "(" then (match collectNames (restOf ts) with
+    | SR.mk names r => if isSym (tokOf r) ")" then lamAddL names (parseLam (restOf r))
+      else if isSym (tokOf r) ":" then (match parseTyArrow (restOf r) with
+        | TR.mk t r2 => if isSym (tokOf r2) ")" && tyClosed t then lamTyped names t (parseLam (restOf r2))
+          else lamAddL names (parseLam (skipParen 1 (restOf r))))
+      else PE.mk (Expr.nat 0) TL.nil)
+  else PE.mk (Expr.nat 0) TL.nil
+
+partial def lamAdd (x : String) (p : PE) : PE :=
+  match p with
+  | PE.mk (Expr.lam ps b) r => PE.mk (Expr.lam (SL.cons x ps) b) r
+  | q => q
+
+partial def lamAddL (xs : SL) (p : PE) : PE :=
+  match p with
+  | PE.mk (Expr.lam ps b) r => PE.mk (Expr.lam (slAppend xs ps) b) r
+  | q => q
+
+partial def lamTyped (xs : SL) (t : Ty) (p : PE) : PE :=
+  match p with
+  | PE.mk (Expr.lam ps b) r => PE.mk (Expr.lam (slAppend (lamRen xs) ps) (lamAsc xs t b)) r
+  | q => q
+
+partial def lamPat (v : String) (pat : P) (p : PE) : PE :=
+  match p with
+  | PE.mk (Expr.lam ps b) r => PE.mk (Expr.lam (SL.cons v ps) (compileP (EL.cons (Expr.var v) EL.nil) (NRL.cons (NR.mk (PL2.cons pat PL2.nil) b) NRL.nil))) r
+  | q => q
 
 partial def parseLamBody (ps : SL) (p : PE) : PE :=
   match p with
@@ -1351,20 +1821,39 @@ partial def parseListPat (ts : TL) : PNR :=
        else if isSym (tokOf r) "]" then PNR.mk (P.pctor "List.cons" (PL2.cons p (PL2.cons (P.pctor "List.nil" PL2.nil) PL2.nil))) (restOf r)
        else PNR.mk p TL.nil))
 
+partial def parseAnonPat (ts : TL) (acc : PL2) : PNR :=
+  if isSym (tokOf ts) "⟩" then PNR.mk (P.pctor "#anon" (revPL2 acc)) (restOf ts)
+  else (match parsePatN ts with
+    | PNR.mk p r => if isSym (tokOf r) "," then parseAnonPat (restOf r) (PL2.cons p acc)
+      else if isSym (tokOf r) "⟩" then PNR.mk (P.pctor "#anon" (revPL2 (PL2.cons p acc))) (restOf r)
+      else PNR.mk p TL.nil)
+
 partial def parsePatAtomN (ts : TL) : PNR :=
   if isSym (tokOf ts) "(" then
     (match parsePatN (restOf ts) with
-    | PNR.mk p r => if isSym (tokOf r) ")" then PNR.mk p (restOf r) else PNR.mk p TL.nil)
+    | PNR.mk p r => if isSym (tokOf r) ")" then PNR.mk p (restOf r)
+      else if isSym (tokOf r) "," then parsePatTuple p (parsePatN (restOf r))
+      else PNR.mk p TL.nil)
   else if isSym (tokOf ts) "[" then parseListPat (restOf ts)
+  else if isSym (tokOf ts) "⟨" then parseAnonPat (restOf ts) PL2.nil
   else if isNumTok (tokOf ts) then PNR.mk (P.plit (numText (tokOf ts))) (restOf ts)
+  else if isIdTok (tokOf ts) && startsWith (idText (tokOf ts)) "#C:" then PNR.mk (P.plitc (strToNat (strSub (idText (tokOf ts)) 3 (strLen (idText (tokOf ts)))) 0 0)) (restOf ts)
   else if isIdTok (tokOf ts) then
     (let s := idText (tokOf ts);
      if strEq s "_" then PNR.mk P.pwild (restOf ts)
      else if strEq s "none" then PNR.mk (P.pctor "Option.none" PL2.nil) (restOf ts)
      else if strEq s "some" then PNR.mk (P.pctor "Option.some" PL2.nil) (restOf ts)
+     else if isLowerName s && isSym (tokOf (restOf ts)) "+" && isNumTok (tokOf (skipN ts 2)) then PNR.mk (P.pctor ("#suc:" ++ natToStr (numText (tokOf (skipN ts 2)))) (PL2.cons (P.pvar s) PL2.nil)) (skipN ts 3)
      else if isLowerName s then PNR.mk (P.pvar s) (restOf ts)
      else PNR.mk (P.pctor (aliasName s) PL2.nil) (restOf ts))
   else PNR.mk P.pwild TL.nil
+
+partial def parsePatTuple (p : P) (q : PNR) : PNR :=
+  match q with
+  | PNR.mk p2 r => if isSym (tokOf r) "," then (match parsePatTuple p2 (parsePatN (restOf r)) with
+      | PNR.mk t r3 => PNR.mk (P.pctor "Prod.mk" (PL2.cons p (PL2.cons t PL2.nil))) r3)
+    else if isSym (tokOf r) ")" then PNR.mk (P.pctor "Prod.mk" (PL2.cons p (PL2.cons p2 PL2.nil))) (restOf r)
+    else PNR.mk p TL.nil
 
 partial def parseCtorArgsN (c : String) (pre : PL2) (acc : PL2) (ts : TL) : PNR :=
   if startsPatAtom (tokOf ts) then
@@ -1415,9 +1904,17 @@ partial def tyRepHead (names : SL) (t : Ty) (rest : TyL) : TyL :=
   | SL.nil => rest
   | SL.cons _ r => TyL.cons t (tyRepHead r t rest)
 
+-- v2.6 隱式參數 {α : Type}、{α β} 直接略過（型別變數由自動繫結處理）
+partial def skipImplicit (ts : TL) (depth : Nat) : TL :=
+  if isEof (tokOf ts) then ts
+  else if isSym (tokOf ts) "{" then skipImplicit (restOf ts) (depth + 1)
+  else if isSym (tokOf ts) "}" then (if natEq depth 0 then restOf ts else skipImplicit (restOf ts) (depth - 1))
+  else skipImplicit (restOf ts) depth
+
 mutual
 partial def parseParams (ts : TL) : PBR :=
   if isSym (tokOf ts) "(" then parseBinderNames (restOf ts)
+  else if isSym (tokOf ts) "{" then parseParams (skipImplicit (restOf ts) 0)
   else if isSym (tokOf ts) "[" then parseDictBinder (restOf ts)
   else PBR.mk SL.nil TyL.nil ts
 
@@ -1444,6 +1941,22 @@ def consCL (cname : String) (n : Nat) (tys : TyL) (c : CLR) : CLR :=
   match c with
   | CLR.mk cl clr => CLR.mk (CL.cons cname n tys cl) clr
 
+-- v2.6 建構子型別簽名 `| node : Tree α → α → Tree α → Tree α`：取箭頭左側為參數型別
+partial def fnArgsTy (t : Ty) : TyL :=
+  match t with
+  | Ty.fn a b => TyL.cons a (fnArgsTy b)
+  | _ => TyL.nil
+
+partial def tylCount (ts : TyL) : Nat :=
+  match ts with
+  | TyL.nil => 0
+  | TyL.cons _ r => 1 + tylCount r
+
+partial def tylCat (a : TyL) (b : TyL) : TyL :=
+  match a with
+  | TyL.nil => b
+  | TyL.cons h r => TyL.cons h (tylCat r b)
+
 mutual
 partial def parseCtors (ts : TL) : CLR :=
   if isSym (tokOf ts) "|" then parseCtorGroups (idText (tokOf (restOf ts))) (parseParams (skipN ts 2))
@@ -1451,7 +1964,11 @@ partial def parseCtors (ts : TL) : CLR :=
 
 partial def parseCtorGroups (cname : String) (pb : PBR) : CLR :=
   match pb with
-  | PBR.mk ps tys r => consCL cname (slLen ps) tys (parseCtors r)
+  | PBR.mk ps tys r => if isSym (tokOf r) ":" then parseCtorSig cname ps tys (parseTyArrow (restOf r)) else consCL cname (slLen ps) tys (parseCtors r)
+
+partial def parseCtorSig (cname : String) (ps : SL) (tys : TyL) (p : TR) : CLR :=
+  match p with
+  | TR.mk t r => consCL cname (slLen ps + tylCount (fnArgsTy t)) (tylCat tys (fnArgsTy t)) (parseCtors r)
 end
 
 mutual
@@ -1480,9 +1997,9 @@ def parseInductiveDR (name : String) (params : SL) (c : CLR) : DR :=
   match c with
   | CLR.mk cl clr => DR.mk (Decl.inductiveD name params cl) (skipToTop clr)
 
-def parseStructDR (name : String) (f : PBR) : DR :=
+def parseStructDR (name : String) (ps : SL) (f : PBR) : DR :=
   match f with
-  | PBR.mk sl tys rv => DR.mk (Decl.structD name sl tys) (skipToTop rv)
+  | PBR.mk sl tys rv => DR.mk (Decl.structD name sl tys ps) (skipToTop rv)
 
 partial def skipTerBy (ts : TL) : TL :=
   if isKw (tokOf ts) "termination_by" || isKw (tokOf ts) "decreasing_by" then skipToTop (restOf ts)
@@ -1495,9 +2012,42 @@ def parseDefFin (name : String) (ps : SL) (ptys : TyL) (ret : Ty) (p : PE) : DR 
 def parseDefBody (name : String) (ps : SL) (ptys : TyL) (ret : Ty) (ts : TL) : DR :=
   parseDefFin name ps ptys ret (parseExpr ts)
 
+-- v2.6 方程式風格定義 `def f : A → B → C | p, q => e`：補上參數 _eq1.._eqk，本體為 match
+partial def eqnCommas (ts : TL) (depth : Nat) (acc : Nat) : Nat :=
+  if isEof (tokOf ts) then acc
+  else if depth == 0 && isSym (tokOf ts) "=>" then acc
+  else if isSym (tokOf ts) "(" || isSym (tokOf ts) "[" || isSym (tokOf ts) "⟨" || isSym (tokOf ts) "{" || isSym (tokOf ts) "#[" then eqnCommas (restOf ts) (depth + 1) acc
+  else if isSym (tokOf ts) ")" || isSym (tokOf ts) "]" || isSym (tokOf ts) "⟩" || isSym (tokOf ts) "}" then eqnCommas (restOf ts) (depth - 1) acc
+  else if depth == 0 && isSym (tokOf ts) "," then eqnCommas (restOf ts) depth (acc + 1)
+  else eqnCommas (restOf ts) depth acc
+
+partial def eqnVars (i : Nat) (k : Nat) : SL :=
+  if k < i then SL.nil else SL.cons ("_eq" ++ natToStr i) (eqnVars (i + 1) k)
+
+partial def eqnVarEs (xs : SL) : EL :=
+  match xs with
+  | SL.nil => EL.nil
+  | SL.cons x r => EL.cons (Expr.var x) (eqnVarEs r)
+
+partial def takeArrows (k : Nat) (t : Ty) : TyL :=
+  if k == 0 then TyL.nil else (match t with
+    | Ty.fn a b => TyL.cons a (takeArrows (k - 1) b)
+    | _ => TyL.nil)
+
+partial def dropArrows (k : Nat) (t : Ty) : Ty :=
+  if k == 0 then t else (match t with
+    | Ty.fn _ b => dropArrows (k - 1) b
+    | _ => t)
+
+def parseDefEqns (name : String) (ps : SL) (ptys : TyL) (t : Ty) (k : Nat) (r : TL) : DR :=
+  match eqnVars 1 k with
+  | vs => parseDefFin name (slAppend ps vs) (tylCat ptys (takeArrows k t)) (dropArrows k t) (parseMatchDone (eqnVarEs vs) (TL.cons (Tok.id "with") 0 r))
+
 def parseDefRetTy (name : String) (ps : SL) (ptys : TyL) (p : TR) : DR :=
   match p with
-  | TR.mk t r => if isSym (tokOf r) ":=" then parseDefBody name ps ptys t (restOf r) else DR.mk Decl.errD TL.nil
+  | TR.mk t r => if isSym (tokOf r) ":=" then parseDefBody name ps ptys t (restOf r)
+    else if isSym (tokOf r) "|" then parseDefEqns name ps ptys t (eqnCommas (restOf r) 0 0 + 1) r
+    else DR.mk Decl.errD TL.nil
 
 def parseDefRet (name : String) (ps : SL) (ptys : TyL) (ts : TL) : DR :=
   if isSym (tokOf ts) ":=" then parseDefBody name ps ptys (Ty.con "?" TyL.nil) (restOf ts)
@@ -1517,8 +2067,13 @@ def parseInductive (ts : TL) : DR :=
   else if isKw (tokOf (restOf ts)) "where" then parseIndP (idText (tokOf ts)) (PBR.mk SL.nil TyL.nil (restOf ts))
   else DR.mk Decl.errD TL.nil
 
+def parseStructP (name : String) (pb : PBR) : DR :=
+  match pb with
+  | PBR.mk ps _ rv => if isKw (tokOf rv) "where" then parseStructDR name ps (parseFields (restOf rv)) else DR.mk Decl.errD TL.nil
+
 def parseStructure (ts : TL) : DR :=
-  if isKw (tokOf (restOf ts)) "where" then parseStructDR (idText (tokOf ts)) (parseFields (skipN ts 2))
+  if isKw (tokOf (restOf ts)) "where" then parseStructDR (idText (tokOf ts)) SL.nil (parseFields (skipN ts 2))
+  else if isSym (tokOf (restOf ts)) "(" || isSym (tokOf (restOf ts)) "{" then parseStructP (idText (tokOf ts)) (parseParams (restOf ts))
   else DR.mk Decl.errD TL.nil
 
 def parseDef (ts : TL) : DR :=
@@ -1579,6 +2134,50 @@ def parseInstance (ts : TL) : DR :=
   if isSym (tokOf ts) ":" then parseInstanceDR (parseTyArrow (restOf ts))
   else DR.mk Decl.errD TL.nil
 
+-- v2.7：@[extern "c_name"] FFI。宣告綁定到 C 函式（lean0 ABI：參數與回傳皆為 V）。
+partial def isCIdGo (s : String) (i : Nat) : Bool :=
+  if strLen s <= i then true
+  else (let b := strByte s i; (isLower b || isUpper b || isDigit b || natEq b 95) && isCIdGo s (i + 1))
+
+def isCIdent (s : String) : Bool := 0 < strLen s && !(isDigit (strByte s 0)) && isCIdGo s 0
+
+partial def skipToTopAt (ts : TL) : TL :=
+  if isTopKw (tokOf ts) || isSym (tokOf ts) "@" then ts else skipToTopAt (restOf ts)
+
+def extBody (c : String) (ps : SL) : Expr := Expr.call ("#ext:" ++ c) (eqnVarEs ps)
+
+def extWrap (c : String) (r : DR) : DR :=
+  match r with
+  | DR.mk d rest => (match d with
+    | Decl.funcD n ps ptys ret _ => DR.mk (Decl.funcD n ps ptys ret (extBody c ps)) rest
+    | _ => DR.mk Decl.errD TL.nil)
+
+def extOpaqueTy (c : String) (name : String) (ps : SL) (ptys : TyL) (p : TR) : DR :=
+  match p with
+  | TR.mk t r => (let k := tylCount (fnArgsTy t);
+     let vs := eqnVars 1 k;
+     let aps := slAppend ps vs;
+     DR.mk (Decl.funcD name aps (tylCat ptys (takeArrows k t)) (dropArrows k t) (extBody c aps)) (skipToTopAt r))
+
+def extOpaque (c : String) (name : String) (pb : PBR) : DR :=
+  match pb with
+  | PBR.mk ps ptys r => if isSym (tokOf r) ":" then extOpaqueTy c name ps ptys (parseTyArrow (restOf r)) else DR.mk Decl.errD TL.nil
+
+partial def parseExternDecl (c : String) (ts : TL) : DR :=
+  if !(isCIdent c) then DR.mk Decl.errD TL.nil
+  else if isKw (tokOf ts) "private" || isKw (tokOf ts) "protected" || isKw (tokOf ts) "noncomputable" || isKw (tokOf ts) "unsafe" then parseExternDecl c (restOf ts)
+  else if isKw (tokOf ts) "opaque" then extOpaque c (idText (tokOf (restOf ts))) (parseParams (restOf (restOf ts)))
+  else if isKw (tokOf ts) "def" then extWrap c (parseDef (restOf ts))
+  else if isKw (tokOf ts) "partial" then extWrap c (parseDef (restOf (restOf ts)))
+  else DR.mk Decl.errD TL.nil
+
+def parseAttrDecl (ts : TL) : DR :=
+  if isSym (tokOf ts) "[" && strEq (idText (tokOf (restOf ts))) "extern" then
+    (match tokOf (skipN ts 2) with
+    | Tok.str c => if isSym (tokOf (skipN ts 3)) "]" then parseExternDecl c (skipN ts 4) else DR.mk Decl.errD TL.nil
+    | _ => DR.mk Decl.errD TL.nil)
+  else DR.mk Decl.skipD (skipAttr ts)
+
 def parseDecl (ts : TL) : DR :=
   if isKw (tokOf ts) "class" then parseClass (restOf ts)
   else if isKw (tokOf ts) "instance" then parseInstance (restOf ts)
@@ -1596,7 +2195,7 @@ def parseDecl (ts : TL) : DR :=
   else if isKw (tokOf ts) "mutual" || isKw (tokOf ts) "section" then DR.mk Decl.skipD (skipToTop (restOf ts))
   else if isKw (tokOf ts) "import" || isKw (tokOf ts) "theorem" || isKw (tokOf ts) "lemma" || isKw (tokOf ts) "example" || isKw (tokOf ts) "abbrev" || isKw (tokOf ts) "opaque" || isKw (tokOf ts) "axiom" || isKw (tokOf ts) "constant" || isKw (tokOf ts) "variable" || isKw (tokOf ts) "universe" || isKw (tokOf ts) "set_option" || isKw (tokOf ts) "attribute" || isKw (tokOf ts) "export" || isKw (tokOf ts) "noncomputable" || isKw (tokOf ts) "unsafe" then DR.mk Decl.skipD (skipToTop (restOf ts))
   else if isKw (tokOf ts) "private" || isKw (tokOf ts) "protected" then DR.mk Decl.skipD (restOf ts)
-  else if isSym (tokOf ts) "@" then DR.mk Decl.skipD (skipAttr (restOf ts))
+  else if isSym (tokOf ts) "@" then parseAttrDecl (restOf ts)
   else if isSym (tokOf ts) "#" then DR.mk Decl.skipD (skipToTop (restOf ts))
   else DR.mk Decl.errD TL.nil
 
@@ -1620,6 +2219,19 @@ partial def parseWhereBlock (ts : TL) : WDR :=
     | DR.mk d r => (match parseWhereBlock r with
       | WDR.mk rest rr => WDR.mk (DL.cons d rest) rr))
   else WDR.mk DL.nil ts
+
+-- v2.6 structure 欄位投影函式 S.f（讓 Prod.fst 等可當值傳遞；參數名 _projself 標記，介面檔不輸出）
+partial def projTys (ps : SL) : TyL :=
+  match ps with
+  | SL.nil => TyL.nil
+  | SL.cons p r => TyL.cons (Ty.gen p) (projTys r)
+
+partial def projDecls (sn : String) (st : Ty) (fs : SL) (tys : TyL) : DL :=
+  match fs with
+  | SL.nil => DL.nil
+  | SL.cons f fr => (match tys with
+    | TyL.cons t tr => DL.cons (Decl.funcD (sn ++ "." ++ f) (SL.cons "_projself" SL.nil) (TyL.cons st TyL.nil) t (Expr.var ("_projself." ++ f))) (projDecls sn st fr tr)
+    | TyL.nil => DL.nil)
 
 mutual
 partial def parseProgram (ts : TL) : DL :=
@@ -1646,7 +2258,9 @@ partial def parseProgramDR (p : DR) : DL :=
       (if isKw (tokOf r) "where" then
         (match parseWhereBlock (restOf r) with
         | WDR.mk wd r2 => appendDL wd (DL.cons d (parseProgram r2)))
-       else DL.cons d (parseProgram r)))
+       else (match d with
+         | Decl.structD sn fs tys ps => DL.cons d (appendDL (projDecls sn (Ty.con sn (projTys ps)) fs tys) (parseProgram r))
+         | _ => DL.cons d (parseProgram r))))
 end
 
 -- ============ 6. 代码生成：查找与字符串工具 ============
@@ -1660,13 +2274,22 @@ partial def clTag (tn : String) (cl : CL) (name : String) (i : Nat) : Nat :=
 def declCtorTag (d : Decl) (name : String) : Nat :=
   match d with
   | Decl.inductiveD tn _ cl => clTag tn cl name 0
-  | Decl.structD sn _ _ => if strEq name (sn ++ ".mk") then 1 else 0
+  | Decl.structD sn _ _ _ => if strEq name (sn ++ ".mk") then 1 else 0
   | _ => 0
+
+partial def strHash (s : String) (i : Nat) (h : Nat) : Nat :=
+  if i < strLen s then strHash s (i + 1) ((h * 31 + strByte s i) % 1048573) else h
+
+def hsSize : Nat := 4096
+
+def hsKey (s : String) : Nat := strHash s 0 7 % hsSize
 
 partial def ctorTag (ds : DL) (name : String) : Nat :=
   match ds with
   | DL.nil => 0
-  | DL.cons d rest => if natEq (declCtorTag d name) 0 then ctorTag rest name else declCtorTag d name
+  | DL.cons d rest => (match d with
+    | Decl.idxD bk => ctorTag (bk[hsKey name]!) name
+    | _ => if natEq (declCtorTag d name) 0 then ctorTag rest name else declCtorTag d name)
 
 def declFnArity (d : Decl) (name : String) : Nat :=
   match d with
@@ -1676,7 +2299,9 @@ def declFnArity (d : Decl) (name : String) : Nat :=
 partial def fnArity (ds : DL) (name : String) : Nat :=
   match ds with
   | DL.nil => 0
-  | DL.cons d rest => if natEq (declFnArity d name) 0 then fnArity rest name else declFnArity d name
+  | DL.cons d rest => (match d with
+    | Decl.idxD bk => fnArity (bk[hsKey name]!) name
+    | _ => if natEq (declFnArity d name) 0 then fnArity rest name else declFnArity d name)
 
 partial def slIndex (l : SL) (f : String) (i : Nat) : Nat :=
   match l with
@@ -1685,13 +2310,15 @@ partial def slIndex (l : SL) (f : String) (i : Nat) : Nat :=
 
 def declFieldIdx (d : Decl) (f : String) : Nat :=
   match d with
-  | Decl.structD _ sl _ => slIndex sl f 0
+  | Decl.structD _ sl _ _ => slIndex sl f 0
   | _ => 0
 
 partial def fieldIdx (ds : DL) (f : String) : Nat :=
   match ds with
   | DL.nil => 0
-  | DL.cons d rest => if natEq (declFieldIdx d f) 0 then fieldIdx rest f else declFieldIdx d f
+  | DL.cons d rest => (match d with
+    | Decl.idxD bk => fieldIdx (bk[hsKey f]!) f
+    | _ => if natEq (declFieldIdx d f) 0 then fieldIdx rest f else declFieldIdx d f)
 
 partial def splitDot (s : String) (i : Nat) (st : Nat) : SL :=
   if i < strLen s then
@@ -1817,6 +2444,7 @@ partial def isLocalIn (ds : DL) (x : String) : Bool :=
   | DL.nil => false
   | DL.cons d r => (match d with
     | Decl.localD v => strEq v x || isLocalIn r x
+    | Decl.idxD _ => false
     | _ => isLocalIn r x)
 
 def lamName (pre : String) (n : Nat) : String := pre ++ "_lam" ++ natToStr n
@@ -1824,6 +2452,80 @@ def lamName (pre : String) (n : Nat) : String := pre ++ "_lam" ++ natToStr n
 partial def cloArgsFrom (k : Nat) (ncap : Nat) (np : Nat) : String :=
   if k < ncap + np then (if natEq k 0 then "" else ", ") ++ (if k < ncap then "((Node*)self)->f[" ++ natToStr (2 + k) ++ "]" else "a[" ++ natToStr (k - ncap) ++ "]") ++ cloArgsFrom (k + 1) ncap np
   else ""
+
+def hsHas (hs : Array SL) (s : String) : Bool := slHas (hs[hsKey s]!) s
+
+def hsAdd (hs : Array SL) (s : String) : Array SL :=
+  if hsHas hs s then hs else hs.set! (hsKey s) (SL.cons s (hs[hsKey s]!))
+
+-- v2.8：字串清單轉雜湊集合（名稱解析用）
+partial def slToHs (l : SL) (hs : Array SL) : Array SL :=
+  match l with
+  | SL.nil => hs
+  | SL.cons x r => slToHs r (hsAdd hs x)
+
+-- v2.5 名稱 → 宣告（雜湊分桶）；提升階段用來把當成值的全域函式做 η 展開
+partial def fnBuckets (ds : DL) (fb : Array DL) : Array DL :=
+  match ds with
+  | DL.nil => fb
+  | DL.cons d r => (match d with
+    | Decl.funcD n _ _ _ _ => fnBuckets r (fb.set! (hsKey n) (DL.cons d (fb[hsKey n]!)))
+    | _ => fnBuckets r fb)
+
+-- v2.8 全域宣告索引：Decl.idxD 放在宣告清單最前面，後面仍保留完整清單。
+-- 熱門查詢（globalTy／ctorTag／fnArity／fieldIdx／methodClassOf…）遇到它就改查雜湊桶並停止線性掃描；
+-- 其他走訪函式照常略過它。桶內宣告維持原清單順序（取第一個符合的語意不變）。
+partial def clKeys (tn : String) (cl : CL) : SL :=
+  match cl with
+  | CL.nil => SL.nil
+  | CL.cons cn _ _ rest => SL.cons (tn ++ "." ++ cn) (clKeys tn rest)
+
+def declKeys (d : Decl) : SL :=
+  match d with
+  | Decl.funcD n _ _ _ _ => SL.cons n SL.nil
+  | Decl.inductiveD tn _ cl => SL.cons tn (clKeys tn cl)
+  | Decl.structD sn fl _ _ => SL.cons sn (SL.cons (sn ++ ".mk") fl)
+  | Decl.classD cn _ ms _ => SL.cons cn ms
+  | _ => SL.nil
+
+partial def bkAddKeys (bk : Array DL) (d : Decl) (ks : SL) : Array DL :=
+  match ks with
+  | SL.nil => bk
+  | SL.cons k r => bkAddKeys (bk.set! (hsKey k) (DL.cons d (bk[hsKey k]!))) d r
+
+partial def revDL (ds : DL) (acc : DL) : DL :=
+  match ds with
+  | DL.nil => acc
+  | DL.cons d r => revDL r (DL.cons d acc)
+
+partial def bkBuild (rds : DL) (bk : Array DL) : Array DL :=
+  match rds with
+  | DL.nil => bk
+  | DL.cons d r => bkBuild r (bkAddKeys bk d (declKeys d))
+
+def withIdx (ds : DL) : DL := DL.cons (Decl.idxD (bkBuild (revDL ds DL.nil) (Array.replicate hsSize DL.nil))) ds
+
+-- 全域函式的參數個數（找不到或沒有參數則為 0）
+def etaN (ft : Array DL) (x : String) : Nat :=
+  match fnArity (ft[hsKey x]!) x with
+  | k => if k < 2 then 0 else k - 1
+
+partial def etaVars (n : Nat) (i : Nat) (k : Nat) : SL :=
+  if i < k then SL.cons ("_eta" ++ natToStr n ++ "_" ++ natToStr i) (etaVars n (i + 1) k) else SL.nil
+
+partial def varsEL (vs : SL) : EL :=
+  match vs with
+  | SL.nil => EL.nil
+  | SL.cons v r => EL.cons (Expr.var v) (varsEL r)
+
+partial def appendELx (a : EL) (b : EL) : EL :=
+  match a with
+  | EL.nil => b
+  | EL.cons h r => EL.cons h (appendELx r b)
+
+def etaLam (f : String) (xs : EL) (k : Nat) (n : Nat) : Expr :=
+  match etaVars n 0 k with
+  | vs => Expr.lam vs (Expr.call f (appendELx xs (varsEL vs)))
 
 structure LR where
   le : Expr
@@ -1844,45 +2546,53 @@ structure LRA where
   deriving Inhabited
 
 mutual
-partial def liftE (sc : SL) (pre : String) (n : Nat) (e : Expr) : LR :=
+partial def liftE (ft : Array DL) (sc : SL) (pre : String) (n : Nat) (e : Expr) : LR :=
   match e with
-  | Expr.call f xs => (match liftEL sc pre n xs with | LRL.mk xs2 n2 x2 => LR.mk (Expr.call f xs2) n2 x2)
-  | Expr.bin op a b => (match liftE sc pre n a with | LR.mk ea n1 x1 => (match liftE sc pre n1 b with | LR.mk eb n2 x2 => LR.mk (Expr.bin op ea eb) n2 (appendDL x1 x2)))
-  | Expr.bnot a => (match liftE sc pre n a with | LR.mk ea n1 x1 => LR.mk (Expr.bnot ea) n1 x1)
-  | Expr.ifE c t f => (match liftE sc pre n c with | LR.mk ec n1 x1 => (match liftE sc pre n1 t with | LR.mk et n2 x2 => (match liftE sc pre n2 f with | LR.mk ef n3 x3 => LR.mk (Expr.ifE ec et ef) n3 (appendDL x1 (appendDL x2 x3)))))
-  | Expr.mat s arms => (match liftE sc pre n s with | LR.mk es n1 x1 => (match liftAL sc pre n1 arms with | LRA.mk as2 n2 x2 => LR.mk (Expr.mat es as2) n2 (appendDL x1 x2)))
-  | Expr.letE x v b => (match liftE sc pre n v with | LR.mk ev n1 x1 => (match liftE (SL.cons x sc) pre n1 b with | LR.mk eb n2 x2 => LR.mk (Expr.letE x ev eb) n2 (appendDL x1 x2)))
-  | Expr.lam ps b => (match liftE (slAddVars ps sc) pre (n + 1) b with | LR.mk eb n2 x2 => LR.mk (Expr.clo (lamName pre n) (slLen ps) (capsExprs (capsOf sc ps))) n2 (appendDL x2 (DL.cons (Decl.lamD (lamName pre n) (capsOf sc ps) ps eb) DL.nil)))
+  | Expr.var x => if slHas sc x then LR.mk e n DL.nil
+    else (match etaN ft x with
+      | k => if natEq k 0 then LR.mk e n DL.nil else liftE ft sc pre n (etaLam x EL.nil k n))
+  | Expr.call f xs => if !(slHas sc f) && elLen xs < etaN ft f && !(elNil xs) then liftE ft sc pre n (etaLam f xs (etaN ft f - elLen xs) n) else (match liftEL ft sc pre n xs with | LRL.mk xs2 n2 x2 => LR.mk (Expr.call f xs2) n2 x2)
+  | Expr.bin op a b => (match liftE ft sc pre n a with | LR.mk ea n1 x1 => (match liftE ft sc pre n1 b with | LR.mk eb n2 x2 => LR.mk (Expr.bin op ea eb) n2 (appendDL x1 x2)))
+  | Expr.bnot a => (match liftE ft sc pre n a with | LR.mk ea n1 x1 => LR.mk (Expr.bnot ea) n1 x1)
+  | Expr.ifE c t f => (match liftE ft sc pre n c with | LR.mk ec n1 x1 => (match liftE ft sc pre n1 t with | LR.mk et n2 x2 => (match liftE ft sc pre n2 f with | LR.mk ef n3 x3 => LR.mk (Expr.ifE ec et ef) n3 (appendDL x1 (appendDL x2 x3)))))
+  | Expr.mat s arms => (match liftE ft sc pre n s with | LR.mk es n1 x1 => (match liftAL ft sc pre n1 arms with | LRA.mk as2 n2 x2 => LR.mk (Expr.mat es as2) n2 (appendDL x1 x2)))
+  | Expr.letE x v b => (match liftE ft sc pre n v with | LR.mk ev n1 x1 => (match liftE ft (SL.cons x sc) pre n1 b with | LR.mk eb n2 x2 => LR.mk (Expr.letE x ev eb) n2 (appendDL x1 x2)))
+  | Expr.lam ps b => (match liftE ft (slAddVars ps sc) pre (n + 1) b with | LR.mk eb n2 x2 => LR.mk (Expr.clo (lamName pre n) (slLen ps) (capsExprs (capsOf sc ps))) n2 (appendDL x2 (DL.cons (Decl.lamD (lamName pre n) (capsOf sc ps) ps eb) DL.nil)))
   | _ => LR.mk e n DL.nil
 
-partial def liftEL (sc : SL) (pre : String) (n : Nat) (xs : EL) : LRL :=
+partial def liftEL (ft : Array DL) (sc : SL) (pre : String) (n : Nat) (xs : EL) : LRL :=
   match xs with
   | EL.nil => LRL.mk EL.nil n DL.nil
-  | EL.cons e r => (match liftE sc pre n e with | LR.mk e2 n1 x1 => (match liftEL sc pre n1 r with | LRL.mk r2 n2 x2 => LRL.mk (EL.cons e2 r2) n2 (appendDL x1 x2)))
+  | EL.cons e r => (match liftE ft sc pre n e with | LR.mk e2 n1 x1 => (match liftEL ft sc pre n1 r with | LRL.mk r2 n2 x2 => LRL.mk (EL.cons e2 r2) n2 (appendDL x1 x2)))
 
-partial def liftAL (sc : SL) (pre : String) (n : Nat) (arms : AL) : LRA :=
+partial def liftAL (ft : Array DL) (sc : SL) (pre : String) (n : Nat) (arms : AL) : LRA :=
   match arms with
   | AL.nil => LRA.mk AL.nil n DL.nil
-  | AL.cons cn vs body rest => (match liftE (slAddVars vs sc) pre n body with | LR.mk b2 n1 x1 => (match liftAL sc pre n1 rest with | LRA.mk r2 n2 x2 => LRA.mk (AL.cons cn vs b2 r2) n2 (appendDL x1 x2)))
+  | AL.cons cn vs body rest => (match liftE ft (slAddVars vs sc) pre n body with | LR.mk b2 n1 x1 => (match liftAL ft sc pre n1 rest with | LRA.mk r2 n2 x2 => LRA.mk (AL.cons cn vs b2 r2) n2 (appendDL x1 x2)))
 end
 
-partial def liftDecls (cur : DL) : DL :=
+partial def liftDecls (ft : Array DL) (cur : DL) : DL :=
   match cur with
   | DL.nil => DL.nil
   | DL.cons d r => (match d with
-    | Decl.funcD nm ps ptys ret body => (match liftE ps nm 0 body with | LR.mk b2 _ x1 => DL.cons (Decl.funcD nm ps ptys ret b2) (appendDL x1 (liftDecls r)))
-    | _ => DL.cons d (liftDecls r))
+    | Decl.funcD nm ps ptys ret body => (match liftE ft ps nm 0 body with | LR.mk b2 _ x1 => DL.cons (Decl.funcD nm ps ptys ret b2) (appendDL x1 (liftDecls ft r)))
+    | _ => DL.cons d (liftDecls ft r))
 
-def liftProg (ds : DL) : DL := liftDecls ds
+def liftProg (ds : DL) : DL := liftDecls (fnBuckets ds (Array.replicate hsSize DL.nil)) ds
+
+-- v2.7：分檔編譯時，外部模組（介面）的函式當值使用也要 η 展開成閉包
+def liftProgM (ext cur : DL) : DL := liftDecls (fnBuckets (appendDL ext cur) (Array.replicate hsSize DL.nil)) cur
 
 -- ============ 6c. 类型检查（统一化 + HM 风格推导）============
 -- 统一变量 mv 的解存放在替换表 SubL 中（函数式，无可变状态）。
 -- 第一个错误记在 TSt.terr 中（空串表示没有错误），之后的步骤不再覆盖它。
 -- 约定：Char 当作 Nat；未标注返回类型的定义，返回类型为 ?（可与任何类型统一）。
 
+-- v2.2：替換表由關聯串列改為以 id 二進位為鍵的持久 trie（查找/插入 O(log n)）。
+-- 鍵 k：0 為本節點；奇數走左子樹 (k-1)/2；正偶數走右子樹 (k-2)/2。
 inductive SubL where
   | nil
-  | cons (id : Nat) (t : Ty) (r : SubL)
+  | node (has : Bool) (t : Ty) (l : SubL) (r : SubL)
   deriving Inhabited
 
 inductive TEnv where
@@ -1932,6 +2642,19 @@ structure LamB where
 def tNat : Ty := Ty.con "Nat" TyL.nil
 def tBool : Ty := Ty.con "Bool" TyL.nil
 def tStr : Ty := Ty.con "String" TyL.nil
+def tFloat : Ty := Ty.con "Float" TyL.nil
+def tInt : Ty := Ty.con "Int" TyL.nil
+def tChar : Ty := Ty.con "Char" TyL.nil
+def tBA : Ty := Ty.con "ByteArray" TyL.nil
+def tU8 : Ty := Ty.con "UInt8" TyL.nil
+
+-- (e : Int) 的標註：允許 Nat 自動轉型
+partial def ascInt (xs : EL) : Bool :=
+  match xs with
+  | EL.cons _ (EL.cons te EL.nil) => (match tyOfE te with
+    | Ty.con n TyL.nil => strEq n "Int"
+    | _ => false)
+  | _ => false
 def anyTy : Ty := Ty.con "?" TyL.nil
 
 partial def isAny (t : Ty) : Bool :=
@@ -1940,6 +2663,9 @@ partial def isAny (t : Ty) : Bool :=
   | _ => false
 
 def isCmp (op : String) : Bool := strEq op "<" || strEq op ">" || strEq op "<=" || strEq op ">="
+
+-- v2.6 Nat→Int 自動轉型的二元運算（一邊 Int、一邊 Nat 時 Nat 那邊包 Int.ofNat）
+def coeOp (op : String) : Bool := isCmp op || strEq op "+" || strEq op "-" || strEq op "*" || strEq op "/" || strEq op "%" || strEq op "==" || strEq op "!="
 
 partial def freshTy (st : TSt) : TyS :=
   match st with
@@ -1971,10 +2697,26 @@ partial def showArgs (l : TyL) : String :=
 end
 
 -- 替换表
-partial def subGet (s : SubL) (id : Nat) : Ty :=
+partial def subGetK (s : SubL) (k : Nat) (id : Nat) : Ty :=
   match s with
   | SubL.nil => Ty.mv id
-  | SubL.cons j t r => if natEq j id then t else subGet r id
+  | SubL.node has t l r =>
+    if natEq k 0 then (if has then t else Ty.mv id)
+    else if natEq (k % 2) 1 then subGetK l ((k - 1) / 2) id
+    else subGetK r ((k - 2) / 2) id
+
+def subGet (s : SubL) (id : Nat) : Ty := subGetK s id id
+
+partial def subPut (s : SubL) (k : Nat) (v : Ty) : SubL :=
+  match s with
+  | SubL.nil =>
+    if natEq k 0 then SubL.node true v SubL.nil SubL.nil
+    else if natEq (k % 2) 1 then SubL.node false v (subPut SubL.nil ((k - 1) / 2) v) SubL.nil
+    else SubL.node false v SubL.nil (subPut SubL.nil ((k - 2) / 2) v)
+  | SubL.node has t l r =>
+    if natEq k 0 then SubL.node true v l r
+    else if natEq (k % 2) 1 then SubL.node has t (subPut l ((k - 1) / 2) v) r
+    else SubL.node has t l (subPut r ((k - 2) / 2) v)
 
 partial def resolveHead (s : SubL) (t : Ty) : Ty :=
   match t with
@@ -2019,8 +2761,8 @@ partial def unifyR (s : SubL) (a : Ty) (b : Ty) : UR :=
 
 partial def unifyVar (s : SubL) (i : Nat) (b : Ty) : UR :=
   match b with
-  | Ty.mv j => if natEq i j then UR.mk s true else UR.mk (SubL.cons i b s) true
-  | _ => if occursIn s i b then UR.mk s false else UR.mk (SubL.cons i b s) true
+  | Ty.mv j => if natEq i j then UR.mk s true else UR.mk (subPut s i b) true
+  | _ => if occursIn s i b then UR.mk s false else UR.mk (subPut s i b) true
 
 partial def unifyNonVar (s : SubL) (a : Ty) (b : Ty) : UR :=
   if isAny a || isAny b then UR.mk s true
@@ -2147,26 +2889,90 @@ partial def structFieldTy (ds : DL) (sn : String) (f : String) : Ty :=
   match ds with
   | DL.nil => anyTy
   | DL.cons d r => (match d with
-    | Decl.structD n fs tys => if strEq n sn then fieldAt fs tys f else structFieldTy r sn f
+    | Decl.structD n fs tys _ => if strEq n sn then fieldAt fs tys f else structFieldTy r sn f
     | _ => structFieldTy r sn f)
+
+-- v2.6 帶型別參數的 structure：欄位型別中的參數換成實際型別引數
+partial def structParams (ds : DL) (sn : String) : SL :=
+  match ds with
+  | DL.nil => SL.nil
+  | DL.cons d r => (match d with
+    | Decl.structD n _ _ ps => if strEq n sn then ps else structParams r sn
+    | _ => structParams r sn)
+
+partial def zipEnv (ps : SL) (args : TyL) : TEnv :=
+  match ps with
+  | SL.nil => TEnv.nil
+  | SL.cons p r => (match args with
+    | TyL.cons a ar => TEnv.cons p a (zipEnv r ar)
+    | TyL.nil => TEnv.nil)
+
+partial def fieldTyAt (ds : DL) (t : Ty) (f : String) : Ty :=
+  match t with
+  | Ty.con sn args => (match structParams ds sn with
+    | SL.nil => structFieldTy ds sn f
+    | ps => instTy (zipEnv ps args) (structFieldTy ds sn f))
+  | _ => anyTy
+
+def tArr : Ty := Ty.con "Array" (TyL.cons (Ty.gen "a") TyL.nil)
+
+partial def numBuiltinTy (name : String) : Ty :=
+  let ga := Ty.gen "a"
+  if strEq name "uOfNat" then fnChain (TyL.cons tNat (TyL.cons tNat TyL.nil)) ga
+  else if strEq name "uArith" then fnChain (TyL.cons tNat (TyL.cons tNat (TyL.cons ga (TyL.cons ga TyL.nil)))) ga
+  else if strEq name "uCast" || strEq name "fToU64" then fnChain (TyL.cons ga TyL.nil) (Ty.gen "b")
+  else if strEq name "fArith" || strEq name "iArith" then fnChain (TyL.cons tNat (TyL.cons ga (TyL.cons ga TyL.nil))) ga
+  else if strEq name "fCmp" || strEq name "iCmp" then fnChain (TyL.cons tNat (TyL.cons ga (TyL.cons ga TyL.nil))) tBool
+  else if strEq name "fPow" then fnChain (TyL.cons ga (TyL.cons ga TyL.nil)) ga
+  else if strEq name "fOfNat" || strEq name "iOfNat" then fnChain (TyL.cons tNat TyL.nil) ga
+  else if strEq name "iToNat" || strEq name "iNatAbs" then fnChain (TyL.cons ga TyL.nil) tNat
+  else if strEq name "fToStr" || strEq name "iToStr" then fnChain (TyL.cons ga TyL.nil) tStr
+  else if strEq name "strLt" then fnChain (TyL.cons tStr (TyL.cons tStr TyL.nil)) tBool
+  else if strEq name "eqD" then fnChain (TyL.cons tStr (TyL.cons ga (TyL.cons ga TyL.nil))) tBool
+  else if strEq name "showD" then fnChain (TyL.cons tStr (TyL.cons ga TyL.nil)) tStr
+  else fnChain (TyL.cons ga TyL.nil) ga
 
 partial def builtinTy (name : String) : Ty :=
   if strEq name "natEq" then fnChain (TyL.cons tNat (TyL.cons tNat TyL.nil)) tBool
   else if strEq name "strEq" then fnChain (TyL.cons tStr (TyL.cons tStr TyL.nil)) tBool
   else if strEq name "strLen" then fnChain (TyL.cons tStr TyL.nil) tNat
+  else if strEq name "hsKey" then fnChain (TyL.cons tStr TyL.nil) tNat
+  else if strEq name "layoutPos" then fnChain (TyL.cons tStr (TyL.cons tNat TyL.nil)) tNat
   else if strEq name "strByte" then fnChain (TyL.cons tStr (TyL.cons tNat TyL.nil)) tNat
   else if strEq name "strSub" then fnChain (TyL.cons tStr (TyL.cons tNat (TyL.cons tNat TyL.nil))) tStr
   else if strEq name "natToStr" then fnChain (TyL.cons tNat TyL.nil) tStr
   else if strEq name "byteStr" || strEq name "utf8Str" then fnChain (TyL.cons tNat TyL.nil) tStr
   else if strEq name "strConcat" then fnChain (TyL.cons (Ty.con "List" (TyL.cons tStr TyL.nil)) TyL.nil) tStr
-  else if strEq name "Char.toNat" || strEq name "Char.ofNat" then fnChain (TyL.cons tNat TyL.nil) tNat
+  else if strEq name "Char.toNat" then fnChain (TyL.cons tChar TyL.nil) tNat
+  else if strEq name "Char.ofNat" then fnChain (TyL.cons tNat TyL.nil) tChar
   else if strEq name "Bool.true" || strEq name "Bool.false" then tBool
   else if strEq name "IO.println" then fnChain (TyL.cons tStr TyL.nil) (Ty.con "Unit" TyL.nil)
   else if strEq name "IO.print" || strEq name "IO.eprint" || strEq name "IO.eprintln" then fnChain (TyL.cons tStr TyL.nil) (Ty.con "Unit" TyL.nil)
   else if strEq name "IO.FS.readFile" then fnChain (TyL.cons tStr TyL.nil) tStr
   else if strEq name "toString" then fnChain (TyL.cons tNat TyL.nil) tStr
   else if strEq name "pure" then fnChain (TyL.cons (Ty.gen "a") TyL.nil) (Ty.gen "a")
+  else if strEq name "forInL" then fnChain (TyL.cons (Ty.gen "a") TyL.nil) (Ty.gen "b")
+  else if strEq name "arrEmpty" then tArr
+  else if strEq name "arrPush" then fnChain (TyL.cons tArr (TyL.cons (Ty.gen "a") TyL.nil)) tArr
+  else if strEq name "arrGet" then fnChain (TyL.cons tArr (TyL.cons tNat TyL.nil)) (Ty.gen "a")
+  else if strEq name "arrSet" then fnChain (TyL.cons tArr (TyL.cons tNat (TyL.cons (Ty.gen "a") TyL.nil))) tArr
+  else if strEq name "arrSize" then fnChain (TyL.cons tArr TyL.nil) tNat
+  else if strEq name "arrPop" then fnChain (TyL.cons tArr TyL.nil) tArr
+  else if strEq name "arrToList" then fnChain (TyL.cons tArr TyL.nil) (Ty.con "List" (TyL.cons (Ty.gen "a") TyL.nil))
   else if strEq name "Unit.unit" then Ty.con "Unit" TyL.nil
+  else if strEq name "baEmpty" then tBA
+  else if strEq name "baPush" then fnChain (TyL.cons tBA (TyL.cons tU8 TyL.nil)) tBA
+  else if strEq name "baSize" then fnChain (TyL.cons tBA TyL.nil) tNat
+  else if strEq name "baGet" then fnChain (TyL.cons tBA (TyL.cons tNat TyL.nil)) tU8
+  else if strEq name "baSet" then fnChain (TyL.cons tBA (TyL.cons tNat (TyL.cons tU8 TyL.nil))) tBA
+  else if strEq name "baAppend" then fnChain (TyL.cons tBA (TyL.cons tBA TyL.nil)) tBA
+  else if strEq name "baExtract" then fnChain (TyL.cons tBA (TyL.cons tNat (TyL.cons tNat TyL.nil))) tBA
+  else if strEq name "baOfStr" || strEq name "baRead" then fnChain (TyL.cons tStr TyL.nil) tBA
+  else if strEq name "baToStr" then fnChain (TyL.cons tBA TyL.nil) tStr
+  else if strEq name "baEq" then fnChain (TyL.cons tBA (TyL.cons tBA TyL.nil)) tBool
+  else if strEq name "baWrite" then fnChain (TyL.cons tStr (TyL.cons tBA TyL.nil)) (Ty.con "Unit" TyL.nil)
+  else if strEq name "strWrite" then fnChain (TyL.cons tStr (TyL.cons tStr TyL.nil)) (Ty.con "Unit" TyL.nil)
+  else if isNumBuiltin name then numBuiltinTy name
   else anyTy
 
 partial def methodSig (ms : SL) (tys : TyL) (m : String) : Ty :=
@@ -2181,6 +2987,7 @@ partial def methodClassOf (ds : DL) (m : String) : String :=
   | DL.nil => ""
   | DL.cons d r => (match d with
     | Decl.classD cn _ ms _ => if slHas ms m then cn else methodClassOf r m
+    | Decl.idxD bk => methodClassOf (bk[hsKey m]!) m
     | _ => methodClassOf r m)
 
 partial def classParamOf (ds : DL) (cn : String) : String :=
@@ -2188,6 +2995,7 @@ partial def classParamOf (ds : DL) (cn : String) : String :=
   | DL.nil => ""
   | DL.cons d r => (match d with
     | Decl.classD n p _ _ => if strEq n cn then p else classParamOf r cn
+    | Decl.idxD bk => classParamOf (bk[hsKey cn]!) cn
     | _ => classParamOf r cn)
 
 partial def isMethod (ds : DL) (m : String) : Bool := !(strEq (methodClassOf ds m) "")
@@ -2199,6 +3007,7 @@ partial def instExists (ds : DL) (nm : String) : Bool :=
   | DL.nil => false
   | DL.cons d r => (match d with
     | Decl.funcD n _ _ _ _ => strEq n nm || instExists r nm
+    | Decl.idxD bk => instExists (bk[hsKey nm]!) nm
     | _ => instExists r nm)
 
 structure MI where
@@ -2219,15 +3028,17 @@ partial def declTyOf (d : Decl) (name : String) : Ty :=
   match d with
   | Decl.funcD n _ ptys ret _ => if strEq n name then fnChain ptys ret else anyTy
   | Decl.inductiveD tn ps cl => clCtorTy tn ps cl name
-  | Decl.structD sn _ tys => if strEq (sn ++ ".mk") name then fnChain tys (Ty.con sn TyL.nil) else anyTy
+  | Decl.structD sn _ tys sps => if strEq (sn ++ ".mk") name then fnChain tys (Ty.con sn (paramsTy sps)) else anyTy
   | Decl.classD _ _ ms tys => methodSig ms tys name
   | _ => anyTy
 
 partial def globalTy (ds : DL) (name : String) : Ty :=
   match ds with
   | DL.nil => builtinTy name
-  | DL.cons d r => (match declTyOf d name with
-    | t => if isAny t then globalTy r name else t)
+  | DL.cons d r => (match d with
+    | Decl.idxD bk => globalTy (bk[hsKey name]!) name
+    | _ => (match declTyOf d name with
+      | t => if isAny t then globalTy r name else t))
 
 partial def headOf (x : String) : String :=
   match splitDot x 0 0 with
@@ -2237,11 +3048,131 @@ partial def headOf (x : String) : String :=
 partial def hasDotLocal (env : TEnv) (x : String) : Bool :=
   hasDot x && envHas env (headOf x)
 
+-- v2.3 欄位記法（generalized field notation）：x.f args，x 是區域變數。
+-- 依 x 的型別 T 決定：T 是有欄位 f 的結構 → 投影；否則若有全域函式 T.f → 改寫成 T.f x args。
+-- 推導時記一筆約束 "#fldE:x=目標"（型別已知）或 "#fldP:x"（型別未定，延後到約束解析時決定），
+-- rwE 依同樣的走訪順序消費 "#fld:x=目標" 並改寫 AST。
+partial def isFld2 (env : TEnv) (x : String) : Bool :=
+  hasDotLocal env x && (match splitDot x 0 0 with
+    | SL.cons _ r => (match r with
+      | SL.cons _ r2 => (match r2 with
+        | SL.nil => true
+        | _ => false)
+      | _ => false)
+    | _ => false)
+
+partial def fldField (x : String) : String :=
+  match splitDot x 0 0 with
+  | SL.cons _ r => (match r with
+    | SL.cons f _ => f
+    | _ => "")
+  | _ => ""
+
+-- 回傳 ""（結構投影）、"T.f"（函式）、"!"（型別未定）、"?"（找不到）
+partial def fldTarget (ds : DL) (t : Ty) (f : String) : String :=
+  match t with
+  | Ty.con sn _ => if !(isAny (structFieldTy ds sn f)) then ""
+    else if isAny t then "?"
+    else if !(isAny (globalTy ds (sn ++ "." ++ f))) then sn ++ "." ++ f
+    else "?"
+  | Ty.mv _ => "!"
+  | _ => "?"
+
+structure TyLS where
+  tlv : TyL
+  tls : TSt
+  deriving Inhabited
+
+partial def freshN (n : Nat) (st : TSt) : TyLS :=
+  if natEq n 0 then TyLS.mk TyL.nil st
+  else (match freshTy st with
+    | TyS.mk t s1 => (match freshN (n - 1) s1 with
+      | TyLS.mk r s2 => TyLS.mk (TyL.cons t r) s2))
+
+-- 去掉型別前面的字典參數（#C a -> ...）
+partial def dropDicts (ft : Ty) : Ty :=
+  match ft with
+  | Ty.fn a b => (match a with
+    | Ty.con c _ => if 0 < strLen c && natEq (strByte c 0) 35 then dropDicts b else ft
+    | _ => ft)
+  | _ => ft
+
+partial def tyHead (t : Ty) : String :=
+  match t with
+  | Ty.con n _ => n
+  | _ => ""
+
+-- 欄位記法的接收者放在目標函式第一個型別為 T 的顯式參數位置（同 Lean）
+partial def recvIdx (ft : Ty) (tn : String) (i : Nat) : Nat :=
+  match ft with
+  | Ty.fn a b => if strEq (tyHead a) tn then i else recvIdx b tn (i + 1)
+  | _ => 0
+
+partial def insertEL (xs : EL) (k : Nat) (e : Expr) : EL :=
+  if natEq k 0 then EL.cons e xs
+  else (match xs with
+    | EL.nil => EL.cons e EL.nil
+    | EL.cons h r => EL.cons h (insertEL r (k - 1) e))
+
+partial def insertTy (xs : TyL) (k : Nat) (t : Ty) : TyL :=
+  if natEq k 0 then TyL.cons t xs
+  else (match xs with
+    | TyL.nil => TyL.cons t TyL.nil
+    | TyL.cons h r => TyL.cons h (insertTy r (k - 1) t))
+
+partial def lastTy (xs : TyL) : Ty :=
+  match xs with
+  | TyL.nil => anyTy
+  | TyL.cons h r => (match r with
+    | TyL.nil => h
+    | _ => lastTy r)
+
+partial def initTys (xs : TyL) : TyL :=
+  match xs with
+  | TyL.nil => TyL.nil
+  | TyL.cons h r => (match r with
+    | TyL.nil => TyL.nil
+    | _ => TyL.cons h (initTys r))
+
 -- 推导
+-- v2.4 structure 字面值的輔助：欄位名稱以逗號串起、每個欄位一個新型別變數
+structure TLS where
+  tl : TyL
+  ts : TSt
+  deriving Inhabited
+
+partial def pairNames (xs : EL) : String :=
+  match xs with
+  | EL.cons (Expr.str n) (EL.cons _ r) => (match r with
+    | EL.nil => n
+    | _ => n ++ "," ++ pairNames r)
+  | _ => ""
+
+partial def freshPairs (xs : EL) (st : TSt) : TLS :=
+  match xs with
+  | EL.cons _ (EL.cons _ r) => (match freshTy st with
+    | TyS.mk t s1 => (match freshPairs r s1 with
+      | TLS.mk ts s2 => TLS.mk (TyL.cons t ts) s2))
+  | _ => TLS.mk TyL.nil st
+
+partial def clOne (tn : String) (cl : CL) : String :=
+  match cl with
+  | CL.cons cn _ _ CL.nil => tn ++ "." ++ cn
+  | _ => ""
+
+partial def anonCtor (ds : DL) (tn : String) : String :=
+  match ds with
+  | DL.nil => ""
+  | DL.cons d r => (match d with
+    | Decl.structD m _ _ _ => if strEq m tn then tn ++ ".mk" else anonCtor r tn
+    | Decl.inductiveD m _ cl => if strEq m tn then clOne tn cl else anonCtor r tn
+    | _ => anonCtor r tn)
+
 mutual
 partial def inferE (env : TEnv) (ds : DL) (e : Expr) (st : TSt) : TyS :=
   match e with
-  | Expr.nat _ => TyS.mk tNat st
+  | Expr.nat _ => (match freshTy st with
+    | TyS.mk tv s0 => TyS.mk tv (recC s0 "#lit" tv))
   | Expr.str _ => TyS.mk tStr st
   | Expr.var x => inferVar env ds x st
   | Expr.call f xs => inferCall env ds f xs st
@@ -2263,6 +3194,7 @@ partial def inferE (env : TEnv) (ds : DL) (e : Expr) (st : TSt) : TyS :=
 
 partial def inferVar (env : TEnv) (ds : DL) (x : String) (st : TSt) : TyS :=
   if envHas env x then TyS.mk (envGet env x) st
+  else if isFld2 env x then inferFld env ds x EL.nil st
   else if hasDotLocal env x then inferField env ds x st
   else if isAny (globalTy ds x) then TyS.mk anyTy (errSt st ("未定义的名称 " ++ x))
   else if isMethod ds x then (match instMeth (globalTy ds x) (classParamOf ds (methodClassOf ds x)) st with
@@ -2278,12 +3210,101 @@ partial def inferField (env : TEnv) (ds : DL) (x : String) (st : TSt) : TyS :=
 
 partial def fieldOfTy (ds : DL) (t : Ty) (f : String) (st : TSt) : TyS :=
   match t with
-  | Ty.con sn _ => (match structFieldTy ds sn f with
+  | Ty.con sn _ => (match fieldTyAt ds t f with
     | ft => if isAny ft then TyS.mk anyTy (errSt st ("结构体 " ++ sn ++ " 没有字段 " ++ f)) else TyS.mk ft st)
   | _ => TyS.mk anyTy (errSt st ("字段访问需要已知的结构体类型: " ++ f))
 
+partial def inferFld (env : TEnv) (ds : DL) (x : String) (xs : EL) (st : TSt) : TyS :=
+  match resolveDeepSt st (envGet env (headOf x)) with
+  | ht => (match fldTarget ds ht (fldField x) with
+    | tgt => if strEq tgt "?" then TyS.mk anyTy (errSt st ("無法解析欄位記法 " ++ x ++ "（型別 " ++ showTy ht ++ "）"))
+        else if strEq tgt "!" then (match freshN (elLen xs + 1) st with
+          | TyLS.mk mvs s0 => inferArgsTo env ds xs mvs (recC s0 ("#fldP:" ++ x) (Ty.con "#fld" (TyL.cons ht mvs))))
+        else if strEq tgt "" then (match freshTy st with
+          | TyS.mk rv s0 => (match ht with
+            | Ty.con _ _ => inferArgs env ds rv xs (unifySt (recC s0 ("#fldE:" ++ x ++ "=") anyTy) rv (fieldTyAt ds ht (fldField x)))
+            | _ => TyS.mk anyTy s0))
+        else (match recvIdx (dropDicts (globalTy ds tgt)) (tyHead ht) 0 with
+          | k => if elLen xs < k then TyS.mk anyTy (errSt st ("欄位記法 " ++ x ++ " 的參數不足"))
+            else inferCall env ds tgt (insertEL xs k (Expr.var (headOf x))) (recC st ("#fldE:" ++ x ++ "=" ++ tgt ++ "@" ++ natToStr k) anyTy)))
+
+-- 依序推導引數，並與給定的型別變數一一統一；回傳最後一個型別變數（結果型別）
+partial def inferArgsTo (env : TEnv) (ds : DL) (xs : EL) (mvs : TyL) (st : TSt) : TyS :=
+  match mvs with
+  | TyL.nil => TyS.mk anyTy st
+  | TyL.cons m mr => (match xs with
+    | EL.nil => TyS.mk m st
+    | EL.cons e r => (match inferE env ds e st with
+      | TyS.mk ta s1 => inferArgsTo env ds r mr (unifySt s1 ta m)))
+
 partial def inferCall (env : TEnv) (ds : DL) (f : String) (xs : EL) (st : TSt) : TyS :=
-  if envHas env f then inferArgs env ds (envGet env f) xs st
+  if isPrintFn f && needTsWrap xs then inferCall env ds f (wrapTs xs) st
+  else if envHas env f then inferArgs env ds (envGet env f) xs st
+  else if startsWith f "#F:" then TyS.mk tFloat st
+  else if startsWith f "#C:" then TyS.mk tChar st
+  else if startsWith f "#ext:" then (match freshTy st with
+    | TyS.mk r s0 => (match freshN (elLen xs) s0 with
+      | TyLS.mk mvs s1 => TyS.mk r (inferEach env ds xs mvs s1)))
+  else if strEq f "#mk" then (match freshTy st with
+    | TyS.mk r s0 => (match freshPairs xs s0 with
+      | TLS.mk mvs s1 => (match inferPairs env ds xs mvs (recC s1 ("#mk:" ++ pairNames xs) (Ty.con "#mk" (TyL.cons r mvs))) with
+        | s2 => TyS.mk r s2)))
+  else if strEq f "#with" then (match xs with
+    | EL.cons b rest => (match freshTy st with
+      | TyS.mk r s0 => (match freshPairs rest s0 with
+        | TLS.mk mvs s1 => (match inferE env ds b (recC s1 ("#with:" ++ pairNames rest) (Ty.con "#mk" (TyL.cons r mvs))) with
+          | TyS.mk tb s2 => TyS.mk r (inferPairs env ds rest mvs (unifySt s2 tb r)))))
+    | EL.nil => TyS.mk anyTy (errSt st "內部錯誤：#with"))
+  else if strEq f "#anon" then (match freshTy st with
+    | TyS.mk r s0 => (match freshN (elLen xs) s0 with
+      | TyLS.mk mvs s1 => TyS.mk r (inferEach env ds xs mvs (recC s1 "#anon" (Ty.con "#mk" (TyL.cons r mvs))))))
+  else if strEq f "#pow" then (match xs with
+    | EL.cons a (EL.cons b EL.nil) => (match freshTy st with
+      | TyS.mk fl s0 => (match inferE env ds a (recC s0 "#pow" fl) with
+        | TyS.mk ta s1 => (match tyHead (resolveDeepSt s1 ta) with
+          | h => if strEq h "Int" then (match inferE env ds b (unifySt s1 fl (Ty.con "I" TyL.nil)) with
+              | TyS.mk tb s2 => TyS.mk ta (unifySt s2 tb tNat))
+            else if strEq h "Float" then (match inferE env ds b (unifySt s1 fl (Ty.con "F" TyL.nil)) with
+              | TyS.mk tb s2 => TyS.mk ta (unifySt s2 tb ta))
+            else (match inferE env ds b (unifySt (unifySt s1 fl (Ty.con "N" TyL.nil)) ta tNat) with
+              | TyS.mk tb s2 => TyS.mk tNat (unifySt s2 tb tNat)))))
+    | _ => TyS.mk anyTy (errSt st "內部錯誤：#pow"))
+  else if strEq f "#idx" then (match xs with
+    | EL.cons e (EL.cons i EL.nil) => (match freshTy st with
+      | TyS.mk fl s0 => (match inferE env ds e (recC s0 "#idx" fl) with
+        | TyS.mk te s1 => (match resolveDeepSt s1 te with
+          | Ty.con n _ => if strEq n "ByteArray" then (match inferE env ds i (unifySt s1 fl (Ty.con "B" TyL.nil)) with
+              | TyS.mk ti s2 => TyS.mk tU8 (unifySt s2 ti tNat))
+            else idxArr env ds te i fl s1
+          | _ => idxArr env ds te i fl s1)))
+    | _ => TyS.mk anyTy (errSt st "內部錯誤：#idx"))
+  else if startsWith f "#dotc:" then (match freshTy st with
+    | TyS.mk r s0 => (match freshN (elLen xs) s0 with
+      | TyLS.mk mvs s1 => TyS.mk r (inferEach env ds xs mvs (recC s1 f (Ty.con "#mk" (TyL.cons r mvs))))))
+  else if strEq f "#neg" then (match xs with
+    | EL.cons e EL.nil => (match freshTy st with
+      | TyS.mk tv s0 => (match inferE env ds e (recC s0 "#neg" tv) with
+        | TyS.mk te s1 => TyS.mk tv (unifySt s1 te tv)))
+    | _ => TyS.mk anyTy (errSt st "內部錯誤：#neg"))
+  else if strEq f "#asc" && ascInt xs then (match xs with
+    | EL.cons e _ => (match freshTy st with
+      | TyS.mk tv s0 => (match inferE env ds e (recC s0 "#coeI" tv) with
+        | TyS.mk te s1 => TyS.mk tInt (unifySt s1 te tv)))
+    | _ => TyS.mk anyTy st)
+  else if strEq f "#asc" then (match xs with
+    | EL.cons e (EL.cons te EL.nil) => (match inferE env ds e st with
+      | TyS.mk t1 s1 => (match tyOfE te with
+        | ta => TyS.mk ta (unifySt s1 t1 ta)))
+    | _ => TyS.mk anyTy (errSt st "內部錯誤：#asc"))
+  else if isFld2 env f then inferFld env ds f xs st
+  else if strEq f "forInL" then (match xs with
+    | EL.cons e EL.nil => (match inferE env ds e st with
+      | TyS.mk te s1 => (match resolveDeepSt s1 te with
+        | Ty.con n args => if strEq n "Array" || strEq n "List" then TyS.mk (Ty.con "List" args) s1 else freshTy s1
+        | _ => freshTy s1))
+    | _ => freshTy st)
+  else if strEq f "toString" && !(isMethod ds f) then (match freshTy st with
+    | TyS.mk tv s0 => inferArgs env ds (Ty.fn tv tStr) xs (recC s0 "#ts" tv))
   else if isAny (globalTy ds f) then TyS.mk anyTy (errSt st ("未定义的函数 " ++ f))
   else if isMethod ds f then (match instMeth (globalTy ds f) (classParamOf ds (methodClassOf ds f)) st with
     | MI.mk ft cv s1 => inferArgs env ds ft xs (recC s1 f cv))
@@ -2314,14 +3335,50 @@ partial def inferArgs (env : TEnv) (ds : DL) (fty : Ty) (xs : EL) (st : TSt) : T
     | TyS.mk ta s1 => (match freshTy s1 with
       | TyS.mk rv s2 => inferArgs env ds rv r (unifySt s2 fty (Ty.fn ta rv))))
 
+-- v2.4 二元運算依運算元型別派送：記錄約束 #op:<op>（在運算元之前），解完後改寫
+partial def coeSide (st : TSt) (ta : Ty) (tb : Ty) : Nat :=
+  match resolveDeepSt st ta with
+  | Ty.con x _ => (match resolveDeepSt st tb with
+    | Ty.con y _ => if strEq x "Nat" && strEq y "Int" then 1 else if strEq x "Int" && strEq y "Nat" then 2 else 0
+    | _ => 0)
+  | _ => 0
+
 partial def inferBin (env : TEnv) (ds : DL) (op : String) (a : Expr) (b : Expr) (st : TSt) : TyS :=
-  if strEq op "==" || strEq op "!=" then (match inferE env ds a st with
-    | TyS.mk ta s1 => (match inferE env ds b s1 with
-      | TyS.mk tb s2 => TyS.mk tBool (unifySt s2 ta tb)))
-  else if strEq op "&&" || strEq op "||" then inferBinAs env ds a b tBool tBool tBool st
-  else if strEq op "++" then inferBinAs env ds a b tStr tStr tStr st
-  else if isCmp op then inferBinAs env ds a b tNat tNat tBool st
-  else inferBinAs env ds a b tNat tNat tNat st
+  if strEq op "&&" || strEq op "||" then inferBinAs env ds a b tBool tBool tBool st
+  else if coeOp op then (match freshTy st with
+    | TyS.mk tv s0 => (match inferE env ds a (recC s0 ("#op:" ++ op) tv) with
+      | TyS.mk ta s1 => (match freshTy s1 with
+        | TyS.mk fl s1b => (match inferE env ds b (recC s1b "#bco" fl) with
+          | TyS.mk tb s2 => (match coeSide s2 ta tb with
+            | k => TyS.mk (if isCmp op || strEq op "==" || strEq op "!=" then tBool else tv)
+                (if k == 0 then unifySt (unifySt (unifySt s2 ta tv) tb tv) fl (Ty.con "N" TyL.nil)
+                 else unifySt (unifySt s2 tv tInt) fl (Ty.con (if k == 1 then "L" else "R") TyL.nil)))))))
+  else (match freshTy st with
+    | TyS.mk tv s0 => (match inferE env ds a (recC s0 ("#op:" ++ op) tv) with
+      | TyS.mk ta s1 => (match inferE env ds b (unifySt s1 ta tv) with
+        | TyS.mk tb s2 => TyS.mk (if isCmp op || strEq op "==" || strEq op "!=" then tBool else tv) (unifySt s2 tb tv))))
+
+-- v2.7 a[i]!：Array → arrGet；ByteArray → baGet（約束 #idx 的旗標 A/B）
+partial def idxArr (env : TEnv) (ds : DL) (te : Ty) (i : Expr) (fl : Ty) (st : TSt) : TyS :=
+  match freshTy (unifySt st fl (Ty.con "A" TyL.nil)) with
+  | TyS.mk a s1 => (match inferE env ds i (unifySt s1 te (Ty.con "Array" (TyL.cons a TyL.nil))) with
+    | TyS.mk ti s2 => TyS.mk a (unifySt s2 ti tNat))
+
+partial def inferPairs (env : TEnv) (ds : DL) (xs : EL) (mvs : TyL) (st : TSt) : TSt :=
+  match xs with
+  | EL.cons _ (EL.cons v r) => (match mvs with
+    | TyL.cons m mr => (match inferE env ds v st with
+      | TyS.mk tv s1 => inferPairs env ds r mr (unifySt s1 tv m))
+    | TyL.nil => st)
+  | _ => st
+
+partial def inferEach (env : TEnv) (ds : DL) (xs : EL) (mvs : TyL) (st : TSt) : TSt :=
+  match xs with
+  | EL.cons e r => (match mvs with
+    | TyL.cons m mr => (match inferE env ds e st with
+      | TyS.mk te s1 => inferEach env ds r mr (unifySt s1 te m))
+    | TyL.nil => st)
+  | EL.nil => st
 
 partial def inferBinAs (env : TEnv) (ds : DL) (a : Expr) (b : Expr) (ta : Ty) (tb : Ty) (tr : Ty) (st : TSt) : TyS :=
   match inferE env ds a st with
@@ -2340,7 +3397,17 @@ partial def bindScrut (env : TEnv) (vs : SL) (ts : Ty) : TEnv :=
   | SL.cons v _ => bindIf env v ts
 
 partial def inferArm (env : TEnv) (ds : DL) (ts : Ty) (rv : Ty) (cn : String) (vs : SL) (body : Expr) (st : TSt) : TyS :=
-  if strEq cn "_" then (match inferE (bindScrut env vs ts) ds body st with
+  if strEq cn "#anon" then (match resolveDeepSt st ts with
+    | Ty.con tn _ => (match anonCtor ds tn with
+      | c => if strEq c "" then TyS.mk rv (errSt st ("型別 " ++ tn ++ " 不能用匿名建構子樣式 ⟨…⟩"))
+        else inferArm env ds ts rv c vs body (recC st ("#anonP:" ++ c) anyTy))
+    | _ => TyS.mk rv (errSt st "匿名建構子樣式 ⟨…⟩ 需要已知的型別"))
+  else if startsWith cn "#dotc:" then (match resolveDeepSt st ts with
+    | Ty.con tn _ => (match tn ++ "." ++ strSub cn 6 (strLen cn) with
+      | c => if isAny (globalTy ds c) then TyS.mk rv (errSt st ("型別 " ++ tn ++ " 沒有建構子 " ++ strSub cn 6 (strLen cn)))
+        else inferArm env ds ts rv c vs body (recC st ("#dotcP:" ++ c) anyTy))
+    | _ => TyS.mk rv (errSt st ("前置點樣式 ." ++ strSub cn 6 (strLen cn) ++ " 需要已知的型別")))
+  else if strEq cn "_" then (match inferE (bindScrut env vs ts) ds body st with
     | TyS.mk tb s1 => TyS.mk rv (unifySt s1 tb rv))
   else if isAny (globalTy ds cn) then TyS.mk rv (errSt st ("未知的构造子 " ++ cn))
   else (match instScheme (globalTy ds cn) st with
@@ -2488,8 +3555,306 @@ partial def resolveDictRec (ds : DL) (ps : SL) (ptys : TyL) (st : TSt) (cls : St
   | Ty.mv _ => RN.mk (errSt st ("无法确定约束 " ++ cls ++ " 的类型")) ""
   | _ => RN.mk (errSt st ("约束类型错误: " ++ cls)) ""
 
+partial def funcPtysOf (cur : DL) (f : String) : TyL :=
+  match cur with
+  | DL.nil => TyL.nil
+  | DL.cons d r => (match d with
+    | Decl.funcD n _ ptys _ _ => if strEq n f then ptys else funcPtysOf r f
+    | Decl.idxD bk => funcPtysOf (bk[hsKey f]!) f
+    | _ => funcPtysOf r f)
+
+partial def dictCountTys (ptys : TyL) : Nat :=
+  match ptys with
+  | TyL.nil => 0
+  | TyL.cons t r => (match t with
+    | Ty.con c _ => if headIs c "#" then 1 + dictCountTys r else 0
+    | _ => 0)
+
+-- v2.4 structure 字面值：由期望型別決定結構；不知道時找欄位集合完全相同的唯一結構
+partial def splitComma (s : String) (i : Nat) (st : Nat) : SL :=
+  if !(i < strLen s) then (if st < i then SL.cons (strSub s st i) SL.nil else SL.nil)
+  else if natEq (strByte s i) 44 then SL.cons (strSub s st i) (splitComma s (i + 1) (i + 1))
+  else splitComma s (i + 1) st
+
+partial def slSubset (a : SL) (b : SL) : Bool :=
+  match a with
+  | SL.nil => true
+  | SL.cons h r => slHas b h && slSubset r b
+
+partial def endsWithS (s : String) (p : String) : Bool :=
+  strLen p <= strLen s && strEq (strSub s (strLen s - strLen p) (strLen s)) p
+
+partial def structByFields (ds : DL) (names : SL) (acc : SL) : SL :=
+  match ds with
+  | DL.nil => acc
+  | DL.cons d r => (match d with
+    | Decl.structD n fs _ _ => if !(endsWithS n "_st") && slSubset names fs && slSubset fs names then structByFields r names (SL.cons n acc) else structByFields r names acc
+    | _ => structByFields r names acc)
+
+partial def structFields (ds : DL) (n : String) : SL :=
+  match ds with
+  | DL.nil => SL.nil
+  | DL.cons d r => (match d with
+    | Decl.structD m fs _ _ => if strEq m n then fs else structFields r n
+    | _ => structFields r n)
+
+partial def isStructName (ds : DL) (n : String) : Bool :=
+  match ds with
+  | DL.nil => false
+  | DL.cons d r => (match d with
+    | Decl.structD m _ _ _ => strEq m n || isStructName r n
+    | _ => isStructName r n)
+
+partial def unifyFields (ds : DL) (t : Ty) (names : SL) (mvs : TyL) (st : TSt) : TSt :=
+  match names with
+  | SL.nil => st
+  | SL.cons f fr => (match mvs with
+    | TyL.cons m mr => unifyFields ds t fr mr (unifySt st m (fieldTyAt ds t f))
+    | TyL.nil => st)
+
+partial def mkCheck (ds : DL) (st : TSt) (isWith : Bool) (t : Ty) (names : SL) (mvs : TyL) : RN :=
+  match tyHead t with
+  | sn => if !(slSubset names (structFields ds sn)) then RN.mk (errSt st ("結構 " ++ sn ++ " 沒有這些欄位")) ""
+    else if !isWith && !(slSubset (structFields ds sn) names) then RN.mk (errSt st ("結構 " ++ sn ++ " 的欄位沒有全部給值")) ""
+    else RN.mk (unifyFields ds t names mvs st) ((if isWith then "#with:" else "#mk:") ++ sn)
+
+partial def resolveMk (ds : DL) (st : TSt) (isWith : Bool) (nmS : String) (cv : Ty) : RN :=
+  match cv with
+  | Ty.con _ (TyL.cons r mvs) => (match resolveDeepSt st r with
+    | Ty.con sn sargs => if isStructName ds sn then mkCheck ds st isWith (Ty.con sn sargs) (splitComma nmS 0 0) mvs
+      else RN.mk (errSt st ("型別 " ++ sn ++ " 不是 structure")) ""
+    | Ty.mv _ => if isWith then RN.mk (errSt st "{ .. with .. } 需要已知的結構型別") ""
+      else (match structByFields ds (splitComma nmS 0 0) SL.nil with
+        | SL.cons sn SL.nil => (match instScheme (Ty.con sn (paramsTy (structParams ds sn))) st with
+          | TyS.mk tsn s1 => mkCheck ds (unifySt s1 r tsn) false tsn (splitComma nmS 0 0) mvs)
+        | _ => RN.mk (errSt st "無法確定 structure 字面值的型別，請加上型別標註") "")
+    | t => RN.mk (errSt st ("型別 " ++ showTy t ++ " 不是 structure")) "")
+  | _ => RN.mk st ""
+
+-- v2.4 數值型別：UIntN 的位元數（0 表示不是）、與 Nat 同表示的型別
+partial def uBits (n : String) : Nat :=
+  if strEq n "UInt8" then 8 else if strEq n "UInt16" then 16 else if strEq n "UInt32" then 32
+  else if strEq n "UInt64" || strEq n "USize" then 64 else 0
+
+partial def natLike (n : String) : Bool := strEq n "Nat" || strEq n "?"
+
+-- 型別描述字串（runtime 的 eqD/showD 用）；"" 表示不支援
+partial def descOf (t : Ty) : String :=
+  match t with
+  | Ty.con n args => if natLike n || 0 < uBits n then "N"
+    else if strEq n "String" then "S" else if strEq n "Bool" then "B" else if strEq n "Float" then "F"
+    else if strEq n "Int" then "I" else if strEq n "Char" then "C"
+    else if strEq n "Unit" then "U"
+    else if strEq n "ByteArray" then "Y"
+    else if strEq n "Prod" then (match args with
+      | TyL.cons a (TyL.cons b TyL.nil) => (match descOf a with
+        | da => (match descOf b with
+          | db => if strEq da "" || strEq db "" then "" else "P" ++ da ++ db))
+      | _ => "")
+    else if strEq n "List" || strEq n "Array" || strEq n "Option" then (match args with
+      | TyL.cons a TyL.nil => (match descOf a with
+        | d => if strEq d "" then "" else strSub n 0 1 ++ d)
+      | _ => "")
+    else ""
+  | Ty.mv _ => "N"
+  | _ => ""
+
+partial def resolveLit (st : TSt) (cv : Ty) : RN :=
+  match resolveDeepSt st cv with
+  | Ty.con n _ => if natLike n then RN.mk st "#lit:N"
+    else if 0 < uBits n then RN.mk st ("#lit:U" ++ natToStr (uBits n))
+    else if strEq n "Float" then RN.mk st "#lit:F"
+    else if strEq n "Int" then RN.mk st "#lit:I"
+    else RN.mk (errSt st ("數字字面值的型別不能是 " ++ n)) ""
+  | Ty.mv _ => RN.mk st "#lit:N"
+  | t => RN.mk (errSt st ("數字字面值的型別不能是 " ++ showTy t)) ""
+
+partial def arithCode (op : String) : String :=
+  if strEq op "+" then "0" else if strEq op "-" then "1" else if strEq op "*" then "2" else if strEq op "/" then "3"
+  else if strEq op "%" then "4" else if strEq op "&&&" then "5" else if strEq op "|||" then "6" else if strEq op "^^^" then "7"
+  else if strEq op "<<<" then "8" else "9"
+
+partial def arithCodeC (op : String) : String :=
+  if strEq op "&&&" then "5" else if strEq op "|||" then "6" else if strEq op "^^^" then "7" else if strEq op "<<<" then "8" else "9"
+
+partial def isBitOp (op : String) : Bool :=
+  strEq op "&&&" || strEq op "|||" || strEq op "^^^" || strEq op "<<<" || strEq op ">>>"
+
+partial def opErr (st : TSt) (op : String) (n : String) : RN := RN.mk (errSt st ("運算 " ++ op ++ " 不支援型別 " ++ n)) ""
+
+-- 目標編碼："" 保留原運算；"!" 開頭取反、"~" 交換運算元；名稱後接 "|n|n"（Nat 前置參數）或 "$s"（字串前置參數）
+partial def opFor (ds : DL) (st : TSt) (op : String) (n : String) (t : Ty) : RN :=
+  if strEq op "++" then (if strEq n "String" || natLike n then RN.mk st "#op:"
+    else if strEq n "List" then RN.mk st "#op:List.append"
+    else if strEq n "Array" then RN.mk st "#op:Array.append"
+    else if strEq n "ByteArray" then RN.mk st "#op:baAppend"
+    else opErr st op n)
+  else if strEq op "==" || strEq op "!=" then (match (if strEq op "!=" then "!" else "") with
+    | ng => if natLike n || 0 < uBits n || strEq n "Bool" then RN.mk st "#op:"
+      else if strEq n "String" then RN.mk st ("#op:" ++ ng ++ "strEq")
+      else if strEq n "Int" then RN.mk st ("#op:" ++ ng ++ "iCmp|2")
+      else if strEq n "Char" then RN.mk st "#op:"
+      else if strEq n "Float" then RN.mk st ("#op:" ++ ng ++ "fCmp|2")
+      else if !(isAny (globalTy ds (n ++ ".beq"))) then RN.mk st ("#op:" ++ ng ++ n ++ ".beq")
+      else if !(strEq (descOf t) "") then RN.mk st ("#op:" ++ ng ++ "eqD$" ++ descOf t)
+      else opErr st op n)
+  else if isCmp op then (if natLike n || 0 < uBits n then RN.mk st "#op:"
+    else if strEq n "Float" then RN.mk st (if strEq op "<" then "#op:fCmp|0" else if strEq op "<=" then "#op:fCmp|1" else if strEq op ">" then "#op:~fCmp|0" else "#op:~fCmp|1")
+    else if strEq n "Int" then RN.mk st (if strEq op "<" then "#op:iCmp|0" else if strEq op "<=" then "#op:iCmp|1" else if strEq op ">" then "#op:~iCmp|0" else "#op:~iCmp|1")
+    else if strEq n "Char" then RN.mk st "#op:"
+    else if strEq n "String" then RN.mk st (if strEq op "<" then "#op:strLt" else if strEq op ">" then "#op:~strLt" else if strEq op "<=" then "#op:!~strLt" else "#op:!strLt")
+    else opErr st op n)
+  else if natLike n then RN.mk st "#op:"
+  else if 0 < uBits n then RN.mk st ("#op:uArith|" ++ arithCode op ++ "|" ++ natToStr (uBits n))
+  else if strEq n "Float" && !(strEq op "%") && !(isBitOp op) then RN.mk st ("#op:fArith|" ++ arithCode op)
+  else if strEq n "Int" && !(isBitOp op) then RN.mk st ("#op:iArith|" ++ arithCode op)
+  else opErr st op n
+
+partial def resolveOp (ds : DL) (st : TSt) (op : String) (cv : Ty) : RN :=
+  match resolveDeepSt st cv with
+  | Ty.con n args => opFor ds st op n (Ty.con n args)
+  | Ty.fn _ _ => opErr st op "函數"
+  | _ => RN.mk st "#op:"
+
+-- 預設化：未定型的數字字面值與算術運算 → Nat，`++` → String（在解約束之前、依記錄順序）
+-- v2.5 負號與 (e : Int) 的未定型變數先預設成 Int（要在 #lit → Nat 之前）
+partial def defaultNeg (st : TSt) (cs : CsL) : TSt :=
+  match cs with
+  | CsL.nil => st
+  | CsL.cons m cv r => (match defaultNeg st r with
+    | s1 => if strEq m "#neg" || strEq m "#coeI" then (match resolveDeepSt s1 cv with
+        | Ty.mv _ => unifySt s1 cv tInt
+        | _ => s1)
+      else s1)
+
+partial def defaultCs0 (st : TSt) (cs : CsL) : TSt :=
+  match cs with
+  | CsL.nil => st
+  | CsL.cons m cv r => (match defaultCs0 st r with
+    | s1 => if strEq m "#lit" || (startsWith m "#op:" && !(strEq m "#op:++")) then (match resolveDeepSt s1 cv with
+        | Ty.mv _ => unifySt s1 cv tNat
+        | _ => s1)
+      else if strEq m "#op:++" then (match resolveDeepSt s1 cv with
+        | Ty.mv _ => unifySt s1 cv tStr
+        | _ => s1)
+      else s1)
+
+
+-- v2.3 toString 依引數型別分派：Nat → rt_natToStr、String → 原值、Bool → Bool.toString
+partial def resolveTs (ds : DL) (st : TSt) (cv : Ty) : RN :=
+  match resolveDeepSt st cv with
+  | Ty.con n args => if natLike n || 0 < uBits n then RN.mk st "#ts:toString"
+    else if strEq n "String" then RN.mk st "#ts:#id"
+    else if strEq n "Bool" then RN.mk st "#ts:Bool.toString"
+    else if strEq n "Float" then RN.mk st "#ts:Float.toString"
+    else if strEq n "Int" then RN.mk st "#ts:Int.toString"
+    else if strEq n "Char" then RN.mk st "#ts:Char.toString"
+    else if !(isAny (globalTy ds (n ++ ".toString"))) then RN.mk st ("#ts:" ++ n ++ ".toString")
+    else if !(strEq (descOf (Ty.con n args)) "") then RN.mk st ("#ts:showD$" ++ descOf (Ty.con n args))
+    else RN.mk (errSt st ("toString 尚不支援型別 " ++ n)) ""
+  | Ty.mv _ => RN.mk st "#ts:toString"
+  | t => RN.mk (errSt st ("toString 尚不支援型別 " ++ showTy t)) ""
+
+-- v2.5 匿名建構子：structure 的 T.mk，或只有一個建構子的 inductive
+partial def tyArity (t : Ty) : Nat :=
+  match t with
+  | Ty.fn _ b => 1 + tyArity b
+  | _ => 0
+
+partial def tylLen (ts : TyL) : Nat :=
+  match ts with
+  | TyL.nil => 0
+  | TyL.cons _ r => 1 + tylLen r
+
+partial def resolveAnon (ds : DL) (st : TSt) (cv : Ty) : RN :=
+  match cv with
+  | Ty.con _ (TyL.cons r mvs) => (match resolveDeepSt st r with
+    | Ty.con tn _ => (match anonCtor ds tn with
+      | c => if strEq c "" then RN.mk (errSt st ("型別 " ++ tn ++ " 不能用匿名建構子 ⟨…⟩")) ""
+        else (match instScheme (globalTy ds c) st with
+          | TyS.mk ft s1 => if natEq (tyArity ft) (tylLen mvs) then RN.mk (unifySt s1 ft (fnChain mvs r)) ("#anon:" ++ c)
+            else RN.mk (errSt st ("匿名建構子 ⟨…⟩ 的引數個數不符：" ++ c ++ " 需要 " ++ natToStr (tyArity ft) ++ " 個")) ""))
+    | _ => RN.mk (errSt st "匿名建構子 ⟨…⟩ 需要已知的型別，請加上型別標註") "")
+  | _ => RN.mk st ""
+
+-- v2.6 前置點 .c args：依預期型別 T 換成 T.c（名稱前綴 "#dotc:"，長度 6）
+partial def resolveDotc (ds : DL) (st : TSt) (nm : String) (cv : Ty) : RN :=
+  match cv with
+  | Ty.con _ (TyL.cons r mvs) => (match resolveDeepSt st r with
+    | Ty.con tn _ => (match tn ++ "." ++ nm with
+      | c => if isAny (globalTy ds c) then RN.mk (errSt st ("型別 " ++ tn ++ " 沒有 ." ++ nm)) ""
+        else (match instScheme (globalTy ds c) st with
+          | TyS.mk ft s1 => if natEq (tyArity ft) (tylLen mvs) then RN.mk (unifySt s1 ft (fnChain mvs r)) ("#dotc:" ++ c)
+            else RN.mk (errSt st ("." ++ nm ++ " 的引數個數不符：" ++ c ++ " 需要 " ++ natToStr (tyArity ft) ++ " 個")) ""))
+    | _ => RN.mk (errSt st ("前置點 ." ++ nm ++ " 需要已知的型別，請加上型別標註")) "")
+  | _ => RN.mk st ""
+
+-- v2.5 負號：Float → Float.neg、Int → Int.neg（名稱前綴 "#neg:"，長度 5）
+partial def resolveNeg (st : TSt) (cv : Ty) : RN :=
+  match resolveDeepSt st cv with
+  | Ty.con n _ => if strEq n "Float" then RN.mk st "#neg:Float.neg"
+    else if strEq n "Int" then RN.mk st "#neg:Int.neg"
+    else RN.mk (errSt st ("負號 - 不支援型別 " ++ n)) ""
+  | Ty.mv _ => RN.mk (unifySt st cv tInt) "#neg:Int.neg"
+  | t => RN.mk (errSt st ("負號 - 不支援型別 " ++ showTy t)) ""
+
+-- v2.5 (e : Int)：Nat 自動轉成 Int（名稱前綴 "#coe:"，長度 5）
+partial def resolveCoeI (st : TSt) (cv : Ty) : RN :=
+  match resolveDeepSt st cv with
+  | Ty.con n _ => if strEq n "Nat" then RN.mk st "#coe:Int.ofNat"
+    else if strEq n "Int" then RN.mk st "#coe:"
+    else RN.mk (errSt st ("型別 " ++ n ++ " 無法轉成 Int")) ""
+  | Ty.mv _ => RN.mk (unifySt st cv tInt) "#coe:"
+  | t => RN.mk (errSt st ("型別 " ++ showTy t ++ " 無法轉成 Int")) ""
+
+partial def resolveFldP (ds : DL) (st : TSt) (x : String) (cv : Ty) : RN :=
+  match resolveDeepSt st cv with
+  | Ty.con _ tl => (match tl with
+    | TyL.cons ht rest => (match fldTarget ds ht (fldField x) with
+      | tgt => if strEq tgt "!" then RN.mk (errSt st ("欄位記法 " ++ x ++ " 需要已知的型別")) ""
+        else if strEq tgt "?" then RN.mk (errSt st ("無法解析欄位記法 " ++ x ++ "（型別 " ++ showTy ht ++ "）")) ""
+        else if strEq tgt "" then RN.mk (unifySt st (fieldTyAt ds ht (fldField x)) (fnChain (initTys rest) (lastTy rest))) ("#fld:" ++ x ++ "=")
+        else if 0 < dictCountTys (funcPtysOf ds tgt) then RN.mk (errSt st ("欄位記法 " ++ x ++ " 的目標需要型別類別實例，請標註 " ++ headOf x ++ " 的型別")) ""
+        else (match instScheme (globalTy ds tgt) st with
+          | TyS.mk ft s1 => (match recvIdx ft (tyHead ht) 0 with
+            | k => RN.mk (unifySt s1 ft (fnChain (insertTy (initTys rest) k ht) (lastTy rest))) ("#fld:" ++ x ++ "=" ++ tgt ++ "@" ++ natToStr k))))
+    | TyL.nil => RN.mk st "")
+  | _ => RN.mk st ""
+
+
+-- v2.5 型別已知的匿名建構子先統一欄位型別（讓 ⟨1, 2⟩ 的字面值取得欄位型別，而不是預設成 Nat）
+partial def preAnon (ds : DL) (st : TSt) (cs : CsL) : TSt :=
+  match cs with
+  | CsL.nil => st
+  | CsL.cons m cv r => (match preAnon ds st r with
+    | s1 => if strEq m "#anon" || startsWith m "#dotc:" then (match cv with
+        | Ty.con _ (TyL.cons rt _) => (match resolveDeepSt s1 rt with
+          | Ty.con _ _ => (match (if strEq m "#anon" then resolveAnon ds s1 cv else resolveDotc ds s1 (strSub m 6 (strLen m)) cv) with
+            | RN.mk s2 _ => s2)
+          | _ => s1)
+        | _ => s1)
+      else s1)
+
+partial def defaultCs (ds : DL) (st : TSt) (cs : CsL) : TSt := defaultCs0 (preAnon ds (defaultNeg st cs) cs) cs
+
 partial def resolveOne (ds : DL) (ps : SL) (ptys : TyL) (st : TSt) (m : String) (cv : Ty) : RN :=
-  if isDictRec m then resolveDictRec ds ps ptys st (strSub m 6 (strLen m)) cv
+  if strEq m "#ts" then resolveTs ds st cv
+  else if strEq m "#bco" then RN.mk st ("#bco:" ++ tyHead (resolveDeepSt st cv))
+  else if strEq m "#pow" then RN.mk st (match tyHead (resolveDeepSt st cv) with
+    | h => if strEq h "I" then "#pow:Int.pow" else if strEq h "F" then "#pow:Float.pow" else "#pow:Nat.pow")
+  else if strEq m "#idx" then RN.mk st (if strEq (tyHead (resolveDeepSt st cv)) "B" then "#idx:baGet" else "#idx:arrGet")
+  else if strEq m "#lit" then resolveLit st cv
+  else if strEq m "#neg" then resolveNeg st cv
+  else if strEq m "#anon" then resolveAnon ds st cv
+  else if startsWith m "#anonP:" || startsWith m "#dotcP:" then RN.mk st m
+  else if startsWith m "#dotc:" then resolveDotc ds st (strSub m 6 (strLen m)) cv
+  else if strEq m "#coeI" then resolveCoeI st cv
+  else if startsWith m "#mk:" then resolveMk ds st false (strSub m 4 (strLen m)) cv
+  else if startsWith m "#with:" then resolveMk ds st true (strSub m 6 (strLen m)) cv
+  else if startsWith m "#op:" then resolveOp ds st (strSub m 4 (strLen m)) cv
+  else if startsWith m "#fldE:" then RN.mk st ("#fld:" ++ strSub m 6 (strLen m))
+  else if startsWith m "#fldP:" then resolveFldP ds st (strSub m 6 (strLen m)) cv
+  else if isDictRec m then resolveDictRec ds ps ptys st (strSub m 6 (strLen m)) cv
   else (match resolveDeepSt st cv with
     | Ty.con tn _ => (match instNameFor (methodClassOf ds m) tn m with
       | nm => if instExists ds nm then RN.mk st nm else RN.mk (errSt st ("没有实例: " ++ methodClassOf ds m ++ " " ++ tn)) "")
@@ -2505,6 +3870,64 @@ partial def resolveCs (ds : DL) (ps : SL) (ptys : TyL) (st : TSt) (cs : CsL) (ac
   | CsL.cons m cv r => (match resolveOne ds ps ptys st m cv with
     | RN.mk st2 nm => resolveCs ds ps ptys st2 r (SL.cons nm acc))
 
+partial def natOfStr0 (s : String) (i : Nat) (acc : Nat) : Nat :=
+  if i < strLen s then natOfStr0 s (i + 1) (acc * 10 + (strByte s i - 48)) else acc
+
+partial def appendEL0 (a : EL) (b : EL) : EL :=
+  match a with
+  | EL.nil => b
+  | EL.cons h r => EL.cons h (appendEL0 r b)
+
+partial def pow2 (n : Nat) : Nat := if natEq n 0 then 1 else 2 * pow2 (n - 1)
+
+partial def litAs (k : Nat) (kind : String) : Expr :=
+  if strEq kind "F" then Expr.call ("#F:" ++ natToStr k ++ ".0") EL.nil
+  else if headIs kind "U" then Expr.nat (k % pow2 (natOfStr0 (strSub kind 1 (strLen kind)) 0 0))
+  else if strEq kind "I" && !(k < 4611686018427387904) then Expr.call "iOfNat" (EL.cons (Expr.nat k) EL.nil)
+  else Expr.nat k
+
+partial def scanTo (s : String) (i : Nat) : Nat :=
+  if !(i < strLen s) then i
+  else if natEq (strByte s i) 124 || natEq (strByte s i) 36 then i
+  else scanTo s (i + 1)
+
+-- "|3|8" → [3, 8]
+partial def natArgs (s : String) (i : Nat) : EL :=
+  if !(i < strLen s) then EL.nil
+  else (match scanTo s (i + 1) with
+    | j => EL.cons (Expr.nat (natOfStr0 (strSub s (i + 1) j) 0 0)) (natArgs s j))
+
+partial def buildOp (op : String) (tgt : String) (a : Expr) (b : Expr) : Expr :=
+  if strEq tgt "" then Expr.bin op a b
+  else if headIs tgt "!" then Expr.bnot (buildOp op (strSub tgt 1 (strLen tgt)) a b)
+  else if headIs tgt "~" then buildOp op (strSub tgt 1 (strLen tgt)) b a
+  else (match scanTo tgt 0 with
+    | j => (match (if j < strLen tgt && natEq (strByte tgt j) 36 then EL.cons (Expr.str (strSub tgt (j + 1) (strLen tgt))) EL.nil else natArgs tgt j) with
+      | pre => Expr.call (strSub tgt 0 j) (appendEL0 pre (EL.cons a (EL.cons b EL.nil)))))
+
+partial def pairGet (xs : EL) (f : String) : EL :=
+  match xs with
+  | EL.cons (Expr.str n) (EL.cons v r) => if strEq n f then EL.cons v EL.nil else pairGet r f
+  | _ => EL.nil
+
+partial def mkArgs (fs : SL) (xs : EL) : EL :=
+  match fs with
+  | SL.nil => EL.nil
+  | SL.cons f r => (match pairGet xs f with
+    | EL.cons v _ => EL.cons v (mkArgs r xs)
+    | EL.nil => EL.cons (Expr.var ("_wf_" ++ f)) (mkArgs r xs))
+
+partial def wfVars (fs : SL) : SL :=
+  match fs with
+  | SL.nil => SL.nil
+  | SL.cons f r => SL.cons ("_wf_" ++ f) (wfVars r)
+
+partial def buildMk (ds : DL) (f : String) (sn : String) (xs : EL) : Expr :=
+  if strEq f "#mk" then Expr.call (sn ++ ".mk") (mkArgs (structFields ds sn) xs)
+  else (match xs with
+    | EL.cons b rest => Expr.mat b (AL.cons (sn ++ ".mk") (wfVars (structFields ds sn)) (Expr.call (sn ++ ".mk") (mkArgs (structFields ds sn) rest)) AL.nil)
+    | EL.nil => Expr.nat 0)
+
 structure DA where
   dxs : EL
   dns : SL
@@ -2513,16 +3936,27 @@ structure DA where
 mutual
 partial def rwE (ds : DL) (e : Expr) (ns : SL) : RE :=
   match e with
-  | Expr.var m => if isMethod ds m then (match ns with
+  | Expr.var m => if nsFld ns m then rwFld ds m EL.nil ns
+    else if isMethod ds m then (match ns with
     | SL.cons nm rest => if headIs nm "@"
         then RE.mk (Expr.call (dispName ds m) (EL.cons (Expr.var (strSub nm 1 (strLen nm))) EL.nil)) rest
         else RE.mk (Expr.var nm) rest
     | SL.nil => RE.mk e SL.nil)
     else RE.mk e ns
   | Expr.call f xs => rwCall ds f xs ns
-  | Expr.bin op a b => (match rwE ds a ns with
-    | RE.mk ea n1 => (match rwE ds b n1 with
-      | RE.mk eb n2 => RE.mk (Expr.bin op ea eb) n2))
+  | Expr.nat k => (match ns with
+    | SL.cons nm rest => if startsWith nm "#lit:" then RE.mk (litAs k (strSub nm 5 (strLen nm))) rest else RE.mk e ns
+    | SL.nil => RE.mk e ns)
+  | Expr.bin op a b => (match ns with
+    | SL.cons nm rest => if startsWith nm "#op:" then (match rwE ds a rest with
+        | RE.mk ea n1 => if coeOp op then (match n1 with
+            | SL.cons cn n1b => (match rwE ds b n1b with
+              | RE.mk eb n2 => RE.mk (buildOp op (strSub nm 4 (strLen nm)) (if strEq cn "#bco:L" then Expr.call "Int.ofNat" (EL.cons ea EL.nil) else ea) (if strEq cn "#bco:R" then Expr.call "Int.ofNat" (EL.cons eb EL.nil) else eb)) n2)
+            | SL.nil => RE.mk ea SL.nil)
+          else (match rwE ds b n1 with
+          | RE.mk eb n2 => RE.mk (buildOp op (strSub nm 4 (strLen nm)) ea eb) n2))
+      else rwBin ds op a b ns
+    | SL.nil => rwBin ds op a b ns)
   | Expr.bnot a => (match rwE ds a ns with
     | RE.mk ea n1 => RE.mk (Expr.bnot ea) n1)
   | Expr.ifE c t f => (match rwE ds c ns with
@@ -2538,6 +3972,11 @@ partial def rwE (ds : DL) (e : Expr) (ns : SL) : RE :=
   | Expr.lam ps b => (match rwE ds b ns with
     | RE.mk eb n2 => RE.mk (Expr.lam ps eb) n2)
   | _ => RE.mk e ns
+
+partial def rwBin (ds : DL) (op : String) (a : Expr) (b : Expr) (ns : SL) : RE :=
+  match rwE ds a ns with
+  | RE.mk ea n1 => (match rwE ds b n1 with
+    | RE.mk eb n2 => RE.mk (Expr.bin op ea eb) n2)
 
 partial def dispName (ds : DL) (m : String) : String := "disp_" ++ methodClassOf ds m ++ "_" ++ m
 
@@ -2559,22 +3998,69 @@ partial def appendEL (a : EL) (b : EL) : EL :=
   | EL.nil => b
   | EL.cons h r => EL.cons h (appendEL r b)
 
-partial def funcPtysOf (cur : DL) (f : String) : TyL :=
-  match cur with
-  | DL.nil => TyL.nil
-  | DL.cons d r => (match d with
-    | Decl.funcD n _ ptys _ _ => if strEq n f then ptys else funcPtysOf r f
-    | _ => funcPtysOf r f)
+partial def nsFld (ns : SL) (x : String) : Bool :=
+  hasDot x && (match ns with
+    | SL.cons nm _ => startsWith nm ("#fld:" ++ x ++ "=")
+    | SL.nil => false)
 
-partial def dictCountTys (ptys : TyL) : Nat :=
-  match ptys with
-  | TyL.nil => 0
-  | TyL.cons t r => (match t with
-    | Ty.con c _ => if headIs c "#" then 1 + dictCountTys r else 0
-    | _ => 0)
+partial def lastAt (s : String) (i : Nat) : Nat :=
+  if natEq i 0 then strLen s
+  else if natEq (strByte s (i - 1)) 64 then i - 1
+  else lastAt s (i - 1)
+
+partial def rwFld (ds : DL) (x : String) (xs : EL) (ns : SL) : RE :=
+  match ns with
+  | SL.cons nm rest => (match strSub nm (6 + strLen x) (strLen nm) with
+    | tk => if strEq tk "" then (match rwEL ds xs rest with
+        | RLs.mk xs2 n2 => RE.mk (if elNil xs2 then Expr.var x else Expr.call x xs2) n2)
+      else (match lastAt tk (strLen tk) with
+        | ai => rwCall ds (strSub tk 0 ai) (insertEL xs (natOfStr (strSub tk (ai + 1) (strLen tk)) 0 0) (Expr.var (headOf x))) rest))
+  | SL.nil => RE.mk (Expr.call x xs) SL.nil
+
+partial def nsTs (ns : SL) : Bool :=
+  match ns with
+  | SL.cons nm _ => startsWith nm "#ts:"
+  | SL.nil => false
+
+partial def rwTs (ds : DL) (xs : EL) (ns : SL) : RE :=
+  match ns with
+  | SL.cons nm rest => (match strSub nm 4 (strLen nm) with
+    | tgt => (match rwEL ds xs rest with
+      | RLs.mk xs2 n2 => if strEq tgt "#id" then (match xs2 with
+          | EL.cons a EL.nil => RE.mk a n2
+          | _ => RE.mk (Expr.call "toString" xs2) n2)
+        else if startsWith tgt "showD$" then RE.mk (Expr.call "showD" (EL.cons (Expr.str (strSub tgt 6 (strLen tgt))) xs2)) n2
+        else RE.mk (Expr.call tgt xs2) n2))
+  | SL.nil => RE.mk (Expr.call "toString" xs) SL.nil
 
 partial def rwCall (ds : DL) (f : String) (xs : EL) (ns : SL) : RE :=
-  if isMethod ds f then (match ns with
+  if isPrintFn f && needTsWrap xs then rwCall ds f (wrapTs xs) ns
+  else if startsWith f "#C:" then RE.mk (Expr.nat (strToNat (strSub f 3 (strLen f)) 0 0)) ns
+  else if (strEq f "#mk" || strEq f "#with") then (match ns with
+    | SL.cons nm rest => (match rwEL ds xs rest with
+      | RLs.mk xs2 n2 => RE.mk (buildMk ds f (strSub nm (strLen f + 1) (strLen nm)) xs2) n2)
+    | SL.nil => RE.mk (Expr.nat 0) SL.nil)
+  else if strEq f "#anon" || startsWith f "#dotc:" then (match ns with
+    | SL.cons nm rest => (match rwEL ds xs rest with
+      | RLs.mk xs2 n2 => RE.mk (Expr.call (strSub nm 6 (strLen nm)) xs2) n2)
+    | SL.nil => RE.mk (Expr.nat 0) SL.nil)
+  else if strEq f "#idx" || strEq f "#pow" then (match ns with
+    | SL.cons nm rest => (match rwEL ds xs rest with
+      | RLs.mk xs2 n2 => RE.mk (Expr.call (strSub nm 5 (strLen nm)) xs2) n2)
+    | SL.nil => RE.mk (Expr.nat 0) SL.nil)
+  else if strEq f "#neg" || (strEq f "#asc" && ascInt xs) then (match ns with
+    | SL.cons nm rest => (match xs with
+      | EL.cons e _ => (match rwE ds e rest with
+        | RE.mk e2 n2 => (match strSub nm 5 (strLen nm) with
+          | tgt => RE.mk (if strEq tgt "" then e2 else Expr.call tgt (EL.cons e2 EL.nil)) n2))
+      | EL.nil => RE.mk (Expr.nat 0) rest)
+    | SL.nil => RE.mk (Expr.nat 0) SL.nil)
+  else if strEq f "#asc" then (match xs with
+    | EL.cons e _ => rwE ds e ns
+    | EL.nil => RE.mk (Expr.nat 0) ns)
+  else if nsFld ns f then rwFld ds f xs ns
+  else if strEq f "toString" && nsTs ns && !(isMethod ds f) then rwTs ds xs ns
+  else if isMethod ds f then (match ns with
     | SL.cons nm rest => (match rwEL ds xs rest with
       | RLs.mk xs2 n2 => if headIs nm "@"
         then RE.mk (Expr.call (dispName ds f) (EL.cons (Expr.var (strSub nm 1 (strLen nm))) xs2)) n2
@@ -2594,7 +4080,12 @@ partial def rwEL (ds : DL) (xs : EL) (ns : SL) : RLs :=
 partial def rwA (ds : DL) (arms : AL) (ns : SL) : RAs :=
   match arms with
   | AL.nil => RAs.mk AL.nil ns
-  | AL.cons cn vs body rest => (match rwE ds body ns with
+  | AL.cons cn vs body rest => if strEq cn "#anon" || startsWith cn "#dotc:" then (match ns with
+      | SL.cons nm ns1 => (match rwE ds body ns1 with
+        | RE.mk b2 n1 => (match rwA ds rest n1 with
+          | RAs.mk r2 n2 => RAs.mk (AL.cons (strSub nm 7 (strLen nm)) vs b2 r2) n2))
+      | SL.nil => RAs.mk arms SL.nil)
+    else (match rwE ds body ns with
     | RE.mk b2 n1 => (match rwA ds rest n1 with
       | RAs.mk r2 n2 => RAs.mk (AL.cons cn vs b2 r2) n2))
 end
@@ -2602,19 +4093,120 @@ end
 partial def elabFn (ds : DL) (n : String) (ps : SL) (ptys : TyL) (ret : Ty) (body : Expr) (st : TSt) : ED :=
   match st with
   | TSt.mk s k e _ => (match checkFn ds n ps ptys ret body (TSt.mk s k e CsL.nil) with
-    | TSt.mk s1 k1 e1 cs1 => if strEq e1 "" then (match resolveCs ds ps ptys (TSt.mk s1 k1 e1 CsL.nil) cs1 SL.nil with
+    | TSt.mk s1 k1 e1 cs1 => if strEq e1 "" then (match resolveCs ds ps ptys (defaultCs ds (TSt.mk s1 k1 e1 CsL.nil) cs1) cs1 SL.nil with
       | ResAll.mk st2 names => if strEq (errOf st2) "" then (match rwE ds body names with
         | RE.mk body2 _ => ED.mk (Decl.funcD n ps ptys ret body2) st2)
         else ED.mk (Decl.funcD n ps ptys ret body) st2)
       else ED.mk (Decl.funcD n ps ptys ret body) (TSt.mk s1 k1 e1 CsL.nil))
 
+-- v2.3 迴圈群組推導：do 區塊展開出的迴圈函式（f_for_*、f_while*）與其結構，
+-- 參數／欄位原本是 ?，改成與父函式共用的型別變數，整組一起推導，再逐一解析約束與改寫。
+-- 這樣迴圈內外的可變變數都有真正的型別（欄位記法、型別導向的運算才用得上）。
+partial def isHelperOf (n : String) (d : Decl) : Bool :=
+  match d with
+  | Decl.funcD m _ _ _ _ => startsWith m (n ++ "_for_") || startsWith m (n ++ "_while")
+  | Decl.structD m _ _ _ => startsWith m (n ++ "_for_") || startsWith m (n ++ "_while")
+  | _ => false
+
+partial def takeGroup (n : String) (cur : DL) : DL :=
+  match cur with
+  | DL.nil => DL.nil
+  | DL.cons d r => if isHelperOf n d then DL.cons d (takeGroup n r) else DL.nil
+
+partial def dropGroup (n : String) (cur : DL) : DL :=
+  match cur with
+  | DL.nil => DL.nil
+  | DL.cons d r => if isHelperOf n d then dropGroup n r else cur
+
+partial def mvAnyL (ts : TyL) (st : TSt) : TyLS :=
+  match ts with
+  | TyL.nil => TyLS.mk TyL.nil st
+  | TyL.cons t r => (match (if isAny t then freshTy st else TyS.mk t st) with
+    | TyS.mk t2 s1 => (match mvAnyL r s1 with
+      | TyLS.mk r2 s2 => TyLS.mk (TyL.cons t2 r2) s2))
+
+partial def resolveDeepL (st : TSt) (ts : TyL) : TyL :=
+  match ts with
+  | TyL.nil => TyL.nil
+  | TyL.cons t r => TyL.cons (resolveDeepSt st t) (resolveDeepL st r)
+
+partial def mvGroup (grp : DL) (st : TSt) : SD :=
+  match grp with
+  | DL.nil => SD.mk st DL.nil
+  | DL.cons d r => (match d with
+    | Decl.funcD n ps ptys ret body => (match mvAnyL (TyL.cons ret ptys) st with
+      | TyLS.mk tl s1 => (match tl with
+        | TyL.cons ret2 ptys2 => (match mvGroup r s1 with
+          | SD.mk s2 rest => SD.mk s2 (DL.cons (Decl.funcD n ps ptys2 ret2 body) rest))
+        | TyL.nil => SD.mk s1 DL.nil))
+    | Decl.structD n fs tys sps => (match mvAnyL tys st with
+      | TyLS.mk tys2 s1 => (match mvGroup r s1 with
+        | SD.mk s2 rest => SD.mk s2 (DL.cons (Decl.structD n fs tys2 sps) rest)))
+    | _ => (match mvGroup r st with
+      | SD.mk s2 rest => SD.mk s2 (DL.cons d rest)))
+
+inductive CsLL where
+  | nil
+  | cons (c : CsL) (r : CsLL)
+  deriving Inhabited
+
+structure GI where
+  gst : TSt
+  gcs : CsLL
+  deriving Inhabited
+
+partial def inferGroup (ds2 : DL) (cur : DL) (st : TSt) : GI :=
+  match cur with
+  | DL.nil => GI.mk st CsLL.nil
+  | DL.cons d r => (match d with
+    | Decl.funcD n ps ptys ret body => (match st with
+      | TSt.mk s k e _ => (match checkFn ds2 n ps ptys ret body (TSt.mk s k e CsL.nil) with
+        | TSt.mk s1 k1 e1 cs1 => (match inferGroup ds2 r (TSt.mk s1 k1 e1 CsL.nil) with
+          | GI.mk st3 rest => GI.mk st3 (CsLL.cons cs1 rest))))
+    | _ => inferGroup ds2 r st)
+
+partial def resolveGroup (ds : DL) (ds2 : DL) (orig : DL) (mvd : DL) (csl : CsLL) (st : TSt) : SD :=
+  match orig with
+  | DL.nil => SD.mk st DL.nil
+  | DL.cons d r => (match mvd with
+    | DL.nil => SD.mk st orig
+    | DL.cons dm rm => (match d with
+      | Decl.funcD n ps ptys ret body => (match csl with
+        | CsLL.nil => SD.mk st orig
+        | CsLL.cons cs crest => (match dm with
+          | Decl.funcD _ _ ptysM _ _ => if strEq (errOf st) "" then
+              (match resolveCs ds2 ps (resolveDeepL st ptysM) st cs SL.nil with
+              | ResAll.mk st2 names => if strEq (errOf st2) "" then (match rwE ds body names with
+                  | RE.mk body2 _ => (match resolveGroup ds ds2 r rm crest st2 with
+                    | SD.mk st3 rest => SD.mk st3 (DL.cons (Decl.funcD n ps ptys ret body2) rest)))
+                else SD.mk st2 orig)
+            else SD.mk st orig
+          | _ => SD.mk st orig))
+      | _ => (match resolveGroup ds ds2 r rm csl st with
+        | SD.mk st3 rest => SD.mk st3 (DL.cons d rest))))
+
+partial def defaultCsL (ds : DL) (st : TSt) (csl : CsLL) : TSt :=
+  match csl with
+  | CsLL.nil => st
+  | CsLL.cons cs r => defaultCsL ds (defaultCs ds st cs) r
+
+partial def elabGroup (ds : DL) (grp : DL) (st : TSt) : SD :=
+  match mvGroup grp st with
+  | SD.mk s1 mvd => (match appendDL mvd ds with
+    | ds2 => (match inferGroup ds2 mvd s1 with
+      | GI.mk s2 csl => resolveGroup ds ds2 grp mvd csl (defaultCsL ds2 s2 csl)))
+
 partial def elabDecls (ds : DL) (cur : DL) (st : TSt) : SD :=
   match cur with
   | DL.nil => SD.mk st DL.nil
   | DL.cons d r => (match d with
-    | Decl.funcD n ps ptys ret body => (match elabFn ds n ps ptys ret body st with
-      | ED.mk d2 st2 => (match elabDecls ds r st2 with
-        | SD.mk st3 rest => SD.mk st3 (DL.cons d2 rest)))
+    | Decl.funcD n ps ptys ret body => (match takeGroup n r with
+      | DL.nil => (match elabFn ds n ps ptys ret body st with
+        | ED.mk d2 st2 => (match elabDecls ds r st2 with
+          | SD.mk st3 rest => SD.mk st3 (DL.cons d2 rest)))
+      | grpH => (match elabGroup ds (DL.cons d grpH) st with
+        | SD.mk st2 outs => (match elabDecls ds (dropGroup n r) st2 with
+          | SD.mk st3 rest => SD.mk st3 (appendDL outs rest))))
     | _ => (match elabDecls ds r st with
       | SD.mk st3 rest => SD.mk st3 (DL.cons d rest)))
 
@@ -2649,7 +4241,7 @@ partial def expandInst (ds : DL) (cn : String) (ity : Ty) (ms : DL) : DL :=
     | Decl.funcD m ps _ _ body => DL.cons (instFunc ds cn ity m ps body) (expandInst ds cn ity r)
     | _ => expandInst ds cn ity r)
 
-def elabProgram (ds : DL) : SD := elabDecls ds ds (TSt.mk SubL.nil 0 "" CsL.nil)
+def elabProgram (ds : DL) : SD := elabDecls (withIdx ds) ds (TSt.mk SubL.nil 0 "" CsL.nil)
 
 
 -- ============ 6e. do 块展开：纯 do、IO、可变变量、for 与 while ============
@@ -2693,7 +4285,32 @@ partial def carriedAcc (ss : StL) (sc : SL) (acc : SL) : SL :=
   | StL.nil => acc
   | StL.cons st r => (match st with
     | St.sset x _ => if slHas sc x && !(slHas acc x) then carriedAcc r sc (SL.cons x acc) else carriedAcc r sc acc
+    | St.sfor _ _ _ body => carriedAcc r sc (carriedAcc body sc acc)
+    | St.sforl _ _ body => carriedAcc r sc (carriedAcc body sc acc)
+    | St.swhile _ body => carriedAcc r sc (carriedAcc body sc acc)
+    | St.sexp e => (match e with
+      | Expr.ifE _ t f => (match t with
+        | Expr.dob tb => (match f with
+          | Expr.dob fb => carriedAcc r sc (carriedAcc fb sc (carriedAcc tb sc acc))
+          | _ => carriedAcc r sc (carriedAcc tb sc acc))
+        | _ => carriedAcc r sc acc)
+      | _ => carriedAcc r sc acc)
     | _ => carriedAcc r sc acc)
+
+-- 語句串中（含巢狀 if 分支）是否有 return
+partial def stlHasRet (ss : StL) : Bool :=
+  match ss with
+  | StL.nil => false
+  | StL.cons st r => (match st with
+    | St.sret _ => true
+    | St.sexp e => (match e with
+      | Expr.ifE _ t f => (match t with
+        | Expr.dob tb => stlHasRet tb || (match f with
+          | Expr.dob fb => stlHasRet fb
+          | _ => false) || stlHasRet r
+        | _ => stlHasRet r)
+      | _ => stlHasRet r)
+    | _ => stlHasRet r)
 
 partial def carriedL (ss : StL) (sc : SL) : SL := carriedAcc ss sc SL.nil
 
@@ -2701,11 +4318,6 @@ partial def joinVars (vs : SL) : String :=
   match vs with
   | SL.nil => "_none"
   | SL.cons v r => "_" ++ v ++ joinVars r
-
-partial def varsEL (vs : SL) : EL :=
-  match vs with
-  | SL.nil => EL.nil
-  | SL.cons v r => EL.cons (Expr.var v) (varsEL r)
 
 partial def argsRec (ps : SL) (x : String) : EL :=
   match ps with
@@ -2750,13 +4362,79 @@ partial def loopStructs (vs : SL) (sname : String) : DL :=
   | SL.nil => DL.nil
   | SL.cons _ r => (match r with
     | SL.nil => DL.nil
-    | SL.cons _ _ => DL.cons (Decl.structD sname vs (anyTysL vs)) DL.nil)
+    | SL.cons _ _ => DL.cons (Decl.structD sname vs (anyTysL vs) SL.nil) DL.nil)
 
 structure DE2 where
   dc : Expr
   dv : SL
   dd : DL
   deriving Inhabited
+
+-- v2.3 迴圈內的 return：迴圈函式回傳 DoR.ret v（提早返回）或 DoR.cont 狀態（正常結束）
+partial def stlHasRetDeep (ss : StL) : Bool :=
+  match ss with
+  | StL.nil => false
+  | StL.cons st r => (match st with
+    | St.sret _ => true
+    | St.sfor _ _ _ body => stlHasRetDeep body || stlHasRetDeep r
+    | St.sforl _ _ body => stlHasRetDeep body || stlHasRetDeep r
+    | St.swhile _ body => stlHasRetDeep body || stlHasRetDeep r
+    | St.sexp e => (match e with
+      | Expr.ifE _ t f => (match t with
+        | Expr.dob tb => stlHasRetDeep tb || (match f with
+          | Expr.dob fb => stlHasRetDeep fb
+          | _ => false) || stlHasRetDeep r
+        | _ => stlHasRetDeep r)
+      | _ => stlHasRetDeep r)
+    | _ => stlHasRetDeep r)
+
+-- 迴圈本體的 return e 改成 return DoR.ret e（巢狀迴圈的本體由它自己處理）
+partial def retToDoR (ss : StL) : StL :=
+  match ss with
+  | StL.nil => StL.nil
+  | StL.cons st r => (match st with
+    | St.sret e => StL.cons (St.sret (Expr.call "DoR.ret" (EL.cons e EL.nil))) (retToDoR r)
+    | St.sexp e => (match e with
+      | Expr.ifE c t f => (match t with
+        | Expr.dob tb => (match f with
+          | Expr.dob fb => StL.cons (St.sexp (Expr.ifE c (Expr.dob (retToDoR tb)) (Expr.dob (retToDoR fb)))) (retToDoR r)
+          | _ => StL.cons st (retToDoR r))
+        | _ => StL.cons st (retToDoR r))
+      | _ => StL.cons st (retToDoR r))
+    | _ => StL.cons st (retToDoR r))
+
+-- 內層迴圈提早返回時，外層要「再往外返回」：先寫成 #reraise v，
+-- 外層若也是迴圈本體就換成 DoR.ret v，若是函式本體就換成 v
+mutual
+partial def subRer (e : Expr) (inLoop : Bool) : Expr :=
+  match e with
+  | Expr.call f xs => if strEq f "#reraise" then (match xs with
+      | EL.cons v EL.nil => (if inLoop then Expr.call "DoR.ret" (EL.cons (subRer v inLoop) EL.nil) else subRer v inLoop)
+      | _ => e)
+    else Expr.call f (subRerL xs inLoop)
+  | Expr.bin op a b => Expr.bin op (subRer a inLoop) (subRer b inLoop)
+  | Expr.bnot a => Expr.bnot (subRer a inLoop)
+  | Expr.ifE c t f => Expr.ifE (subRer c inLoop) (subRer t inLoop) (subRer f inLoop)
+  | Expr.mat sc arms => Expr.mat (subRer sc inLoop) (subRerA arms inLoop)
+  | Expr.letE x v b => Expr.letE x (subRer v inLoop) (subRer b inLoop)
+  | Expr.lam ps b => Expr.lam ps (subRer b inLoop)
+  | _ => e
+
+partial def subRerL (xs : EL) (inLoop : Bool) : EL :=
+  match xs with
+  | EL.nil => EL.nil
+  | EL.cons h r => EL.cons (subRer h inLoop) (subRerL r inLoop)
+
+partial def subRerA (arms : AL) (inLoop : Bool) : AL :=
+  match arms with
+  | AL.nil => AL.nil
+  | AL.cons c vs b r => AL.cons c vs (subRer b inLoop) (subRerA r inLoop)
+end
+
+-- 迴圈呼叫之後：DoR.ret v → 往外返回；DoR.cont st → 綁回可變變數再接後續
+partial def letLoopR (vs : SL) (sname : String) (callE : Expr) (rd : Expr) : Expr :=
+  Expr.mat callE (AL.cons "DoR.ret" (SL.cons "_rv" SL.nil) (Expr.call "#reraise" (EL.cons (Expr.var "_rv") EL.nil))
+    (AL.cons "DoR.cont" (SL.cons "_lst" SL.nil) (letLoopK vs sname (Expr.var "_lst") rd) AL.nil))
 
 mutual
 partial def dsE (o : Bool) (fname : String) (sc : SL) (e : Expr) : DE :=
@@ -2806,7 +4484,7 @@ partial def dsStmt (o : Bool) (fname : String) (sc : SL) (st : St) (rest : StL) 
   match st with
   | St.sexp e => (match rest with
     | StL.nil => dsE o fname sc e
-    | StL.cons _ _ => (match dsE o fname sc e with
+    | StL.cons _ _ => if ifNeedsDup e sc then dsIfDup o fname sc e rest else (match dsE o fname sc e with
       | DE.mk e1 d1 => (match dsStmts o fname sc rest with
         | DE.mk rd d2 => DE.mk (bindOpt o e1 "_" rd) (appendDL d1 d2))))
   | St.sret e => (match rest with
@@ -2825,13 +4503,65 @@ partial def dsStmt (o : Bool) (fname : String) (sc : SL) (st : St) (rest : StL) 
       | DE.mk rd d2 => DE.mk (bindOpt o e1 x rd) (appendDL d1 d2)))
   | St.sfor x a b body => (match dsForLoop o fname sc x a b body with
     | DE2.mk callE vs dl => (match dsStmts o fname sc rest with
-      | DE.mk rd d2 => DE.mk (letLoopK vs (loopNameOf fname x vs ++ "_st") callE (loopTail rest rd)) (appendDL dl d2)))
+      | DE.mk rd d2 => DE.mk (letLoopX (loopRB o body) vs (loopNameOf fname x vs ++ "_st") callE (loopTail rest rd)) (appendDL dl d2)))
   | St.sforl x e body => (match dsForLoopList o fname sc x e body with
     | DE2.mk callE vs dl => (match dsStmts o fname sc rest with
-      | DE.mk rd d2 => DE.mk (letLoopK vs (loopNameOf fname x vs ++ "_st") callE (loopTail rest rd)) (appendDL dl d2)))
+      | DE.mk rd d2 => DE.mk (letLoopX (loopRB o body) vs (loopNameOf fname x vs ++ "_st") callE (loopTail rest rd)) (appendDL dl d2)))
   | St.swhile c body => (match dsWhileLoop o fname sc c body with
     | DE2.mk callE vs dl => (match dsStmts o fname sc rest with
-      | DE.mk rd d2 => DE.mk (letLoopK vs (loopNameOfW fname vs ++ "_st") callE (loopTail rest rd)) (appendDL dl d2)))
+      | DE.mk rd d2 => DE.mk (letLoopX (loopRB o body) vs (loopNameOfW fname vs ++ "_st") callE (loopTail rest rd)) (appendDL dl d2)))
+
+partial def letLoopX (rb : Bool) (vs : SL) (sname : String) (callE : Expr) (rd : Expr) : Expr :=
+  if rb then letLoopR vs sname callE rd else letLoopK vs sname callE rd
+
+partial def slNil (l : SL) : Bool :=
+  match l with
+  | SL.nil => true
+  | _ => false
+
+partial def genName (d : Decl) : String :=
+  match d with
+  | Decl.funcD n _ _ _ _ => n
+  | Decl.structD n _ _ _ => n
+  | _ => ""
+
+partial def dlHasName (ds : DL) (n : String) : Bool :=
+  match ds with
+  | DL.nil => false
+  | DL.cons d r => strEq (genName d) n || dlHasName r n
+
+-- 兩個分支各自展開同一段後續語句，產生的同名輔助宣告只留一份
+partial def mergeDL (a : DL) (b : DL) : DL :=
+  match b with
+  | DL.nil => a
+  | DL.cons d r => if !(strEq (genName d) "") && dlHasName a (genName d) then mergeDL a r else mergeDL (appendDL a (DL.cons d DL.nil)) r
+
+-- if 語句的分支重新賦值了外層 mut 變數或含 return：把後續語句複製到兩個分支末尾（保持尾呼叫）
+partial def ifNeedsDup (e : Expr) (sc : SL) : Bool :=
+  match e with
+  | Expr.ifE _ t f => (match t with
+    | Expr.dob tb => (match f with
+      | Expr.dob fb => !(slNil (carriedL (appendStL tb fb) sc)) || stlHasRet tb || stlHasRet fb
+      | _ => false)
+    | _ => false)
+  | _ => false
+
+partial def dsIfDup (o : Bool) (fname : String) (sc : SL) (e : Expr) (rest : StL) : DE :=
+  match e with
+  | Expr.ifE c t f => (match t with
+    | Expr.dob tb => (match f with
+      | Expr.dob fb => (match dsE o fname sc c with
+        | DE.mk ec d0 => (match dsStmts o fname sc (appendStL tb rest) with
+          | DE.mk et d1 => (match dsStmts o fname sc (appendStL fb rest) with
+            | DE.mk ef d2 => DE.mk (Expr.ifE ec et ef) (appendDL d0 (mergeDL d1 d2)))))
+      | _ => dsE o fname sc e)
+    | _ => dsE o fname sc e)
+  | _ => dsE o fname sc e
+
+partial def loopRB (o : Bool) (body : StL) : Bool := !o && stlHasRetDeep body
+
+partial def loopExit (rb : Bool) (vs : SL) (sname : String) : Expr :=
+  if rb then Expr.call "DoR.cont" (EL.cons (ctorVal vs sname) EL.nil) else ctorVal vs sname
 
 -- 循环之后没有语句：循环的值是 Unit
 partial def loopTail (rest : StL) (rd : Expr) : Expr :=
@@ -2850,28 +4580,31 @@ partial def dsForLoop (o : Bool) (fname : String) (sc : SL) (x : String) (a : Ex
   match dedupSL (slAppend sc (SL.cons x (SL.cons "_stop" SL.nil))) SL.nil with
   | ps => (match carriedL body sc with
     | vs => (match loopNameOf fname x vs with
-      | lname => (match dsStmts o fname ps (appendStL body (StL.cons (St.sexp (Expr.call lname (argsRec ps x))) StL.nil)) with
+      | lname => (match loopRB o body with
+        | rb => (match dsStmts o fname ps (appendStL (if rb then retToDoR body else body) (StL.cons (St.sexp (Expr.call lname (argsRec ps x))) StL.nil)) with
         | DE.mk lb d1 => DE2.mk (Expr.call lname (argsInit ps x a b)) vs
           (appendDL (loopStructs vs (lname ++ "_st")) (DL.cons (Decl.funcD lname ps (anyTysL ps) anyTy
-            (Expr.ifE (Expr.bin "<" (Expr.var x) (Expr.var "_stop")) lb (ctorVal vs (lname ++ "_st")))) d1)))))
+            (Expr.ifE (Expr.bin "<" (Expr.var x) (Expr.var "_stop")) (subRer lb rb) (loopExit rb vs (lname ++ "_st")))) d1))))))
 
 partial def dsForLoopList (o : Bool) (fname : String) (sc : SL) (x : String) (e : Expr) (body : StL) : DE2 :=
   match dedupSL (slAppend sc (SL.cons x SL.nil)) SL.nil with
   | ps => (match carriedL body sc with
     | vs => (match loopNameOf fname x vs with
-      | lname => (match dsStmts o fname ps (appendStL body (StL.cons (St.sexp (Expr.call lname (argsRecL ps x))) StL.nil)) with
-        | DE.mk lb d1 => DE2.mk (Expr.call lname (argsInitL ps x e)) vs
+      | lname => (match loopRB o body with
+        | rb => (match dsStmts o fname ps (appendStL (if rb then retToDoR body else body) (StL.cons (St.sexp (Expr.call lname (argsRecL ps x))) StL.nil)) with
+        | DE.mk lb d1 => DE2.mk (Expr.call lname (argsInitL ps x (Expr.call "forInL" (EL.cons e EL.nil)))) vs
           (appendDL (loopStructs vs (lname ++ "_st")) (DL.cons (Decl.funcD lname ps (anyTysL ps) anyTy
-            (Expr.mat (Expr.var x) (AL.cons "List.cons" (SL.cons x (SL.cons "_tl" SL.nil)) lb
-              (AL.cons "List.nil" SL.nil (ctorVal vs (lname ++ "_st")) AL.nil)))) d1)))))
+            (Expr.mat (Expr.var x) (AL.cons "List.cons" (SL.cons x (SL.cons "_tl" SL.nil)) (subRer lb rb)
+              (AL.cons "List.nil" SL.nil (loopExit rb vs (lname ++ "_st")) AL.nil)))) d1))))))
 
 partial def dsWhileLoop (o : Bool) (fname : String) (sc : SL) (c : Expr) (body : StL) : DE2 :=
   match dedupSL sc SL.nil with
   | ps => (match carriedL body sc with
     | vs => (match loopNameOfW fname vs with
       | lname => (match dsE o fname ps c with
-        | DE.mk ce d0 => (match dsStmts o fname ps (appendStL body (StL.cons (St.sexp (Expr.call lname (varsEL ps))) StL.nil)) with
-          | DE.mk lb d1 => DE2.mk (Expr.call lname (varsEL ps)) vs (appendDL (loopStructs vs (lname ++ "_st")) (appendDL d0 (DL.cons (Decl.funcD lname ps (anyTysL ps) anyTy (Expr.ifE ce lb (ctorVal vs (lname ++ "_st")))) d1)))))))
+        | DE.mk ce d0 => (match loopRB o body with
+          | rb => (match dsStmts o fname ps (appendStL (if rb then retToDoR body else body) (StL.cons (St.sexp (Expr.call lname (varsEL ps))) StL.nil)) with
+          | DE.mk lb d1 => DE2.mk (Expr.call lname (varsEL ps)) vs (appendDL (loopStructs vs (lname ++ "_st")) (appendDL d0 (DL.cons (Decl.funcD lname ps (anyTysL ps) anyTy (Expr.ifE ce (subRer lb rb) (loopExit rb vs (lname ++ "_st")))) d1))))))))
 end
 
 partial def isOptTy (t : Ty) : Bool :=
@@ -2884,7 +4617,7 @@ partial def desugarProg (cur : DL) : DL :=
   | DL.nil => DL.nil
   | DL.cons d r => (match d with
     | Decl.funcD n ps ptys ret body => (match dsE (isOptTy ret) n ps body with
-      | DE.mk b2 dx => DL.cons (Decl.funcD n ps ptys ret b2) (appendDL dx (desugarProg r)))
+      | DE.mk b2 dx => DL.cons (Decl.funcD n ps ptys ret (subRer b2 false)) (appendDL dx (desugarProg r)))
     | _ => DL.cons d (desugarProg r))
 
 partial def expandProg (ds : DL) (cur : DL) (n : Nat) : DL :=
@@ -2947,7 +4680,7 @@ mutual
 partial def genExpr (ds : DL) (d : Nat) (e : Expr) : String :=
   match e with
   | Expr.nat n => if n < 4611686018427387904 then "rt_small(" ++ natToStr n ++ ")" else "rt_bigFromStr(\"" ++ natToStr n ++ "\")"
-  | Expr.str s => "rt_mk(" ++ cstr s ++ ", " ++ natToStr (strLen s) ++ ")"
+  | Expr.str s => "RT_LIT(" ++ cstr s ++ ", " ++ natToStr (strLen s) ++ ")"
   | Expr.var x => genVar ds d x
   | Expr.call f xs => genCall ds d f xs
   | Expr.bin op a b => genBin ds d op a b
@@ -2961,6 +4694,8 @@ partial def genExpr (ds : DL) (d : Nat) (e : Expr) : String :=
 
 partial def genVar (ds : DL) (d : Nat) (x : String) : String :=
   if isLocalIn ds x then cvar x
+  else if strEq x "arrEmpty" then "rt_arrEmpty()"
+  else if strEq x "baEmpty" then "rt_baEmpty()"
   else if hasDot x then (if isUpperStart x then genCall ds d x EL.nil else genProj ds x)
   else if isUpperStart x then genCall ds d x EL.nil
   else if natEq (fnArity ds x) 1 then genCall ds d x EL.nil
@@ -2968,7 +4703,9 @@ partial def genVar (ds : DL) (d : Nat) (x : String) : String :=
 
 partial def genCall (ds : DL) (d : Nat) (f : String) (xs : EL) : String :=
   if strEq f "Bool.true" then "rt_small(1)"
+  else if startsWith f "#F:" then "rt_fbox(" ++ strSub f 3 (strLen f) ++ ")"
   else if strEq f "Bool.false" then "0"
+  else if startsWith f "#ext:" then strSub f 5 (strLen f) ++ "(" ++ genArgs ds d xs ++ ")"
   else if isLocalIn ds f && !(elNil xs) then applyTextS (cvar f) ds d xs
   else if strEq f "IO.println" then "rt_println(" ++ genArgs ds d xs ++ ")"
   else if strEq f "IO.print" then "rt_print(" ++ genArgs ds d xs ++ ")"
@@ -3025,6 +4762,7 @@ partial def genBin (ds : DL) (d : Nat) (op : String) (a : Expr) (b : Expr) : Str
   else if strEq op "*" then "rt_nmul(" ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ")"
   else if strEq op "/" then "rt_ndiv(" ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ")"
   else if strEq op "%" then "rt_nmod(" ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ")"
+  else if isBitOp op then "rt_nBit(" ++ arithCodeC op ++ ", " ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ")"
   else if strEq op "<" then "rt_nlt(" ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ")"
   else if strEq op "<=" then "rt_nle(" ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ")"
   else if strEq op ">" then "rt_ngt(" ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ")"
@@ -3140,7 +4878,9 @@ def callTextFn (f : String) (as : List String) (p : Nat) : String :=
 
 def callTextC (ds : DL) (f : String) (as : List String) (csv : String) : String :=
   if strEq f "Bool.true" then "rt_small(1)"
+  else if startsWith f "#F:" then "rt_fbox(" ++ strSub f 3 (strLen f) ++ ")"
   else if strEq f "Bool.false" then "0"
+  else if startsWith f "#ext:" then strSub f 5 (strLen f) ++ "(" ++ csv ++ ")"
   else if isLocalIn ds f then applyCall (cvar f) as
   else if strEq f "IO.println" then "rt_println(" ++ csv ++ ")"
   else if strEq f "IO.print" then "rt_print(" ++ csv ++ ")"
@@ -3173,6 +4913,7 @@ def binText (op : String) (strcmp : Bool) (a : String) (b : String) : String :=
   else if strEq op "*" then "rt_nmul(" ++ a ++ ", " ++ b ++ ")"
   else if strEq op "/" then "rt_ndiv(" ++ a ++ ", " ++ b ++ ")"
   else if strEq op "%" then "rt_nmod(" ++ a ++ ", " ++ b ++ ")"
+  else if isBitOp op then "rt_nBit(" ++ arithCodeC op ++ ", " ++ a ++ ", " ++ b ++ ")"
   else if strEq op "<" then "rt_nlt(" ++ a ++ ", " ++ b ++ ")"
   else if strEq op "<=" then "rt_nle(" ++ a ++ ", " ++ b ++ ")"
   else if strEq op ">" then "rt_ngt(" ++ a ++ ", " ++ b ++ ")"
@@ -3412,7 +5153,7 @@ partial def genCtorList (tn : String) (cl : CL) (i : Nat) : String :=
 def genCtorD (d : Decl) : String :=
   match d with
   | Decl.inductiveD tn _ cl => genCtorList tn cl 0
-  | Decl.structD sn sl _ => genCtorFn (sn ++ ".mk") (slLen sl) 0
+  | Decl.structD sn sl _ _ => genCtorFn (sn ++ ".mk") (slLen sl) 0
   | _ => ""
 
 partial def genCtorsL (ds : DL) : List String :=
@@ -3422,9 +5163,14 @@ partial def genCtorsL (ds : DL) : List String :=
 
 partial def genCtorsAll (ds : DL) : String := strConcat (genCtorsL ds)
 
+def extProto (b : Expr) (ps : SL) : String :=
+  match b with
+  | Expr.call f _ => if startsWith f "#ext:" then "V " ++ strSub f 5 (strLen f) ++ "(" ++ paramsDecl ps ++ ");\n" else ""
+  | _ => ""
+
 def genProtoD (d : Decl) : String :=
   match d with
-  | Decl.funcD n ps _ _ _ => "V f_" ++ mangle n ++ "(" ++ paramsDecl ps ++ ");\n"
+  | Decl.funcD n ps _ _ b => extProto b ps ++ "V f_" ++ mangle n ++ "(" ++ paramsDecl ps ++ ");\n"
   | Decl.lamD nm caps ps _ => "V f_" ++ mangle nm ++ "(" ++ paramsDecl (slAppend caps ps) ++ ");\nstatic V clo_" ++ mangle nm ++ "(V, V *);\n"
   | _ => ""
 
@@ -3435,9 +5181,21 @@ partial def genProtosL (ds : DL) : List String :=
 
 partial def genProtosAll (ds : DL) : String := strConcat (genProtosL ds)
 
+-- v2.2：零參數、回傳非 IO 且型別已標註的定義（常數）只求值一次（CAF 快取）。
+-- 本體移入 static caf_<名>；f_<名> 第一次呼叫時求值並登記為 GC 根。
+def isCafRet (n : String) (ret : Ty) : Bool :=
+  if strEq n "main" then false
+  else (match ret with
+    | Ty.con tn _ => !(strEq tn "IO") && !(strEq tn "?")
+    | Ty.fn _ _ => true
+    | _ => false)
+
 def genFnD (ds : DL) (d : Decl) : String :=
   match d with
-  | Decl.funcD n ps _ _ body => "V f_" ++ mangle n ++ "(" ++ paramsDecl ps ++ ") {\n" ++ genFnBody (addLocals ps ds) n ps body ++ "}\n"
+  | Decl.funcD n ps _ ret body =>
+    if slLen ps == 0 && isCafRet n ret then
+      "static V caf_" ++ mangle n ++ "(void) {\n" ++ genFnBody ds n ps body ++ "}\nV f_" ++ mangle n ++ "(void) { static V c = 0; static int d = 0; if (!d) { c = caf_" ++ mangle n ++ "(); d = 1; rt_root(&c); } return c; }\n"
+    else "V f_" ++ mangle n ++ "(" ++ paramsDecl ps ++ ") {\n" ++ genFnBody (addLocals ps ds) n ps body ++ "}\n"
   | Decl.lamD nm caps ps body => "V f_" ++ mangle nm ++ "(" ++ paramsDecl (slAppend caps ps) ++ ") {\n" ++ genFnBody (addLocals (slAppend caps ps) ds) nm (slAppend caps ps) body ++ "}\nstatic V clo_" ++ mangle nm ++ "(V self, V *a) { return f_" ++ mangle nm ++ "(" ++ cloArgsFrom 0 (slLen caps) (slLen ps) ++ "); }\n"
   | Decl.errD => "#error syntax error\n"
   | _ => ""
@@ -3447,7 +5205,7 @@ partial def genFnsL (ds : DL) (cur : DL) : List String :=
   | DL.nil => List.nil
   | DL.cons d rest => List.cons (genFnD ds d) (genFnsL ds rest)
 
-def genFnsAll (ds : DL) : String := strConcat (genFnsL ds ds)
+def genFnsAll (ds : DL) : String := strConcat (genFnsL (withIdx ds) ds)
 
 partial def mainUnit (ds : DL) : Bool :=
   match ds with
@@ -3459,21 +5217,465 @@ partial def mainUnit (ds : DL) : Bool :=
     | _ => mainUnit r)
 
 def genDriver (ds : DL) : String :=
-  if natEq (fnArity ds "main") 1 then (if mainUnit ds then "int main(void) { if (getenv(\"LEAN0_MEM\")) atexit(rt_memstat); f_main(); return 0; }\n" else "int main(void) { if (getenv(\"LEAN0_MEM\")) atexit(rt_memstat); rt_println(rt_natToStr(f_main())); return 0; }\n")
-  else if natEq (fnArity ds "compile") 4 then "int main(int argc, char **argv) { if (getenv(\"LEAN0_MEM\")) atexit(rt_memstat); const char *o = getenv(\"LEAN0_OPTS\"); V opts = rt_mk(o ? o : \"\", o ? strlen(o) : 0); V dep = argc > 2 ? rt_readfile(argv[argc - 2]) : rt_mk(\"\", 0); rt_print(f_compile(rt_readfile(argv[argc - 1]), dep, opts)); return 0; }\n"
+  if natEq (fnArity ds "main") 1 then (if mainUnit ds then "int main(void) { rt_gcinit(__builtin_frame_address(0)); if (getenv(\"LEAN0_MEM\")) atexit(rt_memstat); f_main(); return 0; }\n" else "int main(void) { rt_gcinit(__builtin_frame_address(0)); if (getenv(\"LEAN0_MEM\")) atexit(rt_memstat); rt_println(rt_natToStr(f_main())); return 0; }\n")
+  else if natEq (fnArity ds "compile") 4 then "int main(int argc, char **argv) { rt_gcinit(__builtin_frame_address(0)); if (getenv(\"LEAN0_MEM\")) atexit(rt_memstat); const char *o = getenv(\"LEAN0_OPTS\"); V opts = rt_mk(o ? o : \"\", o ? strlen(o) : 0); V dep = argc > 2 ? rt_readfile(argv[argc - 2]) : rt_mk(\"\", 0); rt_print(f_compile(rt_readfile(argv[argc - 1]), dep, opts)); return 0; }\n"
   else ""
 
 -- ============ 9. C 运行时（prelude）与入口 ============
 
-def prelude : String := "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <stdint.h>\ntypedef intptr_t V;\ntypedef struct { long n; const char *p; } Str;\ntypedef struct { long tag; V f[]; } Node;\ntypedef struct { long n; unsigned int d[]; } Big;\n" ++
-"static void *rt_alloc(size_t n);\nstatic Str *rt_s(V v) { return (Str *)v; }\nstatic V rt_mk(const char *p, long n) { Str *s = rt_alloc(sizeof(Str)); char *q = rt_alloc(n + 1); memcpy(q, p, n); q[n] = 0; s->n = n; s->p = q; return (V)s; }\nstatic V rt_node(long tag, long n, V *f) { Node *x = rt_alloc(sizeof(Node) + n * sizeof(V)); long i; x->tag = tag; for (i = 0; i < n; i++) x->f[i] = f[i]; return (V)x; }\nstatic int rt_isS(V v) { return (v & 1) != 0 || v == 0; }\nstatic long long rt_getS(V v) { return v == 0 ? 0 : ((long long)v) >> 1; }\nstatic V rt_small(long long v) { return v == 0 ? 0 : (V)((((unsigned long long)v) << 1) | 1); }\n#define RT_SMAX 4611686018427387903LL\nstatic char *rt_ap = 0; static size_t rt_cap = 0, rt_pos = 0; static unsigned long long rt_total = 0, rt_chunks = 0;\nstatic void *rt_alloc(size_t n) { n = (n + 15) & ~(size_t)15; if (rt_pos + n > rt_cap) { rt_cap = 1; while (rt_cap < n + 64) rt_cap <<= 1; if (rt_cap < 4194304) rt_cap = 4194304; rt_ap = (char*)malloc(rt_cap); rt_pos = 0; rt_chunks++; } void *p = rt_ap + rt_pos; rt_pos += n; rt_total += n; return p; }\nstatic void rt_memstat(void) { fprintf(stderr, \"[lean0-mem] total=%llu chunks=%llu\", rt_total, rt_chunks); fputc(10, stderr); }\nstatic Big *rt_bigN(long n) { Big *b = (Big*)rt_alloc(sizeof(Big) + (n > 0 ? n : 1) * sizeof(unsigned int)); b->n = n > 0 ? n : 1; { long i; for (i = 0; i < b->n; i++) b->d[i] = 0; } return b; }\nstatic Big *rt_trimB(Big *b) { while (b->n > 1 && b->d[b->n - 1] == 0) b->n--; return b; }\nstatic V rt_fromBig(Big *b) { rt_trimB(b); if (b->n == 0 || (b->n == 1 && b->d[0] == 0)) return 0; if (b->n == 1) return rt_small((long long)b->d[0]); if (b->n == 2 && b->d[1] < 1073741824u) { long long v = (long long)b->d[0] + ((long long)b->d[1] << 30); if (v <= RT_SMAX) return rt_small(v); } return (V)b; }\nstatic Big *rt_toBig(V v) { if (rt_isS(v)) { long long x = rt_getS(v); Big *b = rt_bigN(3); b->d[0] = (unsigned int)(x & 0x3FFFFFFF); b->d[1] = (unsigned int)(((unsigned long long)x >> 30) & 0x3FFFFFFF); b->d[2] = (unsigned int)((unsigned long long)x >> 60); return rt_trimB(b); } return (Big*)v; }\nstatic V rt_fromLL(long long v) { if (v <= RT_SMAX) return rt_small(v); Big *b = rt_bigN(3); unsigned long long u = (unsigned long long)v; b->d[0] = (unsigned int)(u & 0x3FFFFFFF); b->d[1] = (unsigned int)((u >> 30) & 0x3FFFFFFF); b->d[2] = (unsigned int)(u >> 60); return rt_fromBig(b); }\nstatic int rt_bigcmp(Big *a, Big *b) { if (a->n != b->n) return a->n < b->n ? -1 : 1; long i; for (i = a->n - 1; i >= 0; i--) if (a->d[i] != b->d[i]) return a->d[i] < b->d[i] ? -1 : 1; return 0; }\nstatic int rt_cmpV(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); return x < y ? -1 : (x > y ? 1 : 0); } return rt_bigcmp(rt_toBig(a), rt_toBig(b)); }\nstatic V rt_bigadd(Big *a, Big *b) { long n = (a->n > b->n ? a->n : b->n) + 1; Big *r = rt_bigN(n); unsigned int c = 0; long i; for (i = 0; i < n; i++) { unsigned int t = c; if (i < a->n) t += a->d[i]; if (i < b->n) t += b->d[i]; r->d[i] = t & 0x3FFFFFFFu; c = t >> 30; } return rt_fromBig(r); }\nstatic Big *rt_bigsubB(Big *a, Big *b) { Big *r = rt_bigN(a->n); long i; unsigned int br = 0; for (i = 0; i < a->n; i++) { long long t = (long long)a->d[i] - br - (i < b->n ? (long long)b->d[i] : 0); if (t < 0) { t += 1073741824LL; br = 1; } else br = 0; r->d[i] = (unsigned int)t; } return rt_trimB(r); }\nstatic V rt_bigmul(Big *a, Big *b) { long n = a->n + b->n; Big *r = rt_bigN(n); long i, j; for (i = 0; i < n; i++) r->d[i] = 0; for (i = 0; i < a->n; i++) { unsigned long long c = 0; for (j = 0; j < b->n; j++) { unsigned long long t = (unsigned long long)a->d[i] * b->d[j] + r->d[i + j] + c; r->d[i + j] = (unsigned int)(t & 0x3FFFFFFFull); c = t >> 30; } long k = i + b->n; while (c && k < n) { unsigned long long t = r->d[k] + c; r->d[k] = (unsigned int)(t & 0x3FFFFFFFull); c = t >> 30; k++; } } return rt_fromBig(r); }\nstatic Big *rt_shl1(Big *b, unsigned int bit) { Big *r = rt_bigN(b->n + 1); long i; unsigned int c = bit; for (i = 0; i < b->n; i++) { unsigned int nv = ((b->d[i] << 1) | c) & 0x3FFFFFFFu; c = (b->d[i] >> 29) & 1u; r->d[i] = nv; } r->d[b->n] = c; return rt_trimB(r); }\nstatic unsigned int rt_bit(Big *b, long i) { if (i < 0 || i >= b->n * 30) return 0; return (b->d[i / 30] >> (i % 30)) & 1u; }\nstatic void rt_divmod(Big *a, Big *b, Big **qo, Big **ro) { Big *q = rt_bigN(a->n); Big *r = rt_bigN(1); long bit; for (bit = a->n * 30 - 1; bit >= 0; bit--) { r = rt_shl1(r, rt_bit(a, bit)); if (rt_bigcmp(r, b) >= 0) { r = rt_bigsubB(r, b); q->d[bit / 30] |= (1u << (bit % 30)); } } *qo = rt_trimB(q); *ro = rt_trimB(r); }\nstatic V rt_nadd(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); unsigned long long r = (unsigned long long)x + (unsigned long long)y; if (r <= (unsigned long long)RT_SMAX) return rt_small((long long)r); } return rt_bigadd(rt_toBig(a), rt_toBig(b)); }\nstatic V rt_nsub(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); return x >= y ? rt_small(x - y) : 0; } int c = rt_cmpV(a, b); if (c <= 0) return 0; return rt_fromBig(rt_bigsubB(rt_toBig(a), rt_toBig(b))); }\nstatic V rt_nmul(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); if (x == 0 || y == 0) return 0; unsigned long long r = (unsigned long long)x * (unsigned long long)y; if (r <= (unsigned long long)RT_SMAX) return rt_small((long long)r); } return rt_bigmul(rt_toBig(a), rt_toBig(b)); }\nstatic V rt_ndiv(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long y = rt_getS(b); if (y == 0) return 0; return rt_small(rt_getS(a) / y); } Big *qa, *ra; rt_divmod(rt_toBig(a), rt_toBig(b), &qa, &ra); return rt_fromBig(qa); }\nstatic V rt_nmod(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long y = rt_getS(b); if (y == 0) return 0; return rt_small(rt_getS(a) % y); } Big *qa, *ra; rt_divmod(rt_toBig(a), rt_toBig(b), &qa, &ra); return rt_fromBig(ra); }\nstatic V rt_nlt(V a, V b) { return rt_cmpV(a, b) < 0 ? rt_small(1) : 0; }\nstatic V rt_nle(V a, V b) { return rt_cmpV(a, b) <= 0 ? rt_small(1) : 0; }\nstatic V rt_ngt(V a, V b) { return rt_cmpV(a, b) > 0 ? rt_small(1) : 0; }\nstatic V rt_nge(V a, V b) { return rt_cmpV(a, b) >= 0 ? rt_small(1) : 0; }\nstatic V rt_neq(V a, V b) { return rt_cmpV(a, b) == 0 ? rt_small(1) : 0; }\n" ++
-"static V rt_natEq(V a, V b) { return rt_neq(a, b); }\nstatic int rt_truthy(V v) { return v != 0; }\n" ++
-"static V rt_not(V v) { return v ? 0 : rt_small(1); }\nstatic V rt_b(V v) { return v ? rt_small(1) : 0; }\nstatic V rt_bigFromStr(const char *s) { long len = strlen(s); V acc = 0; long i; for (i = 0; i < len; i++) acc = rt_nadd(rt_nmul(acc, rt_small(10)), rt_small(s[i] - '0')); return acc; }\nstatic V rt_natToStr(V v) { if (rt_isS(v)) { char buf[32]; snprintf(buf, sizeof buf, \"%lld\", rt_getS(v)); return rt_mk(buf, strlen(buf)); } Big *b = (Big*)v; if (b->n == 0 || (b->n == 1 && b->d[0] == 0)) return rt_mk(\"0\", 1); unsigned int *t = (unsigned int*)malloc(b->n * sizeof(unsigned int)); long n = b->n, i, j; for (i = 0; i < n; i++) t[i] = b->d[i]; char *out = (char*)malloc(n * 10 + 4); long pos = 0; while (n > 0) { unsigned long long rem = 0; for (j = n - 1; j >= 0; j--) { unsigned long long cur = (rem << 30) | t[j]; t[j] = (unsigned int)(cur / 1000000000ull); rem = cur % 1000000000ull; } while (n > 0 && t[n - 1] == 0) n--; char tmp[16]; int L = snprintf(tmp, sizeof tmp, n > 0 ? \"%09llu\" : \"%llu\", rem); for (j = L - 1; j >= 0; j--) out[pos++] = tmp[j]; } long lo = 0, hi = pos - 1; while (lo < hi) { char c = out[lo]; out[lo] = out[hi]; out[hi] = c; lo++; hi--; } V r = rt_mk(out, pos); free(t); free(out); return r; }\nstatic V rt_strLen(V s) { return rt_small(rt_s(s)->n); }\nstatic V rt_strByte(V s, V i) { long long k = rt_getS(i); return k < rt_s(s)->n ? rt_small((unsigned char)rt_s(s)->p[k]) : 0; }\nstatic V rt_strSub(V s, V i, V j) { long n = rt_s(s)->n; long long ii = rt_getS(i), jj = rt_getS(j); if (jj > n) jj = n; if (ii >= jj) return rt_mk(\"\", 0); return rt_mk(rt_s(s)->p + ii, jj - ii); }\nstatic V rt_strCat(V a, V b) { long na = rt_s(a)->n, nb = rt_s(b)->n; if (na == 0) return b; if (nb == 0) return a; char *q = rt_alloc(na + nb + 1); Str *s = rt_alloc(sizeof(Str)); memcpy(q, rt_s(a)->p, na); memcpy(q + na, rt_s(b)->p, nb); q[na + nb] = 0; s->n = na + nb; s->p = q; return (V)s; }\nstatic V rt_strConcat(V xs) { long total = 0; V p = xs; while (((Node*)p)->tag != 0) { total += rt_s(((Node*)p)->f[0])->n; p = ((Node*)p)->f[1]; } Str *r = rt_alloc(sizeof(Str)); char *q = rt_alloc(total + 1); long pos = 0; p = xs; while (((Node*)p)->tag != 0) { V s = ((Node*)p)->f[0]; long n = rt_s(s)->n; memcpy(q + pos, rt_s(s)->p, n); pos += n; p = ((Node*)p)->f[1]; } q[total] = 0; r->n = total; r->p = q; return (V)r; }\nstatic V rt_strEq(V a, V b) { return rt_s(a)->n == rt_s(b)->n && memcmp(rt_s(a)->p, rt_s(b)->p, rt_s(a)->n) == 0 ? rt_small(1) : 0; }\nstatic V rt_readfile(const char *path) { FILE *f = fopen(path, \"rb\"); long n; char *q; if (!f) { fprintf(stderr, \"cannot open %s\\\n\", path); exit(1); } fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET); q = rt_alloc(n + 1); fread(q, 1, n, f); fclose(f); return rt_mk(q, n); }\nstatic V rt_clo(void *fp, V np, V nc, V *caps) { V f[64]; long i; f[0] = (V)fp; f[1] = np; for (i = 0; i < nc; i++) f[2 + i] = caps[i]; return rt_node(1000000007L, 2 + nc, f); } static V rt_apply(V c, V n, V *a) { Node *x = (Node *)c; if (n != x->f[1]) exit(1); return ((V (*)(V, V *))(void *)x->f[0])(c, a); } static V rt_ap0(V c) { Node *x = (Node *)c; return ((V (*)(V, V *))(void *)x->f[0])(c, 0); } static V rt_ap1(V c, V a0) { Node *x = (Node *)c; V a[1]; a[0] = a0; return ((V (*)(V, V *))(void *)x->f[0])(c, a); } static V rt_ap2(V c, V a0, V a1) { Node *x = (Node *)c; V a[2]; a[0] = a0; a[1] = a1; return ((V (*)(V, V *))(void *)x->f[0])(c, a); } static V rt_ap3(V c, V a0, V a1, V a2) { Node *x = (Node *)c; V a[3]; a[0] = a0; a[1] = a1; a[2] = a2; return ((V (*)(V, V *))(void *)x->f[0])(c, a); }\nstatic V rt_println(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stdout); fputc(10, stdout); return 0; }\nstatic V rt_eprint(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stderr); return 0; }\nstatic V rt_eprintln(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stderr); fputc(10, stderr); return 0; }\nstatic V rt_readfileV(V path) { return rt_readfile(rt_s(path)->p); }\nstatic V rt_print(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stdout); return 0; }\nstatic V rt_byteStr(V b) { char c = (char)rt_getS(b); return rt_mk(&c, 1); }\nstatic V rt_utf8Str(V n) { long long x = rt_getS(n); char q[4]; long k = 0; if (x < 0x80) q[k++] = (char)x; else if (x < 0x800) { q[k++] = (char)(0xC0 | (x >> 6)); q[k++] = (char)(0x80 | (x & 0x3F)); } else if (x < 0x10000) { q[k++] = (char)(0xE0 | (x >> 12)); q[k++] = (char)(0x80 | ((x >> 6) & 0x3F)); q[k++] = (char)(0x80 | (x & 0x3F)); } else { q[k++] = (char)(0xF0 | (x >> 18)); q[k++] = (char)(0x80 | ((x >> 12) & 0x3F)); q[k++] = (char)(0x80 | ((x >> 6) & 0x3F)); q[k++] = (char)(0x80 | (x & 0x3F)); } return rt_mk(q, k); }"
+-- v2.4 用到 libm 的 Float 函式時在開頭定義 LEAN0_LIBM（runtime 只在此時引用 sqrt/exp 等）
+partial def needsLibm (ds : DL) : Bool :=
+  match ds with
+  | DL.nil => false
+  | DL.cons d r => (match d with
+    | Decl.funcD n _ _ _ _ => strEq n "Float.sqrt" || strEq n "Float.exp" || strEq n "Float.log" || strEq n "Float.sin" || strEq n "Float.cos" || strEq n "Float.pow" || needsLibm r
+    | _ => needsLibm r)
+
+def libmDef (ds : DL) : String := if needsLibm ds then "#define LEAN0_LIBM 1\n" else ""
+
+def prelude : String := "#include <stdio.h>\n" ++
+"#include <stdlib.h>\n" ++
+"#include <string.h>\n" ++
+"#include <stdint.h>\n" ++
+"#include <setjmp.h>\n" ++
+"typedef intptr_t V;\n" ++
+"typedef struct { long n; const char *p; } Str;\n" ++
+"typedef struct { long tag; V f[]; } Node;\n" ++
+"typedef struct { long n; unsigned int d[]; } Big;\n" ++
+"#define RT_SEG 65536\n" ++
+"#define RT_SMALLMAX 4096\n" ++
+"#define RT_NCLS 48\n" ++
+"#define RT_HB 16384\n" ++
+"#define RT_MINGC 33554432\n" ++
+"typedef struct RtChunk { struct RtChunk *next; char *start; char *end; size_t osz; size_t nobj; int cls; int ns; int large; unsigned char lmark; unsigned char *mark; } RtChunk;\n" ++
+"typedef struct RtSE { uintptr_t seg; RtChunk *c; struct RtSE *next; } RtSE;\n" ++
+"typedef struct { const char *k; Str *s; } RtLit;\n" ++
+"typedef struct {\n" ++
+"  int init, gcoff, gcfix; char *stackbase;\n" ++
+"  RtSE *ht[RT_HB]; RtChunk *chunks; void *freel[2][RT_NCLS]; size_t csz[RT_NCLS];\n" ++
+"  char *segp, *sege; void *segfree; uintptr_t lo, hi;\n" ++
+"  size_t since, thresh, mingc, live, heap, peak; unsigned long long total, ngc;\n" ++
+"  V **roots; size_t nroots, croots; uintptr_t *mstk; size_t msp, mcap;\n" ++
+"  RtLit *lits; size_t nlits, clits;\n" ++
+"} RtHeap;\n" ++
+"RtHeap rt_H __attribute__((weak)) = {0};\n" ++
+"static void rt_hinit(void) {\n" ++
+"  RtHeap *H = &rt_H; int i;\n" ++
+"  static const size_t big[16] = {320, 384, 448, 512, 640, 768, 896, 1024, 1280, 1536, 1792, 2048, 2560, 3072, 3584, 4096};\n" ++
+"  for (i = 0; i < 32; i++) H->csz[i] = 8 * (i + 1);\n" ++
+"  for (i = 0; i < 16; i++) H->csz[32 + i] = big[i];\n" ++
+"  H->mingc = RT_MINGC; H->lo = ~(uintptr_t)0; H->hi = 0;\n" ++
+"  { const char *g = getenv(\"LEAN0_GC\"); if (g && strcmp(g, \"0\") == 0) H->gcoff = 1; else if (g && atol(g) > 0) { H->mingc = (size_t)atol(g); H->gcfix = 1; } }\n" ++
+"  H->thresh = H->mingc;\n" ++
+"  H->init = 1;\n" ++
+"}\n" ++
+"static int rt_clsOf(size_t n) { int i; if (n <= 256) return n == 0 ? 0 : (int)((n - 1) >> 3); for (i = 32; i < RT_NCLS; i++) if (n <= rt_H.csz[i]) return i; return RT_NCLS - 1; }\n" ++
+"static void rt_bounds(char *a, char *b) { if ((uintptr_t)a < rt_H.lo) rt_H.lo = (uintptr_t)a; if ((uintptr_t)b > rt_H.hi) rt_H.hi = (uintptr_t)b; }\n" ++
+"static void rt_htadd(char *a, char *b, RtChunk *c) { uintptr_t s; for (s = (uintptr_t)a >> 16; s <= ((uintptr_t)b - 1) >> 16; s++) { RtSE *e = (RtSE*)malloc(sizeof(RtSE)); e->seg = s; e->c = c; e->next = rt_H.ht[s & (RT_HB - 1)]; rt_H.ht[s & (RT_HB - 1)] = e; } rt_bounds(a, b); }\n" ++
+"static void rt_htdel(char *a, char *b, RtChunk *c) { uintptr_t s; for (s = (uintptr_t)a >> 16; s <= ((uintptr_t)b - 1) >> 16; s++) { RtSE **pp = &rt_H.ht[s & (RT_HB - 1)]; while (*pp) { if ((*pp)->seg == s && (*pp)->c == c) { RtSE *d = *pp; *pp = d->next; free(d); break; } pp = &(*pp)->next; } } }\n" ++
+"static RtChunk *rt_find(uintptr_t w, size_t *idx) {\n" ++
+"  RtSE *e; if (w < rt_H.lo || w >= rt_H.hi) return 0;\n" ++
+"  for (e = rt_H.ht[(w >> 16) & (RT_HB - 1)]; e; e = e->next) if (e->seg == (w >> 16)) { RtChunk *c = e->c; if (w >= (uintptr_t)c->start && w < (uintptr_t)c->end) { *idx = c->large ? 0 : (w - (uintptr_t)c->start) / c->osz; return c; } }\n" ++
+"  return 0;\n" ++
+"}\n" ++
+"static char *rt_newseg(void) {\n" ++
+"  char *s; RtHeap *H = &rt_H;\n" ++
+"  if (H->segfree) { s = (char*)H->segfree; H->segfree = *(void**)s; return s; }\n" ++
+"  if (H->segp == H->sege) { char *r = (char*)malloc(RT_SEG * 65); if (!r) { fputs(\"lean0: out of memory\", stderr); fputc(10, stderr); exit(1); } H->segp = (char*)(((uintptr_t)r + RT_SEG - 1) & ~(uintptr_t)(RT_SEG - 1)); H->sege = H->segp + RT_SEG * 64; }\n" ++
+"  s = H->segp; H->segp += RT_SEG; return s;\n" ++
+"}\n" ++
+"static void rt_gc(void);\n" ++
+"static void rt_maybegc(void) { if (!rt_H.gcoff && rt_H.stackbase && rt_H.since >= rt_H.thresh) rt_gc(); }\n" ++
+"static void rt_refill(int cls, int ns) {\n" ++
+"  RtHeap *H = &rt_H; char *seg; RtChunk *c; size_t osz, n, i; char *p; void *fl;\n" ++
+"  rt_maybegc(); if (H->freel[ns][cls]) return;\n" ++
+"  seg = rt_newseg(); c = (RtChunk*)seg; osz = H->csz[cls];\n" ++
+"  n = (RT_SEG - sizeof(RtChunk) - 16) / (osz + 1);\n" ++
+"  for (;;) { char *st = (char*)(((uintptr_t)(seg + sizeof(RtChunk) + n) + 15) & ~(uintptr_t)15); if (st + n * osz <= seg + RT_SEG) { c->start = st; break; } n--; }\n" ++
+"  c->mark = (unsigned char*)(seg + sizeof(RtChunk)); memset(c->mark, 0, n);\n" ++
+"  c->end = c->start + n * osz; c->osz = osz; c->nobj = n; c->cls = cls; c->ns = ns; c->large = 0;\n" ++
+"  c->next = H->chunks; H->chunks = c; rt_htadd(seg, seg + RT_SEG, c); H->heap += RT_SEG; if (H->heap > H->peak) H->peak = H->heap;\n" ++
+"  fl = H->freel[ns][cls];\n" ++
+"  for (i = n; i > 0; i--) { p = c->start + (i - 1) * osz; *(uintptr_t*)p = ~(uintptr_t)fl; fl = p; }\n" ++
+"  H->freel[ns][cls] = fl;\n" ++
+"}\n" ++
+"static void *rt_allocL(size_t n, int ns) {\n" ++
+"  RtHeap *H = &rt_H; RtChunk *c; char *p;\n" ++
+"  rt_maybegc();\n" ++
+"  c = (RtChunk*)malloc(sizeof(RtChunk)); p = (char*)malloc(n); if (!c || !p) { fputs(\"lean0: out of memory\", stderr); fputc(10, stderr); exit(1); }\n" ++
+"  c->start = p; c->end = p + n; c->osz = n; c->nobj = 1; c->cls = -1; c->ns = ns; c->large = 1; c->lmark = 0; c->mark = &c->lmark;\n" ++
+"  c->next = H->chunks; H->chunks = c; rt_htadd(p, p + n, c);\n" ++
+"  H->since += n; H->total += n; H->heap += n; if (H->heap > H->peak) H->peak = H->heap;\n" ++
+"  if (!ns) memset(p, 0, n);\n" ++
+"  return p;\n" ++
+"}\n" ++
+"static void *rt_allocK(size_t n, int ns) {\n" ++
+"  RtHeap *H = &rt_H; int cls; void *p; size_t sz;\n" ++
+"  if (!H->init) rt_hinit();\n" ++
+"  if (n > RT_SMALLMAX) return rt_allocL(n, ns);\n" ++
+"  cls = rt_clsOf(n);\n" ++
+"  if (!H->freel[ns][cls]) rt_refill(cls, ns);\n" ++
+"  p = H->freel[ns][cls]; H->freel[ns][cls] = (void*)~(*(uintptr_t*)p);\n" ++
+"  sz = H->csz[cls]; H->since += sz; H->total += sz;\n" ++
+"  if (!ns) memset(p, 0, sz);\n" ++
+"  return p;\n" ++
+"}\n" ++
+"static void *rt_alloc(size_t n) { return rt_allocK(n, 0); }\n" ++
+"static void rt_root(V *p) {\n" ++
+"  RtHeap *H = &rt_H;\n" ++
+"  if (H->nroots == H->croots) { H->croots = H->croots ? H->croots * 2 : 64; H->roots = (V**)realloc(H->roots, H->croots * sizeof(V*)); }\n" ++
+"  H->roots[H->nroots++] = p;\n" ++
+"}\n" ++
+"static void rt_markw(uintptr_t w) {\n" ++
+"  RtHeap *H = &rt_H; size_t i; RtChunk *c = rt_find(w, &i);\n" ++
+"  if (!c || c->mark[i]) return;\n" ++
+"  c->mark[i] = 1;\n" ++
+"  if (c->ns) return;\n" ++
+"  if (H->msp + 2 > H->mcap) { H->mcap = H->mcap ? H->mcap * 2 : 4096; H->mstk = (uintptr_t*)realloc(H->mstk, H->mcap * sizeof(uintptr_t)); }\n" ++
+"  H->mstk[H->msp++] = (uintptr_t)(c->start + i * c->osz); H->mstk[H->msp++] = c->osz;\n" ++
+"}\n" ++
+"static void rt_drain(void) {\n" ++
+"  RtHeap *H = &rt_H;\n" ++
+"  while (H->msp > 0) { size_t n = H->mstk[--H->msp] / sizeof(uintptr_t); uintptr_t *p = (uintptr_t*)H->mstk[--H->msp]; size_t k; for (k = 0; k < n; k++) rt_markw(p[k]); }\n" ++
+"}\n" ++
+"static void __attribute__((noinline)) rt_markstack(void) {\n" ++
+"  volatile uintptr_t here = 0; uintptr_t *p = (uintptr_t*)(((uintptr_t)&here) & ~(uintptr_t)7); uintptr_t *e = (uintptr_t*)rt_H.stackbase;\n" ++
+"  for (; p < e; p++) { rt_markw(*p); rt_drain(); }\n" ++
+"}\n" ++
+"static void rt_sweep(void) {\n" ++
+"  RtHeap *H = &rt_H; RtChunk **pp = &H->chunks; size_t live = 0, i;\n" ++
+"  memset(H->freel, 0, sizeof H->freel);\n" ++
+"  while (*pp) {\n" ++
+"    RtChunk *c = *pp;\n" ++
+"    if (c->large) {\n" ++
+"      if (c->lmark) { c->lmark = 0; live += c->osz; pp = &c->next; }\n" ++
+"      else { *pp = c->next; rt_htdel(c->start, c->end, c); H->heap -= c->osz; free(c->start); free(c); }\n" ++
+"    } else {\n" ++
+"      size_t used = 0; void *fl = H->freel[c->ns][c->cls]; void *keep = fl;\n" ++
+"      for (i = c->nobj; i > 0; i--) { if (c->mark[i - 1]) { c->mark[i - 1] = 0; used++; } else { char *p = c->start + (i - 1) * c->osz; *(uintptr_t*)p = ~(uintptr_t)fl; fl = p; } }\n" ++
+"      if (used == 0) { char *seg = (char*)c; *pp = c->next; rt_htdel(seg, seg + RT_SEG, c); H->heap -= RT_SEG; *(void**)seg = H->segfree; H->segfree = seg; H->freel[c->ns][c->cls] = keep; }\n" ++
+"      else { H->freel[c->ns][c->cls] = fl; live += used * c->osz; pp = &c->next; }\n" ++
+"    }\n" ++
+"  }\n" ++
+"  H->live = live;\n" ++
+"}\n" ++
+"static void __attribute__((noinline)) rt_gc(void) {\n" ++
+"  RtHeap *H = &rt_H; jmp_buf jb; size_t i;\n" ++
+"  setjmp(jb); __builtin_unwind_init();\n" ++
+"  rt_markstack();\n" ++
+"  for (i = 0; i < H->nroots; i++) { rt_markw((uintptr_t)*H->roots[i]); rt_drain(); }\n" ++
+"  rt_sweep();\n" ++
+"  H->ngc++; H->since = 0; H->thresh = (H->gcfix || H->live < H->mingc) ? H->mingc : H->live;\n" ++
+"}\n" ++
+"static void rt_gcinit(void *base) { if (!rt_H.init) rt_hinit(); rt_H.stackbase = (char*)base; }\n" ++
+"static void rt_memstat(void) { fprintf(stderr, \"[lean0-mem] total=%llu chunks=%llu gc=%llu live=%llu peak=%llu\", rt_H.total, (unsigned long long)(rt_H.peak / RT_SEG), rt_H.ngc, (unsigned long long)rt_H.live, (unsigned long long)rt_H.peak); fputc(10, stderr); }\n" ++
+"typedef struct { long n; const char *p; V l, r; } RtRope;\n" ++
+"static void rt_flat(Str *s);\n" ++
+"static inline __attribute__((always_inline)) Str *rt_s(V v) { Str *s = (Str *)v; if (__builtin_expect(s->p == 0, 0)) rt_flat(s); return s; }\n" ++
+"static inline __attribute__((always_inline)) long rt_sn(V v) { return ((Str *)v)->n; }\n" ++
+"static V rt_mkS(long n) { Str *s = (Str*)rt_allocK(sizeof(Str) + n + 1, 1); char *q = (char*)(s + 1); q[n] = 0; s->n = n; s->p = q; return (V)s; }\n" ++
+"static void rt_flat(Str *s) {\n" ++
+"  long n = s->n, pos = n, sp = 0, cap = 64; V buf = rt_mkS(n); char *q = (char*)((Str*)buf)->p;\n" ++
+"  V *stk = (V*)malloc(cap * sizeof(V));\n" ++
+"  stk[sp++] = (V)s;\n" ++
+"  while (sp > 0) {\n" ++
+"    Str *x = (Str*)stk[--sp];\n" ++
+"    if (x->p) { pos -= x->n; memcpy(q + pos, x->p, x->n); }\n" ++
+"    else { RtRope *r = (RtRope*)x; if (sp + 2 > cap) { cap *= 2; stk = (V*)realloc(stk, cap * sizeof(V)); } stk[sp++] = r->l; stk[sp++] = r->r; }\n" ++
+"  }\n" ++
+"  free(stk);\n" ++
+"  ((RtRope*)s)->l = 0; ((RtRope*)s)->r = 0; s->p = q;\n" ++
+"}\n" ++
+"static V rt_mk(const char *p, long n) { V v = rt_mkS(n); memcpy((char*)rt_s(v)->p, p, n); return v; }\n" ++
+"static V rt_lit(const char *p, long n) {\n" ++
+"  RtHeap *H = &rt_H; size_t h, m; Str *s;\n" ++
+"  if (H->nlits * 2 >= H->clits) { size_t oc = H->clits, nc = oc ? oc * 2 : 1024, k; RtLit *nt = (RtLit*)calloc(nc, sizeof(RtLit)); for (k = 0; k < oc; k++) if (H->lits[k].k) { h = ((uintptr_t)H->lits[k].k >> 3) & (nc - 1); while (nt[h].k) h = (h + 1) & (nc - 1); nt[h] = H->lits[k]; } free(H->lits); H->lits = nt; H->clits = nc; }\n" ++
+"  m = H->clits - 1; h = ((uintptr_t)p >> 3) & m;\n" ++
+"  while (H->lits[h].k) { if (H->lits[h].k == p) return (V)H->lits[h].s; h = (h + 1) & m; }\n" ++
+"  s = (Str*)malloc(sizeof(Str)); s->n = n; s->p = p; H->lits[h].k = p; H->lits[h].s = s; H->nlits++;\n" ++
+"  return (V)s;\n" ++
+"}\n" ++
+"#define RT_LIT(p, n) ({ static V rt_lc_ = 0; rt_lc_ ? rt_lc_ : (rt_lc_ = rt_lit(p, n)); })\n" ++
+"static V rt_node(long tag, long n, V *f) { Node *x = (Node*)rt_allocK(sizeof(Node) + n * sizeof(V), 0); long i; x->tag = tag; for (i = 0; i < n; i++) x->f[i] = f[i]; return (V)x; }\n" ++
+"static inline __attribute__((always_inline)) int rt_isS(V v) { return (v & 1) != 0 || v == 0; }\n" ++
+"static inline __attribute__((always_inline)) long long rt_getS(V v) { return v == 0 ? 0 : ((long long)v) >> 1; }\n" ++
+"static inline __attribute__((always_inline)) V rt_small(long long v) { return v == 0 ? 0 : (V)((((unsigned long long)v) << 1) | 1); }\n" ++
+"#define RT_SMAX 4611686018427387903LL\n" ++
+"static Big *rt_bigN(long n) { Big *b = (Big*)rt_allocK(sizeof(Big) + (n > 0 ? n : 1) * sizeof(unsigned int), 1); b->n = n > 0 ? n : 1; { long i; for (i = 0; i < b->n; i++) b->d[i] = 0; } return b; }\n" ++
+"static Big *rt_trimB(Big *b) { while (b->n > 1 && b->d[b->n - 1] == 0) b->n--; return b; }\n" ++
+"static V rt_fromBig(Big *b) { rt_trimB(b); if (b->n == 0 || (b->n == 1 && b->d[0] == 0)) return 0; if (b->n == 1) return rt_small((long long)b->d[0]); if (b->n == 2 && b->d[1] < 1073741824u) { long long v = (long long)b->d[0] + ((long long)b->d[1] << 30); if (v <= RT_SMAX) return rt_small(v); } return (V)b; }\n" ++
+"static Big *rt_toBig(V v) { if (rt_isS(v)) { long long x = rt_getS(v); Big *b = rt_bigN(3); b->d[0] = (unsigned int)(x & 0x3FFFFFFF); b->d[1] = (unsigned int)(((unsigned long long)x >> 30) & 0x3FFFFFFF); b->d[2] = (unsigned int)((unsigned long long)x >> 60); return rt_trimB(b); } return (Big*)v; }\n" ++
+"static V rt_fromLL(long long v) { if (v <= RT_SMAX) return rt_small(v); Big *b = rt_bigN(3); unsigned long long u = (unsigned long long)v; b->d[0] = (unsigned int)(u & 0x3FFFFFFF); b->d[1] = (unsigned int)((u >> 30) & 0x3FFFFFFF); b->d[2] = (unsigned int)(u >> 60); return rt_fromBig(b); }\n" ++
+"static int rt_bigcmp(Big *a, Big *b) { if (a->n != b->n) return a->n < b->n ? -1 : 1; long i; for (i = a->n - 1; i >= 0; i--) if (a->d[i] != b->d[i]) return a->d[i] < b->d[i] ? -1 : 1; return 0; }\n" ++
+"static __attribute__((noinline)) int rt_cmpVslow(V a, V b) { return rt_bigcmp(rt_toBig(a), rt_toBig(b)); }\n" ++
+"static inline __attribute__((always_inline)) int rt_cmpV(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); return x < y ? -1 : (x > y ? 1 : 0); } return rt_cmpVslow(a, b); }\n" ++
+"static V rt_bigadd(Big *a, Big *b) { long n = (a->n > b->n ? a->n : b->n) + 1; Big *r = rt_bigN(n); unsigned int c = 0; long i; for (i = 0; i < n; i++) { unsigned int t = c; if (i < a->n) t += a->d[i]; if (i < b->n) t += b->d[i]; r->d[i] = t & 0x3FFFFFFFu; c = t >> 30; } return rt_fromBig(r); }\n" ++
+"static Big *rt_bigsubB(Big *a, Big *b) { Big *r = rt_bigN(a->n); long i; unsigned int br = 0; for (i = 0; i < a->n; i++) { long long t = (long long)a->d[i] - br - (i < b->n ? (long long)b->d[i] : 0); if (t < 0) { t += 1073741824LL; br = 1; } else br = 0; r->d[i] = (unsigned int)t; } return rt_trimB(r); }\n" ++
+"static V rt_bigmul(Big *a, Big *b) { long n = a->n + b->n; Big *r = rt_bigN(n); long i, j; for (i = 0; i < n; i++) r->d[i] = 0; for (i = 0; i < a->n; i++) { unsigned long long c = 0; for (j = 0; j < b->n; j++) { unsigned long long t = (unsigned long long)a->d[i] * b->d[j] + r->d[i + j] + c; r->d[i + j] = (unsigned int)(t & 0x3FFFFFFFull); c = t >> 30; } long k = i + b->n; while (c && k < n) { unsigned long long t = r->d[k] + c; r->d[k] = (unsigned int)(t & 0x3FFFFFFFull); c = t >> 30; k++; } } return rt_fromBig(r); }\n" ++
+"static Big *rt_shl1(Big *b, unsigned int bit) { Big *r = rt_bigN(b->n + 1); long i; unsigned int c = bit; for (i = 0; i < b->n; i++) { unsigned int nv = ((b->d[i] << 1) | c) & 0x3FFFFFFFu; c = (b->d[i] >> 29) & 1u; r->d[i] = nv; } r->d[b->n] = c; return rt_trimB(r); }\n" ++
+"static unsigned int rt_bit(Big *b, long i) { if (i < 0 || i >= b->n * 30) return 0; return (b->d[i / 30] >> (i % 30)) & 1u; }\n" ++
+"static void rt_divmod(Big *a, Big *b, Big **qo, Big **ro) { Big *q = rt_bigN(a->n); Big *r = rt_bigN(1); long bit; for (bit = a->n * 30 - 1; bit >= 0; bit--) { r = rt_shl1(r, rt_bit(a, bit)); if (rt_bigcmp(r, b) >= 0) { r = rt_bigsubB(r, b); q->d[bit / 30] |= (1u << (bit % 30)); } } *qo = rt_trimB(q); *ro = rt_trimB(r); }\n" ++
+"static __attribute__((noinline)) V rt_naddslow(V a, V b) { return rt_bigadd(rt_toBig(a), rt_toBig(b)); }\n" ++
+"static inline __attribute__((always_inline)) V rt_nadd(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); unsigned long long r = (unsigned long long)x + (unsigned long long)y; if (r <= (unsigned long long)RT_SMAX) return rt_small((long long)r); } return rt_naddslow(a, b); }\n" ++
+"static __attribute__((noinline)) V rt_nsubslow(V a, V b) { int c = rt_cmpV(a, b); if (c <= 0) return 0; return rt_fromBig(rt_bigsubB(rt_toBig(a), rt_toBig(b))); }\n" ++
+"static inline __attribute__((always_inline)) V rt_nsub(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); return x >= y ? rt_small(x - y) : 0; } return rt_nsubslow(a, b); }\n" ++
+"static __attribute__((noinline)) V rt_nmulslow(V a, V b) { return rt_bigmul(rt_toBig(a), rt_toBig(b)); }\n" ++
+"static inline __attribute__((always_inline)) V rt_nmul(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); if (x == 0 || y == 0) return 0; unsigned long long r; if (!__builtin_mul_overflow((unsigned long long)x, (unsigned long long)y, &r) && r <= (unsigned long long)RT_SMAX) return rt_small((long long)r); } return rt_nmulslow(a, b); }\n" ++
+"static __attribute__((noinline)) V rt_ndivslow(V a, V b) { Big *qa, *ra; rt_divmod(rt_toBig(a), rt_toBig(b), &qa, &ra); return rt_fromBig(qa); }\n" ++
+"static inline __attribute__((always_inline)) V rt_ndiv(V a, V b) { if (rt_isS(b) && rt_getS(b) == 0) return 0; if (rt_isS(a) && rt_isS(b)) { long long y = rt_getS(b); return rt_small(rt_getS(a) / y); } return rt_ndivslow(a, b); }\n" ++
+"static __attribute__((noinline)) V rt_nmodslow(V a, V b) { Big *qa, *ra; rt_divmod(rt_toBig(a), rt_toBig(b), &qa, &ra); return rt_fromBig(ra); }\n" ++
+"static inline __attribute__((always_inline)) V rt_nmod(V a, V b) { if (rt_isS(b) && rt_getS(b) == 0) return a; if (rt_isS(a) && rt_isS(b)) { long long y = rt_getS(b); return rt_small(rt_getS(a) % y); } return rt_nmodslow(a, b); }\n" ++
+"static inline __attribute__((always_inline)) V rt_nlt(V a, V b) { return rt_cmpV(a, b) < 0 ? rt_small(1) : 0; }\n" ++
+"static inline __attribute__((always_inline)) V rt_nle(V a, V b) { return rt_cmpV(a, b) <= 0 ? rt_small(1) : 0; }\n" ++
+"static inline __attribute__((always_inline)) V rt_ngt(V a, V b) { return rt_cmpV(a, b) > 0 ? rt_small(1) : 0; }\n" ++
+"static inline __attribute__((always_inline)) V rt_nge(V a, V b) { return rt_cmpV(a, b) >= 0 ? rt_small(1) : 0; }\n" ++
+"static inline __attribute__((always_inline)) V rt_neq(V a, V b) { return rt_cmpV(a, b) == 0 ? rt_small(1) : 0; }\n" ++
+"static inline __attribute__((always_inline)) V rt_natEq(V a, V b) { return rt_neq(a, b); }\n" ++
+"static inline __attribute__((always_inline)) int rt_truthy(V v) { return v != 0; }\n" ++
+"static inline __attribute__((always_inline)) V rt_not(V v) { return v ? 0 : rt_small(1); }\n" ++
+"static inline __attribute__((always_inline)) V rt_b(V v) { return v ? rt_small(1) : 0; }\n" ++
+"static V rt_bigFromStr(const char *s) { long len = strlen(s); V acc = 0; long i; for (i = 0; i < len; i++) acc = rt_nadd(rt_nmul(acc, rt_small(10)), rt_small(s[i] - '0')); return acc; }\n" ++
+"static V rt_natToStr(V v) { if (rt_isS(v)) { char buf[32]; snprintf(buf, sizeof buf, \"%lld\", rt_getS(v)); return rt_mk(buf, strlen(buf)); } Big *b = (Big*)v; if (b->n == 0 || (b->n == 1 && b->d[0] == 0)) return rt_mk(\"0\", 1); unsigned int *t = (unsigned int*)malloc(b->n * sizeof(unsigned int)); long n = b->n, i, j; for (i = 0; i < n; i++) t[i] = b->d[i]; char *out = (char*)malloc(n * 10 + 4); long pos = 0; while (n > 0) { unsigned long long rem = 0; for (j = n - 1; j >= 0; j--) { unsigned long long cur = (rem << 30) | t[j]; t[j] = (unsigned int)(cur / 1000000000ull); rem = cur % 1000000000ull; } while (n > 0 && t[n - 1] == 0) n--; char tmp[16]; int L = snprintf(tmp, sizeof tmp, n > 0 ? \"%09llu\" : \"%llu\", rem); for (j = L - 1; j >= 0; j--) out[pos++] = tmp[j]; } long lo = 0, hi = pos - 1; while (lo < hi) { char c = out[lo]; out[lo] = out[hi]; out[hi] = c; lo++; hi--; } V r = rt_mk(out, pos); free(t); free(out); return r; }\n" ++
+"static V rt_strLen(V s) { return rt_small(rt_sn(s)); }\n" ++
+"static V rt_strByte(V s, V i) { long long k = rt_getS(i); return k < rt_s(s)->n ? rt_small((unsigned char)rt_s(s)->p[k]) : 0; }\n" ++
+"static V rt_strSub(V s, V i, V j) { long n = rt_s(s)->n; long long ii = rt_getS(i), jj = rt_getS(j); if (jj > n) jj = n; if (ii >= jj) return rt_mk(\"\", 0); return rt_mk(rt_s(s)->p + ii, jj - ii); }\n" ++
+"static V rt_strCat(V a, V b) { long na = rt_sn(a), nb = rt_sn(b); V r; char *q; if (na == 0) return b; if (nb == 0) return a; if (na + nb > 256) { RtRope *x = (RtRope*)rt_allocK(sizeof(RtRope), 0); x->n = na + nb; x->p = 0; x->l = a; x->r = b; return (V)x; } r = rt_mkS(na + nb); q = (char*)rt_s(r)->p; memcpy(q, rt_s(a)->p, na); memcpy(q + na, rt_s(b)->p, nb); return r; }\n" ++
+"static V rt_strConcat(V xs) { long total = 0, pos = 0; V p = xs, r; char *q; while (((Node*)p)->tag != 0) { total += rt_s(((Node*)p)->f[0])->n; p = ((Node*)p)->f[1]; } r = rt_mkS(total); q = (char*)rt_s(r)->p; p = xs; while (((Node*)p)->tag != 0) { V s = ((Node*)p)->f[0]; long n = rt_s(s)->n; memcpy(q + pos, rt_s(s)->p, n); pos += n; p = ((Node*)p)->f[1]; } return r; }\n" ++
+"static V rt_readfile(const char *path) { FILE *f = fopen(path, \"rb\"); long n; V r; if (!f) { fprintf(stderr, \"cannot open %s\", path); fputc(10, stderr); exit(1); } fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET); r = rt_mkS(n); if (fread((char*)rt_s(r)->p, 1, n, f) != (size_t)n) { fprintf(stderr, \"cannot read %s\", path); fputc(10, stderr); exit(1); } fclose(f); return r; }\n" ++
+"static V rt_strEq(V a, V b) { return rt_s(a)->n == rt_s(b)->n && memcmp(rt_s(a)->p, rt_s(b)->p, rt_s(a)->n) == 0 ? rt_small(1) : 0; }\n" ++
+"static V rt_clo(void *fp, V np, V nc, V *caps) { V f[64]; long i; f[0] = (V)fp; f[1] = np; for (i = 0; i < nc; i++) f[2 + i] = caps[i]; return rt_node(1000000007L, 2 + nc, f); } static V rt_apply(V c, V n, V *a) { Node *x = (Node *)c; if (n != x->f[1]) exit(1); return ((V (*)(V, V *))(void *)x->f[0])(c, a); } static V rt_ap0(V c) { Node *x = (Node *)c; return ((V (*)(V, V *))(void *)x->f[0])(c, 0); } static V rt_ap1(V c, V a0) { Node *x = (Node *)c; V a[1]; a[0] = a0; return ((V (*)(V, V *))(void *)x->f[0])(c, a); } static V rt_ap2(V c, V a0, V a1) { Node *x = (Node *)c; V a[2]; a[0] = a0; a[1] = a1; return ((V (*)(V, V *))(void *)x->f[0])(c, a); } static V rt_ap3(V c, V a0, V a1, V a2) { Node *x = (Node *)c; V a[3]; a[0] = a0; a[1] = a1; a[2] = a2; return ((V (*)(V, V *))(void *)x->f[0])(c, a); }\n" ++
+"static V rt_println(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stdout); fputc(10, stdout); return 0; }\n" ++
+"static V rt_eprint(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stderr); return 0; }\n" ++
+"static V rt_eprintln(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stderr); fputc(10, stderr); return 0; }\n" ++
+"static V rt_readfileV(V path) { return rt_readfile(rt_s(path)->p); }\n" ++
+"static V rt_print(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stdout); return 0; }\n" ++
+"static V rt_byteStr(V b) { char c = (char)rt_getS(b); return rt_mk(&c, 1); }\n" ++
+"static V rt_utf8Str(V n) { long long x = rt_getS(n); char q[4]; long k = 0; if (x < 0x80) q[k++] = (char)x; else if (x < 0x800) { q[k++] = (char)(0xC0 | (x >> 6)); q[k++] = (char)(0x80 | (x & 0x3F)); } else if (x < 0x10000) { q[k++] = (char)(0xE0 | (x >> 12)); q[k++] = (char)(0x80 | ((x >> 6) & 0x3F)); q[k++] = (char)(0x80 | (x & 0x3F)); } else { q[k++] = (char)(0xF0 | (x >> 18)); q[k++] = (char)(0x80 | ((x >> 12) & 0x3F)); q[k++] = (char)(0x80 | ((x >> 6) & 0x3F)); q[k++] = (char)(0x80 | (x & 0x3F)); } return rt_mk(q, k); }\n" ++
+"#define RT_ARR 1000000009L\n" ++
+"#define RT_AN 1000000010L\n" ++
+"typedef struct { long tag; long cnt; long shift; Node *root; Node *tail; } RtArr;\n" ++
+"static Node *rt_anew(long n) { Node *x = (Node*)rt_allocK(sizeof(Node) + n * sizeof(V), 0); long i; x->tag = RT_AN; for (i = 0; i < n; i++) x->f[i] = 0; return x; }\n" ++
+"static Node *rt_acopy(Node *s, long n, long m) { Node *x = rt_anew(m); long i; for (i = 0; i < n && i < m; i++) x->f[i] = s->f[i]; return x; }\n" ++
+"static V rt_amk(long cnt, long shift, Node *root, Node *tail) { RtArr *a = (RtArr*)rt_allocK(sizeof(RtArr), 0); a->tag = RT_ARR; a->cnt = cnt; a->shift = shift; a->root = root; a->tail = tail; return (V)a; }\n" ++
+"static long rt_atoff(long cnt) { return cnt < 32 ? 0 : ((cnt - 1) >> 5) << 5; }\n" ++
+"static long rt_idx(V i) { if (i == 0) return 0; if (i & 1) return (long)(i >> 1); return -1; }\n" ++
+"static V rt_arrEmpty(void) { return rt_amk(0, 5, rt_anew(32), rt_anew(0)); }\n" ++
+"static V rt_arrSize(V v) { return rt_small(((RtArr*)v)->cnt); }\n" ++
+"static Node *rt_aleaf(RtArr *a, long i) { Node *n; long lv; if (i >= rt_atoff(a->cnt)) return a->tail; n = a->root; for (lv = a->shift; lv > 0; lv -= 5) n = (Node*)n->f[(i >> lv) & 31]; return n; }\n" ++
+"static V rt_arrPanic(void) { fputs(\"PANIC: index out of bounds\", stderr); fputc(10, stderr); return 0; }\n" ++
+"static V rt_arrGet(V v, V iv) { RtArr *a = (RtArr*)v; long i = rt_idx(iv); if (i < 0 || i >= a->cnt) return rt_arrPanic(); return rt_aleaf(a, i)->f[i & 31]; }\n" ++
+"static Node *rt_anewpath(long lv, Node *n) { Node *r; if (lv == 0) return n; r = rt_anew(32); r->f[0] = (V)rt_anewpath(lv - 5, n); return r; }\n" ++
+"static Node *rt_apushtail(long cnt, long lv, Node *p, Node *t) { long sub = ((cnt - 1) >> lv) & 31; Node *r = rt_acopy(p, 32, 32); if (lv == 5) r->f[sub] = (V)t; else { Node *c = (Node*)p->f[sub]; r->f[sub] = (V)(c ? rt_apushtail(cnt, lv - 5, c, t) : rt_anewpath(lv - 5, t)); } return r; }\n" ++
+"static V rt_arrPush(V v, V x) {\n" ++
+"  RtArr *a = (RtArr*)v; long cnt = a->cnt, tl = cnt - rt_atoff(cnt); Node *nt, *nr; long sh = a->shift;\n" ++
+"  if (tl < 32) { nt = rt_acopy(a->tail, tl, tl + 1); nt->f[tl] = x; return rt_amk(cnt + 1, sh, a->root, nt); }\n" ++
+"  if ((cnt >> 5) > (1L << sh)) { nr = rt_anew(32); nr->f[0] = (V)a->root; nr->f[1] = (V)rt_anewpath(sh, a->tail); sh += 5; }\n" ++
+"  else nr = rt_apushtail(cnt, sh, a->root, a->tail);\n" ++
+"  nt = rt_anew(1); nt->f[0] = x; return rt_amk(cnt + 1, sh, nr, nt);\n" ++
+"}\n" ++
+"static Node *rt_aassoc(long lv, Node *n, long i, V x) { Node *r = rt_acopy(n, 32, 32); if (lv == 0) r->f[i & 31] = x; else { long sub = (i >> lv) & 31; r->f[sub] = (V)rt_aassoc(lv - 5, (Node*)n->f[sub], i, x); } return r; }\n" ++
+"static V rt_arrSet(V v, V iv, V x) {\n" ++
+"  RtArr *a = (RtArr*)v; long i = rt_idx(iv), off = rt_atoff(a->cnt);\n" ++
+"  if (i < 0 || i >= a->cnt) { rt_arrPanic(); return v; }\n" ++
+"  if (i >= off) { Node *nt = rt_acopy(a->tail, a->cnt - off, a->cnt - off); nt->f[i - off] = x; return rt_amk(a->cnt, a->shift, a->root, nt); }\n" ++
+"  return rt_amk(a->cnt, a->shift, rt_aassoc(a->shift, a->root, i, x), a->tail);\n" ++
+"}\n" ++
+"static Node *rt_apoptail(long cnt, long lv, Node *n) {\n" ++
+"  long sub = ((cnt - 2) >> lv) & 31; Node *r;\n" ++
+"  if (lv > 5) { Node *c = rt_apoptail(cnt, lv - 5, (Node*)n->f[sub]); if (!c && sub == 0) return 0; r = rt_acopy(n, 32, 32); r->f[sub] = (V)c; return r; }\n" ++
+"  if (sub == 0) return 0;\n" ++
+"  r = rt_acopy(n, 32, 32); r->f[sub] = 0; return r;\n" ++
+"}\n" ++
+"static V rt_arrPop(V v) {\n" ++
+"  RtArr *a = (RtArr*)v; long cnt = a->cnt, off = rt_atoff(cnt), sh = a->shift; Node *nt, *nr;\n" ++
+"  if (cnt == 0) return v;\n" ++
+"  if (cnt == 1) return rt_arrEmpty();\n" ++
+"  if (cnt - off > 1) { nt = rt_acopy(a->tail, cnt - off - 1, cnt - off - 1); return rt_amk(cnt - 1, sh, a->root, nt); }\n" ++
+"  nt = rt_aleaf(a, cnt - 2); nr = rt_apoptail(cnt, sh, a->root); if (!nr) nr = rt_anew(32);\n" ++
+"  if (sh > 5 && nr->f[1] == 0) { nr = (Node*)nr->f[0]; sh -= 5; }\n" ++
+"  return rt_amk(cnt - 1, sh, nr, nt);\n" ++
+"}\n" ++
+"static V rt_arrToList(V v) { RtArr *a = (RtArr*)v; long i; V r = rt_node(0, 0, 0); for (i = a->cnt - 1; i >= 0; i--) { V f[2]; f[0] = rt_aleaf(a, i)->f[i & 31]; f[1] = r; r = rt_node(1, 2, f); } return r; }\n" ++
+"static V rt_forInL(V v) { if (v && !(v & 1) && ((Node*)v)->tag == RT_ARR) return rt_arrToList(v); return v; }\n" ++
+"static unsigned long long rt_toU64(V v) { if (rt_isS(v)) return (unsigned long long)rt_getS(v); { Big *b = (Big*)v; unsigned long long u = 0; if (b->n > 0) u |= b->d[0]; if (b->n > 1) u |= (unsigned long long)b->d[1] << 30; if (b->n > 2) u |= (unsigned long long)b->d[2] << 60; return u; } }\n" ++
+"static V rt_fromU64(unsigned long long u) { if (u <= (unsigned long long)RT_SMAX) return rt_small((long long)u); { Big *b = rt_bigN(3); b->d[0] = (unsigned int)(u & 0x3FFFFFFF); b->d[1] = (unsigned int)((u >> 30) & 0x3FFFFFFF); b->d[2] = (unsigned int)(u >> 60); return rt_fromBig(b); } }\n" ++
+"static unsigned long long rt_umask(long bits) { return bits >= 64 ? ~0ULL : ((1ULL << bits) - 1); }\n" ++
+"static V rt_uOfNat(V bv, V n) { return rt_fromU64(rt_toU64(n) & rt_umask(rt_getS(bv))); }\n" ++
+"static V rt_uArith(V opv, V bv, V av, V cv) {\n" ++
+"  long bits = rt_getS(bv); unsigned long long m = rt_umask(bits), a = rt_toU64(av), b = rt_toU64(cv), r;\n" ++
+"  switch (rt_getS(opv)) {\n" ++
+"  case 0: r = a + b; break; case 1: r = a - b; break; case 2: r = a * b; break;\n" ++
+"  case 3: r = b == 0 ? 0 : a / b; break; case 4: r = b == 0 ? a : a % b; break;\n" ++
+"  case 5: r = a & b; break; case 6: r = a | b; break; case 7: r = a ^ b; break;\n" ++
+"  case 8: r = a << (b % bits); break; case 9: r = a >> (b % bits); break;\n" ++
+"  default: r = 0; }\n" ++
+"  return rt_fromU64(r & m);\n" ++
+"}\n" ++
+"#define RT_FLT 1000000011L\n" ++
+"static V rt_fbox(double d) { Node *x = (Node*)rt_allocK(sizeof(Node) + sizeof(V), 1); x->tag = RT_FLT; memcpy(&x->f[0], &d, sizeof d); return (V)x; }\n" ++
+"static double rt_fun(V v) { double d; memcpy(&d, &((Node*)v)->f[0], sizeof d); return d; }\n" ++
+"static V rt_fArith(V opv, V a, V b) { double x = rt_fun(a), y = rt_fun(b); switch (rt_getS(opv)) { case 0: return rt_fbox(x + y); case 1: return rt_fbox(x - y); case 2: return rt_fbox(x * y); default: return rt_fbox(x / y); } }\n" ++
+"static V rt_fCmp(V opv, V a, V b) { double x = rt_fun(a), y = rt_fun(b); int r; switch (rt_getS(opv)) { case 0: r = x < y; break; case 1: r = x <= y; break; default: r = x == y; } return r ? rt_small(1) : 0; }\n" ++
+"static V rt_fNeg(V a) { return rt_fbox(-rt_fun(a)); }\n" ++
+"static double rt_ffloor(double x) { long long t; if (!(x == x) || x >= 4503599627370496.0 || x <= -4503599627370496.0 || x == 0) return x; t = (long long)x; if ((double)t > x) t--; return (double)t; }\n" ++
+"static V rt_fAbs(V a) { double x = rt_fun(a); return rt_fbox(x < 0 || (x == 0 && 1 / x < 0) ? -x : x); }\n" ++
+"static V rt_fFloor(V a) { return rt_fbox(rt_ffloor(rt_fun(a))); }\n" ++
+"static V rt_fCeil(V a) { double x = rt_fun(a), f = rt_ffloor(x); if (f == x || !(x == x)) return rt_fbox(x); f = f + 1; return rt_fbox(f == 0 ? -0.0 : f); }\n" ++
+"static V rt_fRound(V a) { double x = rt_fun(a); if (!(x == x) || x >= 4503599627370496.0 || x <= -4503599627370496.0) return rt_fbox(x); if (x >= 0) return rt_fbox(rt_ffloor(x + 0.5)); { double r = -rt_ffloor(-x + 0.5); return rt_fbox(r == 0 ? -0.0 : r); } }\n" ++
+"#ifdef LEAN0_LIBM\n" ++
+"#include <math.h>\n" ++
+"static V rt_fSqrt(V a) { return rt_fbox(sqrt(rt_fun(a))); }\n" ++
+"static V rt_fExp(V a) { return rt_fbox(exp(rt_fun(a))); }\n" ++
+"static V rt_fLog(V a) { return rt_fbox(log(rt_fun(a))); }\n" ++
+"static V rt_fSin(V a) { return rt_fbox(sin(rt_fun(a))); }\n" ++
+"static V rt_fCos(V a) { return rt_fbox(cos(rt_fun(a))); }\n" ++
+"static V rt_fPow(V a, V b) { return rt_fbox(pow(rt_fun(a), rt_fun(b))); }\n" ++
+"#endif\n" ++
+"static V rt_fOfNat(V n) { if (rt_isS(n)) return rt_fbox((double)rt_getS(n)); { Big *b = (Big*)n; double d = 0; long i; for (i = b->n - 1; i >= 0; i--) d = d * 1073741824.0 + b->d[i]; return rt_fbox(d); } }\n" ++
+"static V rt_fToU64(V a) { double d = rt_fun(a); if (!(d >= 0)) return 0; if (d >= 18446744073709551616.0) return rt_fromU64(~0ULL); return rt_fromU64((unsigned long long)d); }\n" ++
+"static V rt_fToStr(V a) { double d = rt_fun(a); char buf[400]; if (d != d) return rt_mk(\"NaN\", 3); if (d - d != 0) return d > 0 ? rt_mk(\"inf\", 3) : rt_mk(\"-inf\", 4); snprintf(buf, sizeof buf, \"%f\", d); return rt_mk(buf, strlen(buf)); }\n" ++
+"static V rt_strLt(V a, V b) { long na = rt_s(a)->n, nb = rt_s(b)->n, n = na < nb ? na : nb; int c = memcmp(rt_s(a)->p, rt_s(b)->p, n); return (c < 0 || (c == 0 && na < nb)) ? rt_small(1) : 0; }\n" ++
+"#define RT_INT 1000000012L\n" ++
+"static int rt_iNegQ(V v) { return rt_isS(v) ? rt_getS(v) < 0 : ((Node*)v)->f[0] != 0; }\n" ++
+"static V rt_iMag(V v) { if (rt_isS(v)) { long long x = rt_getS(v); return rt_small(x < 0 ? -x : x); } return ((Node*)v)->f[1]; }\n" ++
+"static V rt_iMk(int neg, V mag) { if (rt_isS(mag)) { long long x = rt_getS(mag); return rt_small(neg ? -x : x); } { Node *n = (Node*)rt_allocK(sizeof(Node) + 2 * sizeof(V), 0); n->tag = RT_INT; n->f[0] = neg ? 1 : 0; n->f[1] = mag; return (V)n; } }\n" ++
+"static V rt_iFromLL(long long x) { if (x >= -RT_SMAX && x <= RT_SMAX) return rt_small(x); return x < 0 ? rt_iMk(1, rt_fromU64((unsigned long long)0 - (unsigned long long)x)) : rt_iMk(0, rt_fromU64((unsigned long long)x)); }\n" ++
+"static V rt_iOfNat(V n) { return rt_iMk(0, n); }\n" ++
+"static V rt_iNeg(V a) { if (rt_isS(a)) return rt_small(-rt_getS(a)); return rt_iMk(!rt_iNegQ(a), rt_iMag(a)); }\n" ++
+"static V rt_iToNat(V a) { return rt_iNegQ(a) ? 0 : rt_iMag(a); }\n" ++
+"static V rt_iNatAbs(V a) { return rt_iMag(a); }\n" ++
+"static int rt_icmp(V a, V b) {\n" ++
+"  if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); return x < y ? -1 : (x > y ? 1 : 0); }\n" ++
+"  { int na = rt_iNegQ(a), nb = rt_iNegQ(b); int c; if (na != nb) return na ? -1 : 1; c = rt_cmpV(rt_iMag(a), rt_iMag(b)); return na ? -c : c; }\n" ++
+"}\n" ++
+"static V rt_iCmp(V opv, V a, V b) { int c = rt_icmp(a, b); long op = rt_getS(opv); return (op == 0 ? c < 0 : op == 1 ? c <= 0 : c == 0) ? rt_small(1) : 0; }\n" ++
+"static V rt_iAddS(int na, V ma, int nb, V mb) { if (na == nb) return rt_iMk(na, rt_nadd(ma, mb)); { int c = rt_cmpV(ma, mb); if (c == 0) return 0; return c > 0 ? rt_iMk(na, rt_nsub(ma, mb)) : rt_iMk(nb, rt_nsub(mb, ma)); } }\n" ++
+"static V rt_iArith(V opv, V a, V b) {\n" ++
+"  long op = rt_getS(opv);\n" ++
+"  if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b), r;\n" ++
+"    switch (op) {\n" ++
+"    case 0: return rt_iFromLL(x + y);\n" ++
+"    case 1: return rt_iFromLL(x - y);\n" ++
+"    case 2: if (!__builtin_mul_overflow(x, y, &r)) return rt_iFromLL(r); break;\n" ++
+"    case 3: case 4: { long long q, m; if (y == 0) return op == 3 ? 0 : a; q = x / y; m = x % y; if (m < 0) { if (y > 0) { q--; m += y; } else { q++; m -= y; } } return rt_iFromLL(op == 3 ? q : m); }\n" ++
+"    } }\n" ++
+"  { int na = rt_iNegQ(a), nb = rt_iNegQ(b); V ma = rt_iMag(a), mb = rt_iMag(b);\n" ++
+"    switch (op) {\n" ++
+"    case 0: return rt_iAddS(na, ma, nb, mb);\n" ++
+"    case 1: return rt_iAddS(na, ma, !nb, mb);\n" ++
+"    case 2: return rt_iMk(na != nb, rt_nmul(ma, mb));\n" ++
+"    default: { V q, m; if (mb == 0) return op == 3 ? 0 : a; q = rt_ndiv(ma, mb); m = rt_nmod(ma, mb);\n" ++
+"      if (na && m != 0) { q = rt_nadd(q, rt_small(1)); m = rt_nsub(mb, m); }\n" ++
+"      return op == 3 ? rt_iMk(na != nb, q) : m; } } }\n" ++
+"}\n" ++
+"static V rt_iToStr(V a) { V s = rt_natToStr(rt_iMag(a)); if (!rt_iNegQ(a)) return s; { long n = rt_s(s)->n; char *buf = (char*)malloc(n + 1); V r; buf[0] = '-'; memcpy(buf + 1, rt_s(s)->p, n); r = rt_mk(buf, n + 1); free(buf); return r; } }\n" ++
+"#define RT_BA 1000000013L\n" ++
+"typedef struct { long cap; long used; unsigned char d[]; } RtBuf;\n" ++
+"typedef struct { long tag; long len; RtBuf *b; } RtBA;\n" ++
+"static RtBuf *rt_bufN(long cap) { RtBuf *b = (RtBuf*)rt_allocK(sizeof(RtBuf) + (cap > 0 ? cap : 1), 1); b->cap = cap > 0 ? cap : 1; b->used = 0; return b; }\n" ++
+"static V rt_baMk(long len, RtBuf *b) { RtBA *a = (RtBA*)rt_allocK(sizeof(RtBA), 0); a->tag = RT_BA; a->len = len; a->b = b; return (V)a; }\n" ++
+"static RtBA *rt_ba(V v) { return (RtBA*)v; }\n" ++
+"static V rt_baOf(const unsigned char *p, long n) { RtBuf *b = rt_bufN(n); memcpy(b->d, p, n); b->used = n; return rt_baMk(n, b); }\n" ++
+"static V rt_baEmpty(void) { return rt_baMk(0, rt_bufN(16)); }\n" ++
+"static V rt_baSize(V a) { return rt_small(rt_ba(a)->len); }\n" ++
+"static V rt_baPush(V av, V x) { RtBA *a = rt_ba(av); RtBuf *b = a->b; unsigned char c = (unsigned char)rt_getS(x);\n" ++
+"  if (a->len == b->used && b->used < b->cap) { b->d[b->used++] = c; return rt_baMk(a->len + 1, b); }\n" ++
+"  { RtBuf *nb = rt_bufN((a->len + 1) * 2); memcpy(nb->d, b->d, a->len); nb->d[a->len] = c; nb->used = a->len + 1; return rt_baMk(a->len + 1, nb); } }\n" ++
+"static V rt_baAppend(V av, V bv) { RtBA *a = rt_ba(av), *y = rt_ba(bv); RtBuf *b = a->b;\n" ++
+"  if (y->len == 0) return av;\n" ++
+"  if (a->len == b->used && b->cap - b->used >= y->len) { memcpy(b->d + b->used, y->b->d, y->len); b->used += y->len; return rt_baMk(a->len + y->len, b); }\n" ++
+"  { RtBuf *nb = rt_bufN((a->len + y->len) * 2); memcpy(nb->d, b->d, a->len); memcpy(nb->d + a->len, y->b->d, y->len); nb->used = a->len + y->len; return rt_baMk(a->len + y->len, nb); } }\n" ++
+"static V rt_baGet(V av, V i) { RtBA *a = rt_ba(av); if (!rt_isS(i) || rt_getS(i) >= a->len) { fputs(\"PANIC: index out of bounds\", stderr); fputc(10, stderr); return 0; } return rt_small(a->b->d[rt_getS(i)]); }\n" ++
+"static V rt_baSet(V av, V i, V x) { RtBA *a = rt_ba(av); V r; if (!rt_isS(i) || rt_getS(i) >= a->len) return av; r = rt_baOf(a->b->d, a->len); rt_ba(r)->b->d[rt_getS(i)] = (unsigned char)rt_getS(x); return r; }\n" ++
+"static V rt_baExtract(V av, V s, V e) { RtBA *a = rt_ba(av); long lo = rt_isS(s) ? (long)rt_getS(s) : a->len, hi = rt_isS(e) ? (long)rt_getS(e) : a->len; if (hi > a->len) hi = a->len; if (lo >= hi) return rt_baEmpty(); return rt_baOf(a->b->d + lo, hi - lo); }\n" ++
+"static V rt_baOfStr(V s) { return rt_baOf((const unsigned char*)rt_s(s)->p, rt_s(s)->n); }\n" ++
+"static V rt_baToStr(V av) { RtBA *a = rt_ba(av); return rt_mk((const char*)a->b->d, a->len); }\n" ++
+"static V rt_baEq(V av, V bv) { RtBA *a = rt_ba(av), *b = rt_ba(bv); return a->len == b->len && memcmp(a->b->d, b->b->d, a->len) == 0 ? rt_small(1) : 0; }\n" ++
+"static V rt_baWrite(V path, V av) { RtBA *a = rt_ba(av); FILE *f = fopen(rt_s(path)->p, \"wb\"); if (!f) { fprintf(stderr, \"cannot open %s\", rt_s(path)->p); fputc(10, stderr); exit(1); } if (a->len && fwrite(a->b->d, 1, a->len, f) != (size_t)a->len) { fprintf(stderr, \"cannot write %s\", rt_s(path)->p); fputc(10, stderr); exit(1); } fclose(f); return 0; }\n" ++
+"static V rt_baRead(V path) { V s = rt_readfileV(path); return rt_baOf((const unsigned char*)rt_s(s)->p, rt_s(s)->n); }\n" ++
+"static V rt_strWrite(V path, V s) { FILE *f = fopen(rt_s(path)->p, \"wb\"); if (!f) { fprintf(stderr, \"cannot open %s\", rt_s(path)->p); fputc(10, stderr); exit(1); } fwrite(rt_s(s)->p, 1, rt_s(s)->n, f); fclose(f); return 0; }\n" ++
+"static const char *rt_lp_src = 0; static long rt_lp_pos = 0, rt_lp_ls = 0, rt_lp_nb = -1;\n" ++
+"static V rt_hsKey(V sv) { Str *s = rt_s(sv); long long h = 7; long i; for (i = 0; i < s->n; i++) h = (h * 31 + (unsigned char)s->p[i]) % 1048573; return rt_small(h % 4096); }\n" ++
+"static V rt_layoutPos(V src, V pos) {\n" ++
+"  Str *s = rt_s(src); long p = (long)rt_getS(pos), i;\n" ++
+"  if (p > s->n) p = s->n;\n" ++
+"  if (s->p != rt_lp_src || p < rt_lp_pos) { rt_lp_src = s->p; rt_lp_pos = 0; rt_lp_ls = 0; rt_lp_nb = -1; }\n" ++
+"  for (i = rt_lp_pos; i < p; i++) { char c = s->p[i]; if (c == 10) { rt_lp_ls = i + 1; rt_lp_nb = -1; } else if (rt_lp_nb < 0 && c != 32 && c != 9) rt_lp_nb = i; }\n" ++
+"  rt_lp_pos = p;\n" ++
+"  return rt_small((p - rt_lp_ls) * 2 + (rt_lp_nb < 0 ? 1 : 0));\n" ++
+"}\n" ++
+"__attribute__((weak)) V lean0_box_nat(unsigned long long n) { return rt_small((long long)n); }\n" ++
+"__attribute__((weak)) unsigned long long lean0_unbox_nat(V v) { return (unsigned long long)rt_getS(v); }\n" ++
+"__attribute__((weak)) V lean0_box_bool(int b) { return b ? rt_small(1) : 0; }\n" ++
+"__attribute__((weak)) int lean0_unbox_bool(V v) { return v != 0; }\n" ++
+"__attribute__((weak)) V lean0_unit(void) { return 0; }\n" ++
+"__attribute__((weak)) V lean0_mk_string(const char *p, long n) { return rt_mk(p, n); }\n" ++
+"__attribute__((weak)) const char *lean0_string_cstr(V s) { return rt_s(s)->p; }\n" ++
+"__attribute__((weak)) long lean0_string_len(V s) { return rt_s(s)->n; }\n" ++
+"__attribute__((weak)) V lean0_mk_bytearray(const unsigned char *p, long n) { return rt_baOf(p, n); }\n" ++
+"__attribute__((weak)) const unsigned char *lean0_bytearray_data(V a) { return rt_ba(a)->b->d; }\n" ++
+"__attribute__((weak)) long lean0_bytearray_size(V a) { return rt_ba(a)->len; }\n" ++
+"static const char *rt_dskip(const char *d) {\n" ++
+"  switch (*d) {\n" ++
+"  case 'L': case 'A': case 'O': return rt_dskip(d + 1);\n" ++
+"  case 'P': return rt_dskip(rt_dskip(d + 1));\n" ++
+"  case 0: return d;\n" ++
+"  }\n" ++
+"  return d + 1;\n" ++
+"}\n" ++
+"static int rt_eqd(const char *d, V a, V b) {\n" ++
+"  switch (*d) {\n" ++
+"  case 'Y': return rt_baEq(a, b) != 0;\n" ++
+"  case 'P': return rt_eqd(d + 1, ((Node*)a)->f[0], ((Node*)b)->f[0]) && rt_eqd(rt_dskip(d + 1), ((Node*)a)->f[1], ((Node*)b)->f[1]);\n" ++
+"  case 'N': case 'B': return rt_cmpV(a, b) == 0;\n" ++
+"  case 'S': return rt_s(a)->n == rt_s(b)->n && memcmp(rt_s(a)->p, rt_s(b)->p, rt_s(a)->n) == 0;\n" ++
+"  case 'F': return rt_fun(a) == rt_fun(b);\n" ++
+"  case 'I': return rt_icmp(a, b) == 0;\n" ++
+"  case 'C': return a == b;\n" ++
+"  case 'U': return 1;\n" ++
+"  case 'L': { Node *x = (Node*)a, *y = (Node*)b; while (x->tag == 1 && y->tag == 1) { if (!rt_eqd(d + 1, x->f[0], y->f[0])) return 0; x = (Node*)x->f[1]; y = (Node*)y->f[1]; } return x->tag == y->tag; }\n" ++
+"  case 'A': { RtArr *x = (RtArr*)a, *y = (RtArr*)b; long i; if (x->cnt != y->cnt) return 0; for (i = 0; i < x->cnt; i++) if (!rt_eqd(d + 1, rt_aleaf(x, i)->f[i & 31], rt_aleaf(y, i)->f[i & 31])) return 0; return 1; }\n" ++
+"  case 'O': { Node *x = (Node*)a, *y = (Node*)b; if (x->tag != y->tag) return 0; return x->tag == 0 || rt_eqd(d + 1, x->f[0], y->f[0]); }\n" ++
+"  }\n" ++
+"  return a == b;\n" ++
+"}\n" ++
+"static V rt_eqD(V d, V a, V b) { char buf[64]; long n = rt_s(d)->n < 63 ? rt_s(d)->n : 63; memcpy(buf, rt_s(d)->p, n); buf[n] = 0; return rt_eqd(buf, a, b) ? rt_small(1) : 0; }\n" ++
+"typedef struct { char *p; long n, cap; } RtSB;\n" ++
+"static void rt_sbput(RtSB *b, const char *s, long n) { if (b->n + n + 1 > b->cap) { b->cap = (b->n + n + 1) * 2; b->p = (char*)realloc(b->p, b->cap); } memcpy(b->p + b->n, s, n); b->n += n; }\n" ++
+"static void rt_showd(RtSB *b, const char *d, V a) {\n" ++
+"  switch (*d) {\n" ++
+"  case 'Y': { RtBA *x = rt_ba(a); long i; char t[8]; rt_sbput(b, \"[\", 1); for (i = 0; i < x->len; i++) { int k = sprintf(t, i ? \", %u\" : \"%u\", x->b->d[i]); rt_sbput(b, t, k); } rt_sbput(b, \"]\", 1); return; }\n" ++
+"  case 'P': rt_sbput(b, \"(\", 1); rt_showd(b, d + 1, ((Node*)a)->f[0]); rt_sbput(b, \", \", 2); rt_showd(b, rt_dskip(d + 1), ((Node*)a)->f[1]); rt_sbput(b, \")\", 1); return;\n" ++
+"  case 'N': { V s = rt_natToStr(a); rt_sbput(b, rt_s(s)->p, rt_s(s)->n); return; }\n" ++
+"  case 'B': if (rt_truthy(a)) rt_sbput(b, \"true\", 4); else rt_sbput(b, \"false\", 5); return;\n" ++
+"  case 'S': rt_sbput(b, rt_s(a)->p, rt_s(a)->n); return;\n" ++
+"  case 'F': { V s = rt_fToStr(a); rt_sbput(b, rt_s(s)->p, rt_s(s)->n); return; }\n" ++
+"  case 'I': { V s = rt_iToStr(a); rt_sbput(b, rt_s(s)->p, rt_s(s)->n); return; }\n" ++
+"  case 'C': { V s = rt_utf8Str(a); rt_sbput(b, rt_s(s)->p, rt_s(s)->n); return; }\n" ++
+"  case 'U': rt_sbput(b, \"()\", 2); return;\n" ++
+"  case 'L': { Node *x = (Node*)a; int first = 1; rt_sbput(b, \"[\", 1); while (x->tag == 1) { if (!first) rt_sbput(b, \", \", 2); first = 0; rt_showd(b, d + 1, x->f[0]); x = (Node*)x->f[1]; } rt_sbput(b, \"]\", 1); return; }\n" ++
+"  case 'A': { RtArr *x = (RtArr*)a; long i; rt_sbput(b, \"#[\", 2); for (i = 0; i < x->cnt; i++) { if (i) rt_sbput(b, \", \", 2); rt_showd(b, d + 1, rt_aleaf(x, i)->f[i & 31]); } rt_sbput(b, \"]\", 1); return; }\n" ++
+"  case 'O': { Node *x = (Node*)a; if (x->tag == 0) rt_sbput(b, \"none\", 4); else { rt_sbput(b, \"(some \", 6); rt_showd(b, d + 1, x->f[0]); rt_sbput(b, \")\", 1); } return; }\n" ++
+"  }\n" ++
+"}\n" ++
+"static V rt_showD(V d, V a) { char buf[64]; RtSB b = {0, 0, 0}; V r; long n = rt_s(d)->n < 63 ? rt_s(d)->n : 63; memcpy(buf, rt_s(d)->p, n); buf[n] = 0; rt_showd(&b, buf, a); r = rt_mk(b.p ? b.p : \"\", b.n); free(b.p); return r; }\n" ++
+"static V rt_uCast(V x) { return x; }\n" ++
+"static V rt_nBit(long op, V a, V b) {\n" ++
+"  if (op >= 8) { Big *x = rt_toBig(a); long k = rt_getS(b), q = k / 30, r = k % 30, i; Big *z;\n" ++
+"    if (!rt_isS(b)) return op == 8 ? a : 0;\n" ++
+"    if (op == 8) { if (a == 0) return 0; z = rt_bigN(x->n + q + 1); for (i = 0; i < x->n; i++) { unsigned long long t = (unsigned long long)x->d[i] << r; z->d[i + q] |= (unsigned int)(t & 0x3FFFFFFF); z->d[i + q + 1] |= (unsigned int)(t >> 30); } return rt_fromBig(z); }\n" ++
+"    if (q >= x->n) return 0; z = rt_bigN(x->n - q); for (i = 0; i < x->n - q; i++) { unsigned long long t = x->d[i + q] >> r; if (i + q + 1 < x->n) t |= ((unsigned long long)x->d[i + q + 1] << (30 - r)) & 0x3FFFFFFF; z->d[i] = (unsigned int)t; } return rt_fromBig(z); }\n" ++
+"  if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); return rt_small(op == 5 ? (x & y) : op == 6 ? (x | y) : (x ^ y)); }\n" ++
+"  { Big *x = rt_toBig(a), *y = rt_toBig(b); long n = x->n > y->n ? x->n : y->n, i; Big *z = rt_bigN(n);\n" ++
+"    for (i = 0; i < n; i++) { unsigned int p = i < x->n ? x->d[i] : 0, q2 = i < y->n ? y->d[i] : 0; z->d[i] = op == 5 ? (p & q2) : op == 6 ? (p | q2) : (p ^ q2); }\n" ++
+"    return rt_fromBig(z); }\n" ++
+"}\n"
 
 def genProgram (ds : DL) : String :=
-  prelude ++ genCtorsAll ds ++ genProtosAll ds ++ genFnsAll ds ++ genDriver ds
+  libmDef ds ++ prelude ++ genCtorsAll ds ++ genProtosAll ds ++ genFnsAll ds ++ genDriver ds
 
-def preludeSrc : String := "inductive List (a : Type) where\n  | nil\n  | cons (h : a) (t : List a)\n  deriving Inhabited\ninductive Option (a : Type) where\n  | none\n  | some (x : a)\n  deriving Inhabited\n" ++
+def preludeSrc : String := "inductive List (a : Type) where\n  | nil\n  | cons (h : a) (t : List a)\n  deriving Inhabited\ninductive Option (a : Type) where\n  | none\n  | some (x : a)\n  deriving Inhabited\ninductive DoR (a : Type) (b : Type) where\n  | ret (v : a)\n  | cont (s : b)\n" ++
+"structure Prod (a : Type) (b : Type) where\n  fst : a\n  snd : b\n" ++
 "def List.length (xs : List a) : Nat :=\n" ++
 "  match xs with\n" ++
 "  | List.nil => 0\n" ++
@@ -3524,7 +5726,7 @@ def preludeSrc : String := "inductive List (a : Type) where\n  | nil\n  | cons (
 "def String.length (s : String) : Nat := utf8Count s 0 0\n" ++
 "def String.drop (s : String) (n : Nat) : String := strSub s (utf8Seek s n 0) (strLen s)\n" ++
 "def String.take (s : String) (n : Nat) : String := strSub s 0 (utf8Seek s n 0)\n" ++
-"def String.push (s : String) (c : Nat) : String := s ++ utf8Str c\n" ++
+"def String.push (s : String) (c : Char) : String := s ++ utf8Str (Char.toNat c)\n" ++
 "def String.startsWith (s : String) (p : String) : Bool :=\n" ++
 "  if strLen p <= strLen s && strEq (strSub s 0 (strLen p)) p then true else false\n" ++
 "def utf8Decode (s : String) (i : Nat) : Nat :=\n" ++
@@ -3534,15 +5736,41 @@ def preludeSrc : String := "inductive List (a : Type) where\n  | nil\n  | cons (
 "   else if b < 240 then (b - 224) * 4096 + (strByte s (i + 1) - 128) * 64 + (strByte s (i + 2) - 128)\n" ++
 "   else (b - 240) * 262144 + (strByte s (i + 1) - 128) * 4096 + (strByte s (i + 2) - 128) * 64 + (strByte s (i + 3) - 128))\n" ++
 "def strCharAt (s : String) (k : Nat) : Nat := utf8Decode s (utf8Seek s k 0)\n" ++
-"partial def strToListGo (s : String) (i : Nat) (n : Nat) (acc : List Nat) : List Nat :=\n" ++
-"  if i < n then strToListGo s (i + 1) n (List.cons (strCharAt s i) acc) else List.reverse acc\n" ++
-"def String.toList (s : String) : List Nat := strToListGo s 0 (String.length s) List.nil\n" ++
-"partial def strFoldlGo (f : b -> Nat -> b) (acc : b) (s : String) (i : Nat) (n : Nat) : b :=\n" ++
-"  if i < n then strFoldlGo f (f acc (strCharAt s i)) s (i + 1) n else acc\n" ++
-"def String.foldl (f : b -> Nat -> b) (z : b) (s : String) : b := strFoldlGo f z s 0 (String.length s)\n" ++
-"partial def strMapGo (f : Nat -> Nat) (s : String) (i : Nat) (n : Nat) (acc : String) : String :=\n" ++
-"  if i < n then strMapGo f s (i + 1) n (acc ++ utf8Str (f (strCharAt s i))) else acc\n" ++
-"def String.map (f : Nat -> Nat) (s : String) : String := strMapGo f s 0 (String.length s) \"\"\n" ++
+"partial def strToListGo (s : String) (i : Nat) (n : Nat) (acc : List Char) : List Char :=\n" ++
+"  if i < n then strToListGo s (i + 1) n (List.cons (Char.ofNat (strCharAt s i)) acc) else List.reverse acc\n" ++
+"def String.toList (s : String) : List Char := strToListGo s 0 (String.length s) List.nil\n" ++
+"def String.data (s : String) : List Char := String.toList s\n" ++
+"partial def strFoldlGo (f : b -> Char -> b) (acc : b) (s : String) (i : Nat) (n : Nat) : b :=\n" ++
+"  if i < n then strFoldlGo f (f acc (Char.ofNat (strCharAt s i))) s (i + 1) n else acc\n" ++
+"def String.foldl (f : b -> Char -> b) (z : b) (s : String) : b := strFoldlGo f z s 0 (String.length s)\n" ++
+"partial def strMapGo (f : Char -> Char) (s : String) (i : Nat) (n : Nat) (acc : String) : String :=\n" ++
+"  if i < n then strMapGo f s (i + 1) n (acc ++ utf8Str (Char.toNat (f (Char.ofNat (strCharAt s i))))) else acc\n" ++
+"def String.map (f : Char -> Char) (s : String) : String := strMapGo f s 0 (String.length s) \"\"\n" ++
+"partial def strAnyGo (p : Char -> Bool) (s : String) (i : Nat) (n : Nat) : Bool :=\n" ++
+"  if i < n then (if p (Char.ofNat (strCharAt s i)) then true else strAnyGo p s (i + 1) n) else false\n" ++
+"def String.any (s : String) (p : Char -> Bool) : Bool := strAnyGo p s 0 (String.length s)\n" ++
+"def String.all (s : String) (p : Char -> Bool) : Bool := !(strAnyGo (fun c => !(p c)) s 0 (String.length s))\n" ++
+"def String.contains (s : String) (c : Char) : Bool := strAnyGo (fun d => Char.toNat d == Char.toNat c) s 0 (String.length s)\n" ++
+"def String.get! (s : String) (i : Nat) : Char := Char.ofNat (strCharAt s i)\n" ++
+"def String.front (s : String) : Char := if strLen s == 0 then Char.ofNat 65 else Char.ofNat (strCharAt s 0)\n" ++
+"def String.back (s : String) : Char := if strLen s == 0 then Char.ofNat 65 else Char.ofNat (strCharAt s (String.length s - 1))\n" ++
+"def String.singleton (c : Char) : String := utf8Str (Char.toNat c)\n" ++
+"partial def charsStrGo (acc : String) (l : List Char) : String :=\n" ++
+"  match l with\n" ++
+"  | List.nil => acc\n" ++
+"  | List.cons h t => charsStrGo (acc ++ utf8Str (Char.toNat h)) t\n" ++
+"def List.asString (l : List Char) : String := charsStrGo \"\" l\n" ++
+"def String.mk (l : List Char) : String := charsStrGo \"\" l\n" ++
+"def String.ofList (l : List Char) : String := charsStrGo \"\" l\n" ++
+"def Char.toString (c : Char) : String := utf8Str (Char.toNat c)\n" ++
+"def Char.isDigit (c : Char) : Bool := 48 <= Char.toNat c && Char.toNat c <= 57\n" ++
+"def Char.isUpper (c : Char) : Bool := 65 <= Char.toNat c && Char.toNat c <= 90\n" ++
+"def Char.isLower (c : Char) : Bool := 97 <= Char.toNat c && Char.toNat c <= 122\n" ++
+"def Char.isAlpha (c : Char) : Bool := Char.isUpper c || Char.isLower c\n" ++
+"def Char.isAlphanum (c : Char) : Bool := Char.isAlpha c || Char.isDigit c\n" ++
+"def Char.isWhitespace (c : Char) : Bool := Char.toNat c == 32 || Char.toNat c == 9 || Char.toNat c == 10 || Char.toNat c == 13\n" ++
+"def Char.toUpper (c : Char) : Char := if Char.isLower c then Char.ofNat (Char.toNat c - 32) else c\n" ++
+"def Char.toLower (c : Char) : Char := if Char.isUpper c then Char.ofNat (Char.toNat c + 32) else c\n" ++
 "partial def strSplitOnGo (s : String) (sep : String) (start : Nat) (i : Nat) (acc : List String) : List String :=\n" ++
 "  if i + strLen sep <= strLen s then\n" ++
 "    (if strEq (strSub s i (i + strLen sep)) sep then\n" ++
@@ -3566,13 +5794,13 @@ def preludeSrc : String := "inductive List (a : Type) where\n  | nil\n  | cons (
 "def String.isPrefixOf (p : String) (s : String) : Bool := String.startsWith s p\n" ++
 "def asciiUpper (c : Nat) : Nat := if 97 <= c && c <= 122 then c - 32 else c\n" ++
 "def asciiLower (c : Nat) : Nat := if 65 <= c && c <= 90 then c + 32 else c\n" ++
-"def String.toUpper (s : String) : String := String.map (fun c => asciiUpper c) s\n" ++
-"def String.toLower (s : String) : String := String.map (fun c => asciiLower c) s\n" ++
+"def String.toUpper (s : String) : String := String.map (fun c => Char.toUpper c) s\n" ++
+"def String.toLower (s : String) : String := String.map (fun c => Char.toLower c) s\n" ++
 "def String.capitalize (s : String) : String :=\n" ++
 "  if String.isEmpty s then s else utf8Str (asciiUpper (strCharAt s 0)) ++ String.drop s 1\n" ++
 "def Nat.min (a b : Nat) : Nat := if a < b then a else b\n" ++
 "def Nat.max (a b : Nat) : Nat := if a < b then b else a\n" ++
-"def Nat.pow (a b : Nat) : Nat := if b == 0 then 1 else a * Nat.pow a (b - 1)\n" ++
+"def Nat.pow (a b : Nat) : Nat := if b == 0 then 1 else (let h := Nat.pow a (b / 2); if b % 2 == 0 then h * h else h * h * a)\n" ++
 "def Nat.gcd (a b : Nat) : Nat := if b == 0 then a else Nat.gcd b (a % b)\n" ++
 "def List.filter (p : a -> Bool) (xs : List a) : List a :=\n" ++
 "  match xs with\n" ++
@@ -3664,7 +5892,162 @@ def preludeSrc : String := "inductive List (a : Type) where\n  | nil\n  | cons (
 "   let b2 := bNorm b;\n" ++
 "   if String.length a2 < String.length b2 then 0\n" ++
 "   else if String.length b2 < String.length a2 then 2\n" ++
-"   else bCmpR a2 b2 0)\n"
+"   else bCmpR a2 b2 0)\n" ++
+"def Bool.toString (b : Bool) : String := if b then \"true\" else \"false\"\n" ++
+"def Array.empty : Array a := arrEmpty\n" ++
+"def Array.mkEmpty (n : Nat) : Array a := arrEmpty\n" ++
+"def Array.push (xs : Array a) (x : a) : Array a := arrPush xs x\n" ++
+"def ByteArray.empty : ByteArray := baEmpty\n" ++
+"def ByteArray.mkEmpty (c : Nat) : ByteArray := baEmpty\n" ++
+"def ByteArray.push (a : ByteArray) (b : UInt8) : ByteArray := baPush a b\n" ++
+"def ByteArray.size (a : ByteArray) : Nat := baSize a\n" ++
+"def ByteArray.isEmpty (a : ByteArray) : Bool := baSize a == 0\n" ++
+"def ByteArray.get! (a : ByteArray) (i : Nat) : UInt8 := baGet a i\n" ++
+"def ByteArray.set! (a : ByteArray) (i : Nat) (v : UInt8) : ByteArray := baSet a i v\n" ++
+"def ByteArray.append (a : ByteArray) (b : ByteArray) : ByteArray := baAppend a b\n" ++
+"def ByteArray.extract (a : ByteArray) (b : Nat) (e : Nat) : ByteArray := baExtract a b e\n" ++
+"def ByteArray.toListGo (a : ByteArray) (i : Nat) (acc : List UInt8) : List UInt8 :=\n  if i == 0 then acc else ByteArray.toListGo a (i - 1) (List.cons (baGet a (i - 1)) acc)\n" ++
+"def ByteArray.toList (a : ByteArray) : List UInt8 := ByteArray.toListGo a (baSize a) List.nil\n" ++
+"def ByteArray.data (a : ByteArray) : Array UInt8 := List.toArray (ByteArray.toList a)\n" ++
+"def ByteArray.mk (xs : Array UInt8) : ByteArray := Array.foldl (fun acc x => baPush acc x) baEmpty xs\n" ++
+"def List.toByteArray (xs : List UInt8) : ByteArray := List.foldl (fun acc x => baPush acc x) baEmpty xs\n" ++
+"def ByteArray.foldl (f : b -> UInt8 -> b) (init : b) (a : ByteArray) : b := List.foldl f init (ByteArray.toList a)\n" ++
+"def String.toUTF8 (s : String) : ByteArray := baOfStr s\n" ++
+"def String.fromUTF8! (a : ByteArray) : String := baToStr a\n" ++
+"def IO.FS.writeBinFile (p : String) (a : ByteArray) : IO Unit := baWrite p a\n" ++
+"def IO.FS.readBinFile (p : String) : IO ByteArray := baRead p\n" ++
+"def IO.FS.writeFile (p : String) (s : String) : IO Unit := strWrite p s\n" ++
+"def Array.size (xs : Array a) : Nat := arrSize xs\n" ++
+"def Array.getD (xs : Array a) (i : Nat) (d : a) : a := if i < arrSize xs then arrGet xs i else d\n" ++
+"def arrGetOpt (xs : Array a) (i : Nat) : Option a := if i < arrSize xs then Option.some (arrGet xs i) else Option.none\n" ++
+"def Array.set! (xs : Array a) (i : Nat) (v : a) : Array a := arrSet xs i v\n" ++
+"def Array.modify (xs : Array a) (i : Nat) (f : a -> a) : Array a := if i < arrSize xs then arrSet xs i (f (arrGet xs i)) else xs\n" ++
+"def Array.pop (xs : Array a) : Array a := arrPop xs\n" ++
+"def Array.back! (xs : Array a) : a := arrGet xs (arrSize xs - 1)\n" ++
+"def Array.back? (xs : Array a) : Option a := if 0 < arrSize xs then Option.some (arrGet xs (arrSize xs - 1)) else Option.none\n" ++
+"def Array.isEmpty (xs : Array a) : Bool := arrSize xs == 0\n" ++
+"def Array.toList (xs : Array a) : List a := arrToList xs\n" ++
+"def List.toArray (xs : List a) : Array a := List.foldl (fun acc x => arrPush acc x) arrEmpty xs\n" ++
+"partial def arrFoldlR (f : b -> a -> b) (z : b) (xs : Array a) (i : Nat) (n : Nat) : b :=\n" ++
+"  if i < n then arrFoldlR f (f z (arrGet xs i)) xs (i + 1) n else z\n" ++
+"def Array.foldl (f : b -> a -> b) (z : b) (xs : Array a) : b := arrFoldlR f z xs 0 (arrSize xs)\n" ++
+"partial def arrFoldrR (f : a -> b -> b) (z : b) (xs : Array a) (i : Nat) : b :=\n" ++
+"  if i == 0 then z else arrFoldrR f (f (arrGet xs (i - 1)) z) xs (i - 1)\n" ++
+"def Array.foldr (f : a -> b -> b) (z : b) (xs : Array a) : b := arrFoldrR f z xs (arrSize xs)\n" ++
+"def Array.map (f : a -> b) (xs : Array a) : Array b := arrFoldlR (fun acc x => arrPush acc (f x)) arrEmpty xs 0 (arrSize xs)\n" ++
+"partial def arrMapIdxR (f : Nat -> a -> b) (xs : Array a) (i : Nat) (acc : Array b) : Array b :=\n" ++
+"  if i < arrSize xs then arrMapIdxR f xs (i + 1) (arrPush acc (f i (arrGet xs i))) else acc\n" ++
+"def Array.mapIdx (f : Nat -> a -> b) (xs : Array a) : Array b := arrMapIdxR f xs 0 arrEmpty\n" ++
+"def Array.filter (p : a -> Bool) (xs : Array a) : Array a := arrFoldlR (fun acc x => if p x then arrPush acc x else acc) arrEmpty xs 0 (arrSize xs)\n" ++
+"partial def arrAnyR (xs : Array a) (p : a -> Bool) (i : Nat) : Bool :=\n" ++
+"  if i < arrSize xs then (if p (arrGet xs i) then true else arrAnyR xs p (i + 1)) else false\n" ++
+"def Array.any (xs : Array a) (p : a -> Bool) : Bool := arrAnyR xs p 0\n" ++
+"def Array.all (xs : Array a) (p : a -> Bool) : Bool := !(arrAnyR xs (fun x => !(p x)) 0)\n" ++
+"def Array.reverse (xs : Array a) : Array a := arrFoldrR (fun x acc => arrPush acc x) arrEmpty xs (arrSize xs)\n" ++
+"def Array.append (xs : Array a) (ys : Array a) : Array a := arrFoldlR (fun acc x => arrPush acc x) xs ys 0 (arrSize ys)\n" ++
+"partial def arrRangeR (i : Nat) (n : Nat) (acc : Array Nat) : Array Nat :=\n" ++
+"  if i < n then arrRangeR (i + 1) n (arrPush acc i) else acc\n" ++
+"def Array.range (n : Nat) : Array Nat := arrRangeR 0 n arrEmpty\n" ++
+"partial def arrReplR (n : Nat) (v : a) (acc : Array a) : Array a :=\n" ++
+"  if n == 0 then acc else arrReplR (n - 1) v (arrPush acc v)\n" ++
+"def Array.replicate (n : Nat) (v : a) : Array a := arrReplR n v arrEmpty\n" ++
+"partial def arrFindIdxR (p : a -> Bool) (xs : Array a) (i : Nat) : Option Nat :=\n" ++
+"  if i < arrSize xs then (if p (arrGet xs i) then Option.some i else arrFindIdxR p xs (i + 1)) else Option.none\n" ++
+"def Array.findIdx? (p : a -> Bool) (xs : Array a) : Option Nat := arrFindIdxR p xs 0\n" ++
+"def Array.find? (p : a -> Bool) (xs : Array a) : Option a :=\n" ++
+"  match arrFindIdxR p xs 0 with\n" ++
+"  | Option.none => Option.none\n" ++
+"  | Option.some i => Option.some (arrGet xs i)\n" ++
+"partial def arrSliceR (xs : Array a) (i : Nat) (j : Nat) (acc : Array a) : Array a :=\n" ++
+"  if i < j then arrSliceR xs (i + 1) j (arrPush acc (arrGet xs i)) else acc\n" ++
+"def Array.extract (xs : Array a) (i : Nat) (j : Nat) : Array a := arrSliceR xs i (Nat.min j (arrSize xs)) arrEmpty\n" ++
+"def Array.take (xs : Array a) (n : Nat) : Array a := arrSliceR xs 0 (Nat.min n (arrSize xs)) arrEmpty\n" ++
+"def Array.drop (xs : Array a) (n : Nat) : Array a := arrSliceR xs n (arrSize xs) arrEmpty\n" ++
+"def Float.ofNat (n : Nat) : Float := fOfNat n\n" ++
+"def Nat.toFloat (n : Nat) : Float := fOfNat n\n" ++
+"def Float.toString (x : Float) : String := fToStr x\n" ++
+"def Float.neg (x : Float) : Float := fNeg x\n" ++
+"def Float.abs (x : Float) : Float := fAbs x\n" ++
+"def Float.sqrt (x : Float) : Float := fSqrt x\n" ++
+"def Float.floor (x : Float) : Float := fFloor x\n" ++
+"def Float.ceil (x : Float) : Float := fCeil x\n" ++
+"def Float.round (x : Float) : Float := fRound x\n" ++
+"def Float.exp (x : Float) : Float := fExp x\n" ++
+"def Float.log (x : Float) : Float := fLog x\n" ++
+"def Float.sin (x : Float) : Float := fSin x\n" ++
+"def Float.cos (x : Float) : Float := fCos x\n" ++
+"def Float.pow (x : Float) (y : Float) : Float := fPow x y\n" ++
+"def Float.toUInt64 (x : Float) : UInt64 := fToU64 x\n" ++
+"def Float.toUInt32 (x : Float) : UInt32 := uOfNat 32 (uCast (fToU64 x))\n" ++
+"def Float.toUInt8 (x : Float) : UInt8 := uOfNat 8 (uCast (fToU64 x))\n" ++
+"def Float.max (x : Float) (y : Float) : Float := if fCmp 0 x y then y else x\n" ++
+"def Float.min (x : Float) (y : Float) : Float := if fCmp 0 y x then y else x\n" ++
+"def decide (b : Bool) : Bool := b\n" ++
+"def Int.ofNat (n : Nat) : Int := iOfNat n\n" ++
+"def Int.negSucc (n : Nat) : Int := iNeg (iOfNat (n + 1))\n" ++
+"def Int.neg (x : Int) : Int := iNeg x\n" ++
+"def Int.toNat (x : Int) : Nat := iToNat x\n" ++
+"def Int.natAbs (x : Int) : Nat := iNatAbs x\n" ++
+"def Int.pow (x : Int) (n : Nat) : Int := if n == 0 then 1 else (let h := Int.pow x (n / 2); if n % 2 == 0 then h * h else h * h * x)\n" ++
+"def Int.toString (x : Int) : String := iToStr x\n" ++
+"def Int.ediv (a : Int) (b : Int) : Int := iArith 3 a b\n" ++
+"def Int.emod (a : Int) (b : Int) : Int := iArith 4 a b\n" ++
+"def Int.tdiv (a : Int) (b : Int) : Int := if iCmp 0 a 0 == iCmp 0 b 0 then iOfNat (iNatAbs a / iNatAbs b) else iNeg (iOfNat (iNatAbs a / iNatAbs b))\n" ++
+"def Int.tmod (a : Int) (b : Int) : Int := if iCmp 0 a 0 then iNeg (iOfNat (iNatAbs a % iNatAbs b)) else iOfNat (iNatAbs a % iNatAbs b)\n" ++
+"def Int.sign (x : Int) : Int := if iCmp 0 x 0 then iNeg 1 else if iCmp 2 x 0 then 0 else 1\n" ++
+"def Int.toFloat (x : Int) : Float := if iCmp 0 x 0 then fNeg (fOfNat (iNatAbs x)) else fOfNat (iNatAbs x)\n" ++
+"def Float.ofInt (x : Int) : Float := Int.toFloat x\n" ++
+"def Int.max (a : Int) (b : Int) : Int := if iCmp 0 a b then b else a\n" ++
+"def Int.min (a : Int) (b : Int) : Int := if iCmp 0 b a then b else a\n" ++
+"def UInt8.ofNat (n : Nat) : UInt8 := uOfNat 8 n\n" ++
+"def Nat.toUInt8 (n : Nat) : UInt8 := uOfNat 8 n\n" ++
+"def UInt8.toNat (x : UInt8) : Nat := uCast x\n" ++
+"def UInt8.toFloat (x : UInt8) : Float := fOfNat (uCast x)\n" ++
+"def UInt8.toUInt16 (x : UInt8) : UInt16 := uOfNat 16 (uCast x)\n" ++
+"def UInt8.toUInt32 (x : UInt8) : UInt32 := uOfNat 32 (uCast x)\n" ++
+"def UInt8.toUInt64 (x : UInt8) : UInt64 := uOfNat 64 (uCast x)\n" ++
+"def UInt8.land (x : UInt8) (y : UInt8) : UInt8 := uArith 5 8 x y\n" ++
+"def UInt8.lor (x : UInt8) (y : UInt8) : UInt8 := uArith 6 8 x y\n" ++
+"def UInt8.xor (x : UInt8) (y : UInt8) : UInt8 := uArith 7 8 x y\n" ++
+"def UInt8.shiftLeft (x : UInt8) (y : UInt8) : UInt8 := uArith 8 8 x y\n" ++
+"def UInt8.shiftRight (x : UInt8) (y : UInt8) : UInt8 := uArith 9 8 x y\n" ++
+"def UInt16.ofNat (n : Nat) : UInt16 := uOfNat 16 n\n" ++
+"def Nat.toUInt16 (n : Nat) : UInt16 := uOfNat 16 n\n" ++
+"def UInt16.toNat (x : UInt16) : Nat := uCast x\n" ++
+"def UInt16.toFloat (x : UInt16) : Float := fOfNat (uCast x)\n" ++
+"def UInt16.toUInt8 (x : UInt16) : UInt8 := uOfNat 8 (uCast x)\n" ++
+"def UInt16.toUInt32 (x : UInt16) : UInt32 := uOfNat 32 (uCast x)\n" ++
+"def UInt16.toUInt64 (x : UInt16) : UInt64 := uOfNat 64 (uCast x)\n" ++
+"def UInt16.land (x : UInt16) (y : UInt16) : UInt16 := uArith 5 16 x y\n" ++
+"def UInt16.lor (x : UInt16) (y : UInt16) : UInt16 := uArith 6 16 x y\n" ++
+"def UInt16.xor (x : UInt16) (y : UInt16) : UInt16 := uArith 7 16 x y\n" ++
+"def UInt16.shiftLeft (x : UInt16) (y : UInt16) : UInt16 := uArith 8 16 x y\n" ++
+"def UInt16.shiftRight (x : UInt16) (y : UInt16) : UInt16 := uArith 9 16 x y\n" ++
+"def UInt32.ofNat (n : Nat) : UInt32 := uOfNat 32 n\n" ++
+"def Nat.toUInt32 (n : Nat) : UInt32 := uOfNat 32 n\n" ++
+"def UInt32.toNat (x : UInt32) : Nat := uCast x\n" ++
+"def UInt32.toFloat (x : UInt32) : Float := fOfNat (uCast x)\n" ++
+"def UInt32.toUInt8 (x : UInt32) : UInt8 := uOfNat 8 (uCast x)\n" ++
+"def UInt32.toUInt16 (x : UInt32) : UInt16 := uOfNat 16 (uCast x)\n" ++
+"def UInt32.toUInt64 (x : UInt32) : UInt64 := uOfNat 64 (uCast x)\n" ++
+"def UInt32.land (x : UInt32) (y : UInt32) : UInt32 := uArith 5 32 x y\n" ++
+"def UInt32.lor (x : UInt32) (y : UInt32) : UInt32 := uArith 6 32 x y\n" ++
+"def UInt32.xor (x : UInt32) (y : UInt32) : UInt32 := uArith 7 32 x y\n" ++
+"def UInt32.shiftLeft (x : UInt32) (y : UInt32) : UInt32 := uArith 8 32 x y\n" ++
+"def UInt32.shiftRight (x : UInt32) (y : UInt32) : UInt32 := uArith 9 32 x y\n" ++
+"def UInt64.ofNat (n : Nat) : UInt64 := uOfNat 64 n\n" ++
+"def Nat.toUInt64 (n : Nat) : UInt64 := uOfNat 64 n\n" ++
+"def UInt64.toNat (x : UInt64) : Nat := uCast x\n" ++
+"def UInt64.toFloat (x : UInt64) : Float := fOfNat (uCast x)\n" ++
+"def UInt64.toUInt8 (x : UInt64) : UInt8 := uOfNat 8 (uCast x)\n" ++
+"def UInt64.toUInt16 (x : UInt64) : UInt16 := uOfNat 16 (uCast x)\n" ++
+"def UInt64.toUInt32 (x : UInt64) : UInt32 := uOfNat 32 (uCast x)\n" ++
+"def UInt64.land (x : UInt64) (y : UInt64) : UInt64 := uArith 5 64 x y\n" ++
+"def UInt64.lor (x : UInt64) (y : UInt64) : UInt64 := uArith 6 64 x y\n" ++
+"def UInt64.xor (x : UInt64) (y : UInt64) : UInt64 := uArith 7 64 x y\n" ++
+"def UInt64.shiftLeft (x : UInt64) (y : UInt64) : UInt64 := uArith 8 64 x y\n" ++
+"def UInt64.shiftRight (x : UInt64) (y : UInt64) : UInt64 := uArith 9 64 x y\n" ++
+"def __preludeEnd : Nat := 0\n"
 
 
 -- ============ 6f. mut 检查：x := e 要求 x 是 let mut 声明的变量 ============
@@ -3724,7 +6107,118 @@ partial def mutProgErr (cur : DL) : String :=
     | Decl.funcD _ _ _ _ body => firstErr (mutE body SL.nil) (mutProgErr r)
     | _ => mutProgErr r)
 
-def compileExp (ds : DL) : String :=
+structure PIdx where
+  fb : Array DL
+  sf : Array SL
+  deriving Inhabited
+
+-- v2.4 單檔模式只保留從 main 可達的函式（含 prelude）：型別檢查與 C 輸出都只處理用得到的部分。
+-- 點記法 x.f 的目標要到型別檢查後才知道，所以凡是名稱以 .f 結尾的函式都視為可達。
+partial def lastSeg (s : String) (i : Nat) : String :=
+  if natEq i 0 then s
+  else if natEq (strByte s (i - 1)) 46 then strSub s i (strLen s)
+  else lastSeg s (i - 1)
+
+-- 名稱 → 函式本體（以雜湊分桶）
+partial def bodyIn (ds : DL) (n : String) : DL :=
+  match ds with
+  | DL.nil => DL.nil
+  | DL.cons d r => (match d with
+    | Decl.funcD m _ _ _ _ => if strEq m n then DL.cons d DL.nil else bodyIn r n
+    | _ => bodyIn r n)
+
+partial def fnIndex (ds : DL) (fb : Array DL) (sf : Array SL) : PIdx :=
+  match ds with
+  | DL.nil => PIdx.mk fb sf
+  | DL.cons d r => (match d with
+    | Decl.funcD n _ _ _ _ => fnIndex r (fb.set! (hsKey n) (DL.cons d (fb[hsKey n]!)))
+        (sf.set! (hsKey (lastSeg n (strLen n))) (SL.cons n (sf[hsKey (lastSeg n (strLen n))]!)))
+    | _ => fnIndex r fb sf)
+
+mutual
+partial def refsE (e : Expr) (acc : SL) : SL :=
+  match e with
+  | Expr.var x => SL.cons x acc
+  | Expr.call f xs => refsL xs (if strEq f "#pow" then SL.cons "Nat.pow" (SL.cons "Int.pow" (SL.cons "Float.pow" acc)) else SL.cons f acc)
+  | Expr.bin _ a b => refsE a (refsE b acc)
+  | Expr.bnot a => refsE a acc
+  | Expr.ifE c t f => refsE c (refsE t (refsE f acc))
+  | Expr.mat sc arms => refsE sc (refsA arms acc)
+  | Expr.letE _ v b => refsE v (refsE b acc)
+  | Expr.lam _ b => refsE b acc
+  | Expr.clo n _ caps => refsL caps (SL.cons n acc)
+  | _ => acc
+
+partial def refsL (xs : EL) (acc : SL) : SL :=
+  match xs with
+  | EL.nil => acc
+  | EL.cons h r => refsE h (refsL r acc)
+
+partial def refsA (arms : AL) (acc : SL) : SL :=
+  match arms with
+  | AL.nil => acc
+  | AL.cons _ _ b r => refsE b (refsA r acc)
+end
+
+partial def refsD (ds : DL) (acc : SL) : SL :=
+  match ds with
+  | DL.nil => acc
+  | DL.cons d r => (match d with
+    | Decl.funcD _ _ _ _ b => refsD r (refsE b acc)
+    | Decl.instD _ _ ms => refsD r (refsD ms acc)
+    | _ => refsD r acc)
+
+-- 工作清單：seen 為已處理的名稱，sufs 為已展開的末段
+partial def reachW (ix : PIdx) (work : SL) (seen : Array SL) (sufs : Array SL) : Array SL :=
+  match work with
+  | SL.nil => seen
+  | SL.cons n rest => if hsHas seen n then reachW ix rest seen sufs
+    else (match ix with
+      | PIdx.mk fb sf => (match bodyIn (fb[hsKey n]!) n with
+        | ds1 => (match (if hasDot n then lastSeg n (strLen n) else "") with
+          | sg => (match (if strEq sg "" || hsHas sufs sg then rest else slAppend (sf[hsKey sg]!) rest) with
+            | w2 => reachW ix (refsD ds1 w2) (hsAdd seen n) (if strEq sg "" then sufs else hsAdd sufs sg)))))
+
+partial def keepReach (ds : DL) (seen : Array SL) : DL :=
+  match ds with
+  | DL.nil => DL.nil
+  | DL.cons d r => (match d with
+    | Decl.funcD n _ _ _ _ => if hsHas seen n then DL.cons d (keepReach r seen) else keepReach r seen
+    | _ => DL.cons d (keepReach r seen))
+
+partial def hasMain (ds : DL) : Bool :=
+  match ds with
+  | DL.nil => false
+  | DL.cons d r => (match d with
+    | Decl.funcD n _ _ _ _ => strEq n "__preludeEnd" || hasMain r
+    | _ => hasMain r)
+
+partial def instOnly (ds : DL) : DL :=
+  match ds with
+  | DL.nil => DL.nil
+  | DL.cons d r => (match d with
+    | Decl.instD _ _ _ => DL.cons d (instOnly r)
+    | _ => instOnly r)
+
+-- 哨兵 __preludeEnd 之後的宣告都是使用者程式碼：全部當根（使用者函式一律做型別檢查）
+partial def userNames (ds : DL) (after : Bool) (acc : SL) : SL :=
+  match ds with
+  | DL.nil => acc
+  | DL.cons d r => (match d with
+    | Decl.funcD n _ _ _ _ => if after then userNames r true (SL.cons n acc) else userNames r (strEq n "__preludeEnd") acc
+    | _ => userNames r after acc)
+
+def pruneRoots (ds : DL) : SL :=
+  SL.cons "main" (SL.cons "compile" (SL.cons "List.append" (SL.cons "Array.append" (SL.cons "Bool.toString" (SL.cons "Float.toString"
+    (SL.cons "Float.neg" (SL.cons "Int.neg" (SL.cons "Int.ofNat" (SL.cons "Int.toString" (SL.cons "Char.toString" (SL.cons "#.beq" (SL.cons "#.toString" (refsD (instOnly ds) (userNames ds false SL.nil))))))))))))))
+
+def pruneProg (ds : DL) : DL :=
+  if hasMain ds then (match fnIndex ds (Array.replicate hsSize DL.nil) (Array.replicate hsSize SL.nil) with
+    | ix => keepReach ds (reachW ix (pruneRoots ds) (Array.replicate hsSize SL.nil) (Array.replicate hsSize SL.nil)))
+  else ds
+
+def compileExp (ds0 : DL) : String :=
+  let ds := pruneProg ds0
   match elabProgram ds with
   | SD.mk st out => (match st with
     | TSt.mk _ _ e _ => if strEq e "" then genProgram (liftProg out) else "#error " ++ e ++ "\n")
@@ -3770,33 +6264,68 @@ partial def nsCollect (cur : DL) (stack : SL) (acc : SL) : SL :=
        else nsCollect r stack acc)
     | Decl.funcD n _ _ _ _ => nsCollect r stack (SL.cons (nsJoin (nsHead stack) n) acc)
     | Decl.inductiveD tn _ cl => nsCollect r stack (nsAddCtors (nsJoin (nsHead stack) tn) cl (SL.cons (nsJoin (nsHead stack) tn) acc))
-    | Decl.structD sn _ _ => nsCollect r stack (SL.cons (nsJoin (nsHead stack) sn ++ ".mk") (SL.cons (nsJoin (nsHead stack) sn) acc))
+    | Decl.structD sn _ _ _ => nsCollect r stack (SL.cons (nsJoin (nsHead stack) sn ++ ".mk") (SL.cons (nsJoin (nsHead stack) sn) acc))
     | Decl.classD cn _ _ _ => nsCollect r stack (SL.cons (nsJoin (nsHead stack) cn) acc)
     | _ => nsCollect r stack acc)
 
-partial def nsResolveCands (cands : SL) (x : String) (names : SL) : String :=
+partial def nsResolveCands (cands : SL) (x : String) (names : Array SL) : String :=
   match cands with
   | SL.nil => x
-  | SL.cons p rest => (let full := nsJoin p x; if slHas names full then full else nsResolveCands rest x names)
+  | SL.cons p rest => (let full := nsJoin p x; if hsHas names full then full else nsResolveCands rest x names)
 
-partial def nsResolve (x : String) (stack : SL) (opened : SL) (names : SL) : String :=
+partial def nsResolve (x : String) (stack : SL) (opened : SL) (names : Array SL) : String :=
   nsResolveCands (slAppend stack opened) x names
 
 def nsDeclName (x : String) (stack : SL) : String := nsJoin (nsHead stack) x
 
+-- v2.5 全域常數的點記法 origin.x：改寫成 let _g := origin; _g.x
+partial def firstDotFrom (s : String) (i : Nat) : Nat :=
+  if i < strLen s then (if natEq (strByte s i) 46 then i else firstDotFrom s (i + 1)) else 0
+
+def gDotHead (x : String) (locs : SL) (names : Array SL) : Bool :=
+  isLowerName x && 0 < firstDotFrom x 0 && !(hsHas names x)
+    && !(slHas locs (strSub x 0 (firstDotFrom x 0))) && hsHas names (strSub x 0 (firstDotFrom x 0))
+
+def gDot (x : String) (xs : EL) (isCall : Bool) : Expr :=
+  match firstDotFrom x 0 with
+  | j => (match "_g" ++ natToStr j ++ strSub x 0 j with
+    | t => Expr.letE t (Expr.var (strSub x 0 j)) (if isCall then Expr.call (t ++ strSub x j (strLen x)) xs else Expr.var (t ++ strSub x j (strLen x))))
+
+-- v2.7：大寫開頭的 A.b.c，若 A.b 是全域值而 A.b.c 不是，視為 (A.b).c（如 ByteArray.empty.isEmpty）
+partial def lastDotBefore (x : String) (i : Nat) : Nat :=
+  if i == 0 then 0 else if natEq (strByte x (i - 1)) 46 then i - 1 else lastDotBefore x (i - 1)
+
+partial def gUpPrefix (x : String) (i : Nat) (names : Array SL) : Nat :=
+  match lastDotBefore x i with
+  | j => if j <= firstDotFrom x 0 then 0 else if hsHas names (strSub x 0 j) then j else gUpPrefix x j names
+
+def gUpHead (x : String) (names : Array SL) : Bool :=
+  isUpperStart x && 0 < firstDotFrom x 0 && !(hsHas names x) && 0 < gUpPrefix x (strLen x) names
+
+partial def gUpChain (t : String) (rest : String) (xs : EL) (isCall : Bool) (k : Nat) : Expr :=
+  match firstDotFrom rest 1 with
+  | j => if 0 < j then (match t ++ "_" ++ natToStr k with
+      | t2 => Expr.letE t2 (Expr.var (t ++ strSub rest 0 j)) (gUpChain t2 (strSub rest j (strLen rest)) xs isCall (k + 1)))
+    else if isCall then Expr.call (t ++ rest) xs else Expr.var (t ++ rest)
+
+def gUp (x : String) (xs : EL) (isCall : Bool) (names : Array SL) : Expr :=
+  match gUpPrefix x (strLen x) names with
+  | j => (match "_gu" ++ natToStr j with
+    | t => Expr.letE t (Expr.var (strSub x 0 j)) (gUpChain t (strSub x j (strLen x)) xs isCall 0))
+
 mutual
-partial def rwNsEL (xs : EL) (stack : SL) (opened : SL) (names : SL) (locs : SL) : EL :=
+partial def rwNsEL (xs : EL) (stack : SL) (opened : SL) (names : Array SL) (locs : SL) : EL :=
   match xs with
   | EL.nil => EL.nil
   | EL.cons h t => EL.cons (rwNsE h stack opened names locs) (rwNsEL t stack opened names locs)
 
-partial def rwNsAL (arms : AL) (stack : SL) (opened : SL) (names : SL) (locs : SL) : AL :=
+partial def rwNsAL (arms : AL) (stack : SL) (opened : SL) (names : Array SL) (locs : SL) : AL :=
   match arms with
   | AL.nil => AL.nil
   | AL.cons c vs body rest =>
     AL.cons (nsResolve c stack opened names) vs (rwNsE body stack opened names (slAppend vs locs)) (rwNsAL rest stack opened names locs)
 
-partial def rwNsSts (ss : StL) (stack : SL) (opened : SL) (names : SL) (locs : SL) : StL :=
+partial def rwNsSts (ss : StL) (stack : SL) (opened : SL) (names : Array SL) (locs : SL) : StL :=
   match ss with
   | StL.nil => StL.nil
   | StL.cons st rest =>
@@ -3811,12 +6340,17 @@ partial def rwNsSts (ss : StL) (stack : SL) (opened : SL) (names : SL) (locs : S
     | St.sfor x a b body => StL.cons (St.sfor x (rwNsE a stack opened names locs) (rwNsE b stack opened names locs) (rwNsSts body stack opened names (SL.cons x locs))) (rwNsSts rest stack opened names (SL.cons x locs))
     | St.sforl x e body => StL.cons (St.sforl x (rwNsE e stack opened names locs) (rwNsSts body stack opened names (SL.cons x locs))) (rwNsSts rest stack opened names (SL.cons x locs)))
 
-partial def rwNsE (e : Expr) (stack : SL) (opened : SL) (names : SL) (locs : SL) : Expr :=
+partial def rwNsE (e : Expr) (stack : SL) (opened : SL) (names : Array SL) (locs : SL) : Expr :=
   match e with
   | Expr.nat _ => e
   | Expr.str _ => e
-  | Expr.var x => if slHas locs x then e else Expr.var (nsResolve x stack opened names)
+  | Expr.var x => if slHas locs x then e
+    else if gDotHead x locs names then gDot x EL.nil false
+    else if gUpHead x names then gUp x EL.nil false names
+    else Expr.var (nsResolve x stack opened names)
   | Expr.call f xs => if slHas locs f then Expr.call f (rwNsEL xs stack opened names locs)
+    else if gDotHead f locs names then gDot f (rwNsEL xs stack opened names locs) true
+    else if gUpHead f names then gUp f (rwNsEL xs stack opened names locs) true names
     else Expr.call (nsResolve f stack opened names) (rwNsEL xs stack opened names locs)
   | Expr.bin op a b => Expr.bin op (rwNsE a stack opened names locs) (rwNsE b stack opened names locs)
   | Expr.bnot a => Expr.bnot (rwNsE a stack opened names locs)
@@ -3829,19 +6363,19 @@ partial def rwNsE (e : Expr) (stack : SL) (opened : SL) (names : SL) (locs : SL)
 end
 
 mutual
-partial def rwNsTyL (tys : TyL) (stack : SL) (opened : SL) (names : SL) : TyL :=
+partial def rwNsTyL (tys : TyL) (stack : SL) (opened : SL) (names : Array SL) : TyL :=
   match tys with
   | TyL.nil => TyL.nil
   | TyL.cons h t => TyL.cons (rwNsTy h stack opened names) (rwNsTyL t stack opened names)
 
-partial def rwNsTy (t : Ty) (stack : SL) (opened : SL) (names : SL) : Ty :=
+partial def rwNsTy (t : Ty) (stack : SL) (opened : SL) (names : Array SL) : Ty :=
   match t with
   | Ty.con n args => Ty.con (nsResolve n stack opened names) (rwNsTyL args stack opened names)
   | Ty.fn a b => Ty.fn (rwNsTy a stack opened names) (rwNsTy b stack opened names)
   | _ => t
 end
 
-partial def nsRewriteInst (cur : DL) (stack : SL) (opened : SL) (names : SL) : DL :=
+partial def nsRewriteInst (cur : DL) (stack : SL) (opened : SL) (names : Array SL) : DL :=
   match cur with
   | DL.nil => DL.nil
   | DL.cons d r =>
@@ -3850,12 +6384,12 @@ partial def nsRewriteInst (cur : DL) (stack : SL) (opened : SL) (names : SL) : D
       DL.cons (Decl.funcD n ps (rwNsTyL ptys stack opened names) (rwNsTy ret stack opened names) (rwNsE body stack opened names ps)) (nsRewriteInst r stack opened names)
     | _ => DL.cons d (nsRewriteInst r stack opened names))
 
-partial def rwNsCL (cl : CL) (stack : SL) (opened : SL) (names : SL) : CL :=
+partial def rwNsCL (cl : CL) (stack : SL) (opened : SL) (names : Array SL) : CL :=
   match cl with
   | CL.nil => CL.nil
   | CL.cons cn ar tys rest => CL.cons cn ar (rwNsTyL tys stack opened names) (rwNsCL rest stack opened names)
 
-partial def nsRewrite (cur : DL) (stack : SL) (opened : SL) (names : SL) : DL :=
+partial def nsRewrite (cur : DL) (stack : SL) (opened : SL) (names : Array SL) : DL :=
   match cur with
   | DL.nil => DL.nil
   | DL.cons d r =>
@@ -3872,8 +6406,8 @@ partial def nsRewrite (cur : DL) (stack : SL) (opened : SL) (names : SL) : DL :=
       DL.cons (Decl.funcD (nsDeclName n stack) ps (rwNsTyL ptys stack opened names) (rwNsTy ret stack opened names) (rwNsE body stack opened names ps)) (nsRewrite r stack opened names)
     | Decl.inductiveD tn ps cl =>
       DL.cons (Decl.inductiveD (nsDeclName tn stack) ps (rwNsCL cl stack opened names)) (nsRewrite r stack opened names)
-    | Decl.structD sn fl ftys =>
-      DL.cons (Decl.structD (nsDeclName sn stack) fl (rwNsTyL ftys stack opened names)) (nsRewrite r stack opened names)
+    | Decl.structD sn fl ftys sps =>
+      DL.cons (Decl.structD (nsDeclName sn stack) fl (rwNsTyL ftys stack opened names) sps) (nsRewrite r stack opened names)
     | Decl.classD cn p ms mtys =>
       DL.cons (Decl.classD (nsDeclName cn stack) p ms (rwNsTyL mtys stack opened names)) (nsRewrite r stack opened names)
     | Decl.instD cls ity ms =>
@@ -3881,7 +6415,7 @@ partial def nsRewrite (cur : DL) (stack : SL) (opened : SL) (names : SL) : DL :=
     | _ => DL.cons d (nsRewrite r stack opened names))
 
 def resolveNs (ds : DL) : DL :=
-  (let names := nsCollect ds SL.nil SL.nil;
+  (let names := slToHs (nsCollect ds SL.nil SL.nil) (Array.replicate hsSize SL.nil);
    nsRewrite ds SL.nil SL.nil names)
 
 partial def hasErrD (ds : DL) : Bool :=
@@ -3984,9 +6518,11 @@ partial def indParams (ps : SL) : String :=
 def sigOfDecl (d : Decl) : String :=
   match d with
   | Decl.inductiveD tn ps cl => "inductive " ++ tn ++ indParams ps ++ " where" ++ sigCtors cl ++ "\n"
-  | Decl.structD sn fl ftys => "structure " ++ sn ++ " where" ++ sigFields fl ftys ++ "\n"
+  | Decl.structD sn fl ftys sps => "structure " ++ sn ++ indParams sps ++ " where" ++ sigFields fl ftys ++ "\n"
   | Decl.classD cn p ms mtys => "class " ++ cn ++ " (" ++ p ++ " : Type) where" ++ sigFields ms mtys ++ "\n"
-  | Decl.funcD n ps ptys ret _ => "def " ++ n ++ paramSig ps ptys ++ " : " ++ sigTy ret ++ " := 0\n"
+  | Decl.funcD n ps ptys ret _ => (match ps with
+    | SL.cons p _ => if strEq p "_projself" then "" else "def " ++ n ++ paramSig ps ptys ++ " : " ++ sigTy ret ++ " := 0\n"
+    | SL.nil => "def " ++ n ++ paramSig ps ptys ++ " : " ++ sigTy ret ++ " := 0\n")
   | _ => ""
 
 partial def sigOfDeclsL (ds : DL) : List String :=
@@ -3996,16 +6532,16 @@ partial def sigOfDeclsL (ds : DL) : List String :=
 
 def sigOfDecls (ds : DL) : String := strConcat (sigOfDeclsL ds)
 
-def genFnsAllM (ds cur : DL) : String := strConcat (genFnsL ds cur)
+def genFnsAllM (ds cur : DL) : String := strConcat (genFnsL (withIdx ds) cur)
 
 -- ext：外部宣告（prelude + 依賴介面，只出原型）；cur：本模組（提升後，出定義）
 def genProgramM (ext cur : DL) : String :=
-  prelude ++ genCtorsAll (appendDL ext cur) ++ genProtosAll ext ++ genProtosAll cur ++ genFnsAllM (appendDL ext cur) cur ++ genDriver (appendDL ext cur)
+  libmDef cur ++ prelude ++ genCtorsAll (appendDL ext cur) ++ genProtosAll ext ++ genProtosAll cur ++ genFnsAllM (appendDL ext cur) cur ++ genDriver (appendDL ext cur)
 
 def compileExpM (ext cur : DL) : String :=
-  match elabDecls (appendDL ext cur) cur (TSt.mk SubL.nil 0 "" CsL.nil) with
+  match elabDecls (withIdx (appendDL ext cur)) cur (TSt.mk SubL.nil 0 "" CsL.nil) with
   | SD.mk st out => (match st with
-    | TSt.mk _ _ e _ => if strEq e "" then genProgramM ext (liftProg out) else "#error " ++ e ++ "\n")
+    | TSt.mk _ _ e _ => if strEq e "" then genProgramM ext (liftProgM ext out) else "#error " ++ e ++ "\n")
 
 def compileDLM (src deps opts : String) : String :=
   (let all := parseProgram (lexFrom (preludeSrc ++ deps ++ src) 0);
@@ -4050,7 +6586,7 @@ partial def dumpTL (ts : TL) : String :=
 def declLine (d : Decl) : String :=
   match d with
   | Decl.inductiveD n _ _ => "inductive " ++ n
-  | Decl.structD n _ _ => "structure " ++ n
+  | Decl.structD n _ _ _ => "structure " ++ n
   | Decl.funcD n _ _ _ _ => "def " ++ n
   | Decl.classD n _ _ _ => "class " ++ n
   | Decl.instD c _ _ => "instance " ++ c
@@ -4059,6 +6595,7 @@ def declLine (d : Decl) : String :=
   | Decl.skipD => "skip"
   | Decl.stopD => "stop"
   | Decl.errD => "ERROR"
+  | Decl.idxD _ => "index"
 
 partial def dumpDL (ds : DL) : String :=
   match ds with
@@ -4084,7 +6621,7 @@ def usageMsg : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v2.1"
+    IO.println "lean0 v2.8"
     return 0
   if args.contains "--help" then
     IO.println usageMsg

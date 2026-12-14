@@ -1,0 +1,9 @@
+a 1
+42 b s
+x y t [1, 2]
+3 2 5 (3, 2) 17
+(1, (a, true)) a true
+[(1, x), (2, y)] [1, 2] [x, y] true false
+5 6
+found 2
+(55, 89)

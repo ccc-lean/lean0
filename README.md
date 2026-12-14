@@ -99,9 +99,69 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v2.8 变更（编译器效能、`^` 运算子）
+
+- 自编译 lean0 从约 0.88 秒降到约 0.20 秒（同一台机器，输出的 C 逐位元相同）：
+  全域宣告加上雜湊索引（建构子、函式参数数、栏位、型别、类别、实例查找不再线性扫描）、
+  名称解析改雜湊集合、`layoutPos`/`hsKey` 改为 C 内建、Nat 快速路径 inline、
+  长字串串接改为字串绳（rope，第一次读取内容时才攤平）。
+- `a ^ b`：Nat（平方求幂）、`Int.pow`（指数为 Nat）、`Float`；右结合。
+- 修正：两个小 Nat 相乘溢出 62 位元时结果为 0（如 `2^40 * 2^40`），改用溢出检查走大整数。
+- bench 门槛收紧：编译 lean0 ≤ 0.60 秒。
+
+## v2.7 变更（ByteArray、二进位 IO、`@[extern]` FFI、管线）
+
+- `ByteArray`：`empty`/`push`/`size`/`get!`/`b[i]!`/`set!`/`++`/`extract`/`toList`/`data`/`foldl`/`==`/`toString`，`String.toUTF8`、`String.fromUTF8!`；push 在独占尾端时就地追加（摊销 O(1)）。
+- 二进位档案：`IO.FS.writeBinFile`、`IO.FS.readBinFile`、`IO.FS.writeFile`（为日后输出 `.olean` 打底）。
+- `@[extern "c_name"] opaque f : A → B` 与 `@[extern "c_name"] def …`：呼叫使用者的 C 函式（lean0 ABI：参数与回传皆为 `lean0_obj`），辅助函式见 `runtime/lean0_ffi.h`；`lakefile.toml` 新增 `csrc = ["c/ffi.c"]`（lake0 v0.3），范例 `examples/ffi`。
+- 管线 `x |> f`、`f <| x`、`xs |>.map f`。
+- `IO.println`/`IO.print` 接受任何可 `toString` 的值（`IO.println xs.length`、`IO.println (3, "x")`）。
+- `ByteArray.empty.isEmpty` 这类「全域值.栏位」大写链；分档编译时可把别的模组的函式当值传递（`xs.map Lib.f`）。
+
+## v2.6 变更（真 Lean 惯用写法：泛型资料与方程式定义）
+
+- 带参数的 `inductive` 建构子可写箭头签名：`| node : Tree α → α → Tree α → Tree α`；前置点建构子 `.leaf`、`.node l v r`（运算式与样式，依预期型别解析）。
+- 方程式风格定义：`def f : Nat → Nat | 0 => 1 | n+1 => ...`（可多个参数 `| a, b =>`）；`n+k` 样式。
+- 希腊字母型别变数 `α β`、隐式参数 `{α : Type}`（略过，由自动系结处理）。
+- 带型别参数的 `structure Pair (α β : Type)`；`Prod`：`(a, b)`、`α × β`、`p.1`/`p.2`、样式 `(a, b)`、`let (a, b) := e`；`toString`/`==` 与真 Lean 一致。
+- 每个 structure 自动产生投影函式 `S.f`（`xs.map Prod.fst`）。
+- `(· + 1)`、`(· * ·)`、`(·.length)` 简写；`fun (x : T) => …` 的标注参与型别推断；样式 lambda `fun (a, b) => …`。
+- Nat 与 Int 混合运算自动把 Nat 转成 Int（`i + n`、`n < i`）。
+
+## v2.5 变更（Int、Char、匿名建构子、点记法链）
+
+- `Int`：负数、`-x`、任意精度（小整数与 Nat 同表示，溢位自动转大整数）、`/` 与 `%` 为 Euclid 除法（与 Lean 相同）、`Int.toNat/natAbs/tdiv/tmod/sign/toFloat`；`(n : Int)`、`let i : Int := n` 把 Nat 转成 Int。
+- `Char` 成为独立型别：`toString 'a'` 印 `a`、字元模式 `| 'a' =>`、`Char.isDigit/isAlpha/toUpper…`；`String.toList/map/foldl` 改用 `Char`。
+- 匿名建构子 `⟨a, b⟩`（运算式、样式 `| ⟨a, b⟩ =>`、`let ⟨a, b⟩ := e`）。
+- 点记法链 `b.p.x`、`"abc".length`、`'a'.toNat`、全域常数 `origin.x`；全域函式可以当值传递与部分套用（`xs.map (add 10)`）。
+- `let x : T := e` 的型别标注现在会检查；`s!"{"xy".length}"` 插值里可以放字串字面值。
+- 修正：巢状建构子样式（如 `| ⟨a, _⟩ :: _`）的欄位变数会互相覆写。
+
+## v2.4 变更（数值型别与型别导向派送）
+
+- `UInt8/16/32/64`（取模运算）、`Float`（`1.5`、`2.5e-3`、`-x`、`Float.sqrt/floor/ceil/round/exp/log/sin/cos/pow`、`toString` 格式与真 Lean 一致）。
+- 数字字面值的型别由上下文决定（`(3 : UInt8)`、`x + 1`），未定型时为 Nat；型别标注 `(e : T)`。
+- 运算子依型别派送：`+ - * / %`、比较、`==`、`++`（List/Array 串接）、位元运算 `&&& ||| ^^^ <<< >>>`；`==` 与 `toString` 支援 List/Array/Option。
+- structure 字面值 `{ x := 1, y := 2 }` 与 `{ p with x := 3 }`。
+- 单档模式只输出用得到的 prelude 函式；用到 `Float.sqrt` 等数学函式的程式连结时要加 `-lm`。
+- 修正 `n % 0`（原本回传 0，现与 Lean 一致回传 `n`）。
+
+## v2.3 变更（Array、点记法、do 记法修正）
+
+- `Array`：持久向量实作（`push`/`set!`/`pop` 不破坏旧值）；`#[1, 2, 3]`、`a[i]!`、`a[i]`、`a[i]?`；
+  `for x in arr`；prelude 提供 `map/foldl/foldr/filter/any/all/mapIdx/range/extract` 等（见 `doc/lang.md` §4）。
+- 点记法：`x.f args` 依 `x` 的类型派送到 `T.f`（型别未知时延后决定）；`(e).f` 亦可。
+- `toString` 依类型派送（Nat／String／Bool／使用者定义的 `T.toString`）。
+- do 记法：区块式 `if`／`else if`、循环内提前 `return`、`for _ in`；修正四个原本会静默产生错误程式码的情况
+  （区块结尾 `match`、循环内条件赋值、巢状循环外层 `mut`、`for _`）。
+- 编译 lean0 自身约 0.45 秒（字串字面值改为每个呼叫点快取一次）。
+- 计划：v2.x 余下版本见 `doc/roadmap2.x.md`；产出 `.olean`、衔接 ruolean、走向 Lean 自举与 Mathlib 的长期计划见 `doc/roadmap3.x.md`。
+
 ## 文件與範例
 
 - `doc/lang.md`：子集語言參考（詞法、宣告、運算式、prelude、限制）。
+- `runtime/prelude.c`：C runtime（含 v2.2 GC）的唯一來源；改動後執行 `tools/genprelude.py` 同步到 `lean0.lean`。
+- `examples/gcmulti/`：分檔編譯下跨模組配置的 GC 回歸範例（`tools/ci.sh` 以 `LEAN0_GC=8192` 高壓執行）。
 - `examples/`：`fizzbuzz.lean`（do/for/字串）、`bst.lean`（inductive/match/高階函式）、`fib.lean`（遞迴）。執行方式：
   ```sh
   ./build/stage2 examples/bst.lean > /tmp/bst.c && cc -w /tmp/bst.c -o /tmp/bst && /tmp/bst
@@ -118,7 +178,7 @@
 
 - `lake0 new <name>`：建立 `lakefile.toml`、`src/Util.lean`、`src/Main.lean` 与
   `tests/Smoke.lean`（含黄金檔）骨架。
-- `lake0 build`：读取 `lakefile.toml`（字段 `name`、`src`、`main`、`deps`），
+- `lake0 build`：读取 `lakefile.toml`（字段 `name`、`src`、`main`、`deps`、`csrc`），
   从主模块沿 `import` 拓扑排序（依赖在前、循环 import 报错、缺模块报错），
   做跨模块顶层重名检查。**分档编译（v2.0）**：每模块先产介面
   `build/<mod>.i0`（`LEAN0_OPTS=--interface`）、再产物件 `build/<mod>.c`
@@ -128,6 +188,23 @@
   用于问题二分；`lake0 test --concat` 同。
 - `deps = ["../lib"]`：路径依赖；`import` 会先查本专案 `src/`，再依序查依赖的
   `src/`（示例见 `examples/multi` → `examples/lib` 的 `Lib.triple`）。
+- `csrc = ["c/ffi.c"]`（v0.3）：`@[extern]` 用的 C 原始档，链接时一起编译并纳入快取键（示例 `examples/ffi`）；依赖套件的 `csrc` 也会一起链接。
+- `[[require]]`（v0.3，与 Lake 的 `lakefile.toml` 写法相同）：
+  ```toml
+  [[require]]
+  name = "mathx"
+  git = "https://github.com/someone/mathx"
+  rev = "v1"            # 分支、标签或 commit，可略（预设远端 HEAD）
+  subDir = "pkgs/mathx" # 可略：套件在仓库的子目录
+
+  [[require]]
+  name = "lib"
+  path = "../lib"
+  ```
+  git 依赖下载到 `.lake/packages/<name>`，实际 commit 锁在 `lake-manifest.json`（Lake 的 manifest 格式），
+  之后的 build 一律用锁定的 commit（删掉 `.lake/` 重抓也一样）；依赖自己的 `[[require]]` 会递回解析；
+  `name` 必须与依赖的 `lakefile.toml` 一致。
+- `lake0 update [名称]`：忽略锁定，取 `rev` 最新的 commit 并改写 manifest；`lake0 deps`：列出解析后的依赖与 commit。
 - 增量快取：分档模式以「该模块源码 + 依赖 `.i0` 累积内容 + 编译器 cksum」
   为每模块键，改一个模块只重编它与其下游；链接键另计。
 - `lake0 test`：编译并执行 `tests/*.lean`，有 `tests/expected/<name>.out` 时逐字比对。
@@ -137,156 +214,34 @@
 
 ## 编译速度
 
-- 原生编译器（stage2）编译 fib：约 7 毫秒；编译 lean0 自身：约 0.67 秒。
+- 原生编译器（stage2）编译 fib：约 7 毫秒；编译 lean0 自身：v2.8 约 0.20 秒（v2.7 约 0.88 秒，v2.3 约 0.45 秒（v2.2 约 0.5 秒，v2.1 约 0.9～1.8 秒，视机器而定））。
 - 解释执行 lean0（`lean --run lean0.lean ...`）编译 fib：约 2.0 秒，编译 lean0 自身约 17 秒（解释器的开销）。
 - `./bootstrap.sh`（默认）：约 44 秒。解释执行只用于必需的检查（种子、与原生一致性），其余全部用原生 stage2。
 - 基准测量：`tools/bench.sh [N]`（重复 N 次取最佳，v0.4.0 起提供）。
-- 效能门槛（v1.7）：`tools/bench.sh --check` 以预算把关——stage2 编译 fib ≤ 0.10 秒、编译 lean0 ≤ 1.50 秒（可用 `BENCH_MAX_FIB`/`BENCH_MAX_LEAN0` 覆写）；`tools/ci.sh` 会执行。
+- 效能门槛（v1.7）：`tools/bench.sh --check` 以预算把关——stage2 编译 fib ≤ 0.10 秒、编译 lean0 ≤ 0.60 秒（v2.8 起；之前 1.50 秒）（可用 `BENCH_MAX_FIB`/`BENCH_MAX_LEAN0` 覆写）；`tools/ci.sh` 会执行。
 - `FULL=1 ./bootstrap.sh`：额外用真正的 Lean 做即时比对，并更新黄金檔 `tests/expected/`。
 
-## 内存统计（v1.5）
+## 記憶體管理（v2.2：保守式 mark-sweep GC）
 
-- 生成的程式支援环境变量 `LEAN0_MEM=1`：结束时在 stderr 印出
-  `[lean0-mem] total=<累计配置位元组> chunks=<arena 区块数>`，用于观察配置量。
+- C runtime 的唯一來源是 `runtime/prelude.c`；`lean0.lean` 裡的 `def prelude`
+  由 `tools/genprelude.py` 生成（`--check` 檢查同步，`bootstrap.sh` 開頭會跑）。
+- 堆積：小物件（≤ 4096 位元組）依大小類別放在 64 KiB 對齊區段，大物件個別 `malloc`；
+  區段雜湊表把任意位址（含內部指標）對回物件。根為 C 堆疊（`main` 以
+  `rt_gcinit(__builtin_frame_address(0))` 記下堆疊底，`setjmp` 溢出暫存器）與
+  `rt_root` 登記的靜態槽（零參數常數的 CAF 快取）。`Str`/`Big` 不掃描內容，`Node`/閉包掃描。
+- 回收時機：自上次回收後配置量超過 `max(存活量, 32 MiB)`；空區段回收再利用。
+- 字串字面量改為 `rt_lit`：以字面量位址快取一個指向靜態資料的 `Str`，不再每次複製。
+- 分檔編譯：每個模組都帶一份 runtime，但所有狀態放在弱符號 `rt_H`，鏈結後共用同一個堆積。
+- 環境變數：
+  - `LEAN0_MEM=1`：結束時在 stderr 印出
+    `[lean0-mem] total=<累計配置> chunks=<峰值區段數> gc=<回收次數> live=<最後存活量> peak=<堆積峰值>`。
+  - `LEAN0_GC=0`：關閉回收（等同 v1.5 arena，只配置不回收，供問題二分）。
+  - `LEAN0_GC=<位元組數>`：每配置固定位元組數就回收一次（壓力測試用）。
   ```sh
-  LEAN0_MEM=1 ./build/stage2 fib.lean > /dev/null      # 约 5.8 MB / 2 区块
-  LEAN0_MEM=1 ./build/stage2 lean0.lean > /dev/null    # 约 589 MB / 141 区块
+  LEAN0_MEM=1 ./build/stage2 lean0.lean > /dev/null   # 累計約 180 MB，堆積峰值約 50 MB
   ```
-- arena 区块原先以 4 MiB 起跳并按 2 的幂次成长；区块满后换新，旧区块保留
-  （既存指标仍有效），程式结束由作业系统一次回收。`bootstrap.sh` 的 [3b] 步骤
-  会验证 fib 与编译 lean0 都输出统计。
-- v1.7 起 codegen 以 `strConcat`（O(总长) 拼接）组合各段输出，编译 lean0 的
-  累计配置量由 v1.5 的约 696 MB 降至约 589 MB，峰值 RSS 约 354 MB。
-
-## 文件
-
-| 文件 | 说明 |
-|---|---|
-| `lean0.lean` | 编译器（子集部分）+ Lean 专用宿主驱动 `main` |
-| `fib.lean` | 测试程序，斐波那契，结果 6765 |
-| `bootstrap.sh` | 一键自举与校验脚本 |
-| `tests/` | 测试程序：`shape.lean`（inductive + match，32）、`lang_features.lean`（let、比较与逻辑运算、块注释、section/属性/private，2287）、`lists_chars.lean`（List、Option、`::`、字符，165）、`closures.lean`（lambda、闭包、遮蔽，59）、`classes.lean`（类型类，35）、`donotation.lean`（纯 do，1018）、`layout.lean`（多行 do 与续行，1029）、`io_hello.lean`（IO 输出，逐字节比较）、`io_loops.lean`（for 与可变变量，逐字节比较）、`io_while.lean`（while 与多个可变变量）、`dict.lean`（带约束的多态函数，38）、`lexer_features.lean`（嵌套注释、进制字面量、Unicode 运算符，1060）、`unicode.lean`（Unicode 标识符，12）、`raw_strings.lean`（raw string 与 `«»`，53）、`layout_let.lean`（多行 let，9）、`syntax_v3.lean`（typed lambda、`@`、`if let`、`have`/`show`，52）、`where.lean`（where 子句，8）、`nat_patterns.lean`（Nat 常量模式，68）、`typed_let.lean`（类型标注 let、具名 if/match，27）、`io_typed_mut.lean`（类型标注 let mut）、`escapes.lean`（`\xHH`/`\uHHHH` 转义，11）、`interp.lean`（字符串插值，1）、`io_interp.lean`（插值输出）、`match_multi.lean`（多 scrutinee match，127）、`for_list.lean`（List 迭代，10）、`io_for_list.lean`（List 迭代输出）、`prelude_list.lean`（List 函数库，63）、`prelude_option.lean`（Option 函数库，61）、`prelude_string.lean`（String 函数库，511）、`prelude_nat.lean`（Nat 函数库，31）、`prelude_list2.lean`（List 高阶函数，2047）、`io_print.lean`/`io_read.lean`（IO API）、`nested_patterns.lean`（嵌套模式，300）、`namespace1.lean`（命名空间，18）、`namespace2.lean`（open/遮蔽/嵌套，143）、`bigint.lean`（List 数字算法，127）、`bignum.lean`（原生大数 Nat，255）、`prelude_string2.lean`（String 字符级函数，2047）。
-| `unit/` | 类型解析与签名的查看工具；`unit/neg/` 是必须被拒绝的类型错误程序 |每个都会与真正的 Lean 结果比较 |
-
-运行：
-
-```bash
-./bootstrap.sh          # 约 7 秒，全部通过会输出 "全部通过"
-```
-
-诊断（仅解释执行模式）：
-
-```bash
-lean --run lean0.lean --version
-lean --run lean0.lean --tokens tests/fib.lean
-lean --run lean0.lean --parse tests/fib.lean
-```
-
-## 你指定的命令
-
-```bash
-lean --run lean0.lean lean0.lean fib.lean > fib.c; cc fib.c -o fib && ./fib
-lean --run lean0.lean fib.lean > fib.c; cc fib.c -o fib && ./fib
-```
-
-两条命令的输出（C 代码与运行结果）完全相同，`bootstrap.sh` 的第 4 步会检查。
-
-驱动程序取**最后一个参数**作为输入文件，前面的参数（例如第一个 `lean0.lean`）被忽略。这是为了让上面两种形式都能用。
-
-## 自举流程
-
-```
-lean --run lean0.lean lean0.lean > stage1.c     # 阶段0：解释执行 lean0 编译自身
-cc stage1.c -o stage1
-./stage1 lean0.lean > stage2.c                  # 阶段1：stage1 编译 lean0
-cmp stage1.c stage2.c                           # 两者必须相同
-cc stage2.c -o stage2
-./stage2 lean0.lean > stage3.c                  # 阶段2：不动点
-cmp stage2.c stage3.c
-```
-
-## 类型检查
-
-- 类型语法：`Nat`、`List Nat`、`Option (List Nat)`、`Nat → Nat` / `Nat -> Nat`、类型变量（小写）。`Char` 当作 `Nat`。
-- 声明：参数与返回值类型保存在 `funcD` 中；构造子与结构体字段的类型保存在 `CL`/`structD` 中；归纳类型可以带参数，如 `inductive List (a : Type) where ...`。
-- 检查器（统一化 + Hindley–Milner 风格的推导，替换表用函数式实现）：
-  - 内建函数签名：`natEq strEq strLen strByte strSub natToStr byteStr Char.toNat Char.ofNat`。
-  - `if` 的条件必须是 `Bool`；`== !=` 两边类型必须一致；`+ - * / %` 与比较运算符要求 `Nat`；`&& ||` 要求 `Bool`；`++` 要求 `String`。
-  - 构造子、模式（包括变量模式）、lambda、`let`、字段访问 `x.f`（x 的类型需要已知）都会检查。
-  - 错误时编译输出 `#error ...`，C 编译会失败。
-- 测试：`tests/*.lean` 全部通过检查；`unit/neg/*.lean` 是必须被拒绝的程序，bootstrap 第 6 步要求 lean0 与真正的 Lean 同时拒绝。
-- 工具：`unit/types_parse.lean`、`unit/types_sig.lean`、`unit/types_decl.lean` 可以直接查看解析与签名结果。
-- 类型类（单参数，monomorphic 实例）：
-  - 声明：`class C (a : Type) where m : a → Nat`；实例：`instance : C Nat where m n := ...`（实例方法可以带参数，类型由类的签名代入）。
-  - 实例展开为普通函数 `i_<类>_<类型>_<方法>`；调用处的约束在函数检查完后由最终替换表解出，再改写 AST 把方法名换成实例函数名。
-  - 限制：约束的类型必须在该函数内确定（具体类型）；带约束的多态函数（需要字典参数）会报错；方法名不能被局部变量遮蔽；类名与方法名不带命名空间（用 `open C` 让真正的 Lean 也能使用）。
-
-## do 记号（纯 do）
-
-- 支持 Option 与 Id 两种单子：`do` 块中的语句用 `;` 分隔（没有依赖换行的布局），语句有 `let x ← e`、`let x := e`、`return e` 与表达式。
-- 展开发生在检查之前：函数返回类型是 `Option T` 时，`←` 变成对 `some`/`none` 的模式匹配，`return e` 变成 `some e`；否则（Id）`←` 当作 `let`，`return e` 变成 `e`。
-- 纯 `do` 在真正的 Lean 中写作 `Id.run do`，lean0 把 `Id.run` 直接略过。
-- 测试：`tests/donotation.lean`（结果 1018）；`unit/neg/do_bind_nat.lean` 必须被拒绝。
-- 布局（依赖欄位）：词法记录每个 token 的欄位与"是否为行首"。`do` 块的语句以第一个语句的欄位为基准：行首且欄位等于基准的 token 开始新语句；欄位更小的行首 token 结束整个块；欄位更大的行是续行。语句之间也可以用 `;`。
-- 限制：没有 IO 的 `do`、没有 `for`/`while`/`mut`。布局只在 `do` 块内生效；顶层声明仍靠关键字分隔。
-
-## IO 与 main
-
-- `IO T` 在类型层面等同于 `T`：IO 是急切求值的，副作用在求值时发生，`do` 语句的顺序就是 C 语句的顺序。因此 IO 的 `do` 直接使用 Id 的展开规则。
-- 内建：`IO.println : String → Unit`、`toString : Nat → String`、`pure : a → a`。
-- `def main : IO Unit` 时程序执行但不打印返回值；`def main : Nat` 时打印数值。
-- 测试：`tests/io_hello.lean` 的完整输出与真正的 Lean（`lean --run`）逐字节一致（bootstrap 第 5b 步）。
-- 限制：没有 `for`/`while`/`mut`，没有 `IO` 的错误处理，没有读取输入。
-
-## 可变变量与 for 循环
-
-- `let mut x := e`；`x := e` 重新赋值（直线代码中等价于重新绑定）。
-- mut 检查：`x := e` 的 `x` 必须是 `let mut` 声明的变量（循环体可以赋值外层的 mut 变量；循环变量与 `let` 遮蔽后的变量不可赋值）。违反时输出 `#error`。测试：`unit/neg/assign_not_mut.lean`。
-- `for i in [a:b] do <块>`：展开成递归的顶层函数 `<函数名>_for_<i>_<可变变量>`。循环结束后可变变量被重新绑定为循环的返回值。
-- 测试：`tests/io_loops.lean`（输出 45、6，与真正的 Lean 逐字节一致）。
-- `while 条件 do <块>`：同样展开成递归函数（`<函数名>_while_<可变变量>`）。
-- 多个可变变量：循环返回一个生成的结构体 `<循环名>_st.mk(...)`，循环结束后用模式匹配重新绑定。
-- 循环作为块的最后一条语句时，值是 `Unit`。
-- 限制：
-  - 循环体中的重新赋值只能是循环体的顶层语句（不能放在 `if` 里）；
-  - 同一函数中两个循环若循环变量与可变变量都相同，生成的函数会重名；
-  - 循环是递归实现：用默认优化编译时，约 10 万次迭代以内没问题，更长的循环请用 `cc -O2`（gcc/clang 会把尾递归优化成循环，已验证 100 万次）；
-
-## 带约束的多态函数（字典传递）
-
-- `def f [C a] (x : a) : R`：约束变成一个额外的参数 `_dict_C_a`，类型 `#C a`，调用者不需要传递。
-- 每个实例 `instance : C T` 生成一个字典标签（`dict_C_T`，值为程序中的位置 + 1）。调用 `f` 时，检查器记录约束，解出具体类型后由改写阶段插入标签。
-- 在多态函数内部调用类的方法时，生成分派函数 `disp_C_m(d, args)`，按字典的标签选择实例。
-- 限制：约束只能是 `[C a]` 形式（单参数类、类型变量）；没有隐式的 `{α : Type}`；字典参数必须在普通参数之前。
-
-## 子集语法
-
-- 声明：`inductive T where | C (x : A) ... deriving Inhabited`、`structure S where f : A ... deriving Inhabited`、`def f (a b : A) (c : B) : R := e`（多名字 binder、多 token 的类型都能跳过）、`where` 子句、`partial def`、`mutual ... end`、`section`/`end`、`namespace`/`open`（只跳过）、`private`/`protected`、属性 `@[...]`、`#eval ...`（跳过）。另外 `import`、`theorem`、`lemma`、`example`、`abbrev`、`opaque`、`axiom`、`constant`、`variable`、`universe`、`set_option`、`attribute`、`export`、`noncomputable`、`unsafe` 顶层也会跳过（parse-only）。
-- 注释：`-- 行注释` 与可嵌套的 `/- 块注释 -/`。
-- 标识符：ASCII 与 UTF-8 Unicode（如 `αβ`）、`«...»` 转义标识符；生成 C 时非安全字节会编码成 `_xHH`。
-- 表达式：Nat（十进制、`0x`、`0b`、`0o`、`_` 分隔）与字符串字面量（支持 `\n \t \r \0 \" \\ \xHH \uHHHH`，以及 raw string `r"..."`/`r#"..."#`、插值 `s!"...{expr}..."`）、`true`/`false`（视为 1/0）、变量、函数调用（参数是原子表达式，复合表达式需要括号）、构造子 `T.C a b`、结构体字段 `x.f`、`if c then a else b`、`if h : c then a else b`、`if let pat := e then a else b`、`match e with | T.C x y => ... | _ => ...`（也支持 Nat 常量模式 `| 0 => ...`、具名 `match h : e with`、多 scrutinee `match a, b with | 0, 0 => ...`）、前缀 `!`、`@f`、`have`/`show`。
-- Unicode 运算符：`≤ ≥ ≠ ∧ ∨ ¬ λ ⇒` 会映射成 `<= >= != && || ! fun =>`。
-- `let x := v` 或 `let x : T := v; body`：可用 `;` 分隔，也可直接换行接续（v0.2.2 起验证多行 `let`）。可以嵌套。`have x : T := v; body` 与 `show T from e` 亦可用于 term。`let x := x + 1; ...` 的右侧指向外层的 `x`，与 Lean 一致。
-- 二元运算符（优先级从低到高）：`||`、`&&`、`== != < > <= >=`、`++ + -`、`* / %`。`== != <` 等在 C 中直接比较数值（适用于 Nat 与 Bool），字符串比较请用内建的 `strEq`。
-- 内建函数（由 C 运行时提供）：`natEq strEq strLen strByte strSub natToStr byteStr utf8Str`。
-- 列表与 Option：`[a, b]`、`[]`、`x :: xs`、`some x`、`none`，以及对应的模式（`[]`、`[a, b]`、`x :: xs`、`some x`、`none`，可嵌套）。它们由编译器前置的 prelude 定义（`inductive List`、`inductive Option`），是普通的构造子，所以它们与用户自定义的 inductive 走同样的代码路径。prelude 亦提供 `List.length/append/map/foldl/foldr/filter/take/drop/all/any/isEmpty/headD/sum/reverse`、`Option.map/isSome/isNone/getD`、`String.length/drop/take/push/startsWith/toList/foldl/map/splitOn/join/intercalate/isEmpty/endsWith/isPrefixOf/toUpper/toLower/capitalize`（字符级、UTF-8 感知）与 `Nat.min/max/pow/gcd`。
-- 字符字面量 `'a'`、`'\n'`（仅 ASCII），表示为 Nat 码点；`Char.toNat`/`Char.ofNat` 为恒等。
-- `==`/`!=` 对字符串（字面量、`++`、`strSub`/`natToStr`/`byteStr` 的结果）使用字符串比较；其余情况按数值比较。
-- 入口约定：若程序定义了 `def main : Nat`，生成的 C 打印它的值；若定义了 `compile : String → String`，生成的 C 读取最后一个参数指定的文件，调用 `compile`，把结果打印出来。
-- `fun x y => e` 或 `fun (x : T) (y : U) => e`（lambda）：闭包捕获所有可见的局部变量。若 lambda 主体跨行，建议用括号包住主体，避免下一行被当成额外参数。调用闭包时参数个数必须与 lambda 的形参个数相同（不做柯里化的部分应用）；全局函数可以多给参数，多出的参数会对返回的闭包调用（如 `addN 10 5`）。全局函数本身不能当作值传递（需要包成 lambda）。
-- `def main (参数列表)` 之后的内容不属于子集（这里是 Lean 的 IO 驱动），编译器遇到就停止。
-
-## 子集的约束（写 lean0.lean 时必须遵守）
-
-- 没有 `do`（驱动除外）、`Array`、Int、类型类、多态的实例解析（类型只用于跳过）。
-- 没有依靠换行的 `let`（必须用 `;`）。
-- 类型只用于跳过，不做检查。所有值在 C 中都是 `V`（`intptr_t`），因此类型错误只会在运行时或 C 编译阶段暴露。
-- 嵌套的 `match` 必须加括号。
-- 结构体字段名在整个程序里必须唯一（字段访问靠名字查找）。
-- 字符串字面量只能是 ASCII；注释可以是中文。
-- 递归必须是尾递归或深度较小的递归。解释器对互递归尾调用处理不佳，所以词法器写成了单个自递归函数 `lexAt`。
-- 同名的局部变量遮蔽顶层定义已修复：局部变量优先于全局名（靠作用域追踪）。
-- 字符串的 `==` 是启发式判断（看表达式形状），不是类型推导；例如两个字符串变量相比，仍会按数值比较。
+- `bootstrap.sh` [3c]：`LEAN0_GC=0` 與 `LEAN0_GC=262144`（高壓）下編譯 lean0 的輸出必須與
+  不動點逐位元相同；`tests/io_gc_long.lean`（累計配置約 490 MB）的堆積峰值必須 ≤ 64 MiB。
 
 ## 实现要点
 
@@ -294,15 +249,17 @@ cmp stage2.c stage3.c
 - 语法分析：Pratt 风格的优先级爬升；错误时把剩余 token 置为 `TL.nil`，上层据此报告 `#error syntax error`。
 - 代码生成：每个值都是 `V`（`intptr_t`）。构造子在堆上分配 `Node { long tag; V f[]; }`。`match` 生成 GNU 语句表达式 `({ ... })` 加 `switch`。`match` 的嵌套深度用来生成不重名的 `_s<d>`、`_r<d>`。
 - 运行时（prelude）是一段多行字符串字面量，编译器把它原样输出到每个生成的 C 文件的开头。Lean 侧的内建函数与它的 C 实现语义一致（如 Nat 减法截断、除以零为 0）。
-- 堆上对象（`Str`／`Node`／`Big`）由 arena 配置器 `rt_alloc` 提供：16-byte 对齐、以 4 MiB 起跳的区塊、位移式配置；不逐个释放，程式結束由作业系统回收。
+- 堆上对象（`Str`／`Node`／`Big`）由 `rt_allocK` 配置，v2.2 起由保守式 mark-sweep GC 回收（见「記憶體管理」）。`Str` 的字元与表头同一块配置；字面量以 `rt_lit` 指向静态资料。
 
 ## 已知限制
 
 - 错误信息较弱：`#error` 附带位置与原因（如「类型不匹配」「没有字段」），
   但不如真 Lean 详细；语法错误统一为 `#error syntax error`。
 - 类型为简单单态推断：无依值类型、无宇宙、无证明（完整差异见 `doc/lang.md` §5/§6）。
-- 部分应用不支持；全局函数不能当值传递（须包 lambda）。
-- arena 不逐个回收，短命暂存直到程式结束才释放，长跑回圈仍会成长（v1.5 已知取舍，RC 延后）。
+- Nat 与 Int 混合运算的自动转型只在两边型别当下都已知时发生（如 lambda 参数未标注型别时不会转，须写 `fun (x : Int) => …`）。
+- `(fun x => …) a` 这种直接套用括号内 lambda 的写法尚不支援。
+- `@[extern]` 的 C 端使用 lean0 自己的 ABI（`runtime/lean0_ffi.h`），与真 Lean 的 `lean.h`（`lean_object*`、引用计数）不相容；Nat 辅助函式只处理小于 2^62 的值。
+- GC 为保守式：堆疊与物件中「看起来像指标」的字会让物件多活一轮（不影响正确性）；只支援单执行绪、堆疊向下成长的平台（x86_64/arm64 的 Linux/macOS）。
 - 解释执行 lean0 需要解释器有足够的栈；大文件的词法分析依赖尾递归优化。
 - 编译管线（v2.1）：纯式内联、非纯式降为语句（`while`/`switch`/`continue`），自尾递回转循环，闭包调用按 arity 走 `rt_ap0..3`；`doc/lang.md` §8。
 - 分档编译（v2.0）：跨模块顶层重名仍不允许（`lake0` 建置期拒绝）；
