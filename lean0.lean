@@ -2969,7 +2969,7 @@ partial def genVar (ds : DL) (d : Nat) (x : String) : String :=
 partial def genCall (ds : DL) (d : Nat) (f : String) (xs : EL) : String :=
   if strEq f "Bool.true" then "rt_small(1)"
   else if strEq f "Bool.false" then "0"
-  else if isLocalIn ds f && !(elNil xs) then "rt_apply(" ++ cvar f ++ ", " ++ natToStr (elLen xs) ++ ", (V[]){" ++ genArgs ds d xs ++ "})"
+  else if isLocalIn ds f && !(elNil xs) then applyTextS (cvar f) ds d xs
   else if strEq f "IO.println" then "rt_println(" ++ genArgs ds d xs ++ ")"
   else if strEq f "IO.print" then "rt_print(" ++ genArgs ds d xs ++ ")"
   else if strEq f "IO.eprint" then "rt_eprint(" ++ genArgs ds d xs ++ ")"
@@ -2986,7 +2986,7 @@ partial def genCall (ds : DL) (d : Nat) (f : String) (xs : EL) : String :=
 
 partial def genFnCall (ds : DL) (d : Nat) (f : String) (xs : EL) (p : Nat) : String :=
   if elLen xs <= p then "f_" ++ mangle f ++ "(" ++ genArgs ds d xs ++ ")"
-  else "rt_apply(f_" ++ mangle f ++ "(" ++ genArgs ds d (takeEL xs p) ++ "), " ++ natToStr (elLen xs - p) ++ ", (V[]){" ++ genArgs ds d (dropEL xs p) ++ "})"
+  else applyTextS ("f_" ++ mangle f ++ "(" ++ genArgs ds d (takeEL xs p) ++ ")") ds d (dropEL xs p)
 
 partial def capsArr (ds : DL) (d : Nat) (caps : EL) : String :=
   if elNil caps then "(V[]){0}" else "(V[]){" ++ genArgs ds d caps ++ ", 0}"
@@ -3005,6 +3005,14 @@ partial def genArgsRest (ds : DL) (d : Nat) (xs : EL) : String :=
   match xs with
   | EL.nil => ""
   | EL.cons e rest => ", " ++ genExpr ds d e ++ genArgsRest ds d rest
+
+partial def applyTextS (c : String) (ds : DL) (d : Nat) (xs : EL) : String :=
+  match xs with
+  | EL.nil => "rt_ap0(" ++ c ++ ")"
+  | EL.cons a EL.nil => "rt_ap1(" ++ c ++ ", " ++ genExpr ds d a ++ ")"
+  | EL.cons a (EL.cons b EL.nil) => "rt_ap2(" ++ c ++ ", " ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ")"
+  | EL.cons a (EL.cons b (EL.cons e EL.nil)) => "rt_ap3(" ++ c ++ ", " ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ", " ++ genExpr ds d e ++ ")"
+  | _ => "rt_apply(" ++ c ++ ", " ++ natToStr (elLen xs) ++ ", (V[]){" ++ genArgs ds d xs ++ "})"
 
 partial def genStrEq (ds : DL) (d : Nat) (op : String) (a : Expr) (b : Expr) : String :=
   if strEq op "==" then "rt_strEq(" ++ genExpr ds d a ++ ", " ++ genExpr ds d b ++ ")"
@@ -3045,6 +3053,336 @@ partial def genArm (ds : DL) (d : Nat) (cn : String) (vs : SL) (body : Expr) : S
   if strEq cn "_" then "default: { " ++ scrutBind d vs ++ "_r" ++ natToStr d ++ " = " ++ genExpr (addLocals vs ds) (d + 1) body ++ "; break; } "
   else "case " ++ caseTag ds cn ++ ": { " ++ bindVars d vs 0 ++ "_r" ++ natToStr d ++ " = " ++ genExpr (addLocals vs ds) (d + 1) body ++ "; break; } "
 end
+
+-- ============ 7b. 語句式 IR 降階（v2.1） ============
+-- Expr → 語句（明確暫存變數、while/switch/continue）→ C 文字。
+-- 不再使用 GNU 語句運算式 ({ ... })；純式仍內聯為 C 運算式。
+
+structure CodeR where
+  code : String
+  nxt : Nat
+  deriving Inhabited
+
+structure CodeA where
+  code : String
+  nxt : Nat
+  temps : List String
+  deriving Inhabited
+
+def tmpN (n : Nat) : String := "_t" ++ natToStr n
+
+def declTmp (x : String) : String := "V " ++ x ++ " = 0;\n"
+
+partial def joinL (sep : String) (xs : List String) : String :=
+  match xs with
+  | [] => ""
+  | [a] => a
+  | a :: b :: r => a ++ sep ++ joinL sep (b :: r)
+
+partial def listLen (xs : List String) : Nat :=
+  match xs with
+  | [] => 0
+  | _ :: r => 1 + listLen r
+
+partial def takeL (k : Nat) (xs : List String) : List String :=
+  match xs with
+  | [] => []
+  | a :: r => if natEq k 0 then [] else List.cons a (takeL (k - 1) r)
+
+partial def dropL (k : Nat) (xs : List String) : List String :=
+  match xs with
+  | [] => []
+  | _ :: r => if natEq k 0 then xs else dropL (k - 1) r
+
+-- 閉包呼叫：依 arity 選 rt_ap0..3 特化，否則退回泛用 rt_apply
+def applyCall (c : String) (as : List String) : String :=
+  match as with
+  | [] => "rt_ap0(" ++ c ++ ")"
+  | [a0] => "rt_ap1(" ++ c ++ ", " ++ a0 ++ ")"
+  | [a0, a1] => "rt_ap2(" ++ c ++ ", " ++ a0 ++ ", " ++ a1 ++ ")"
+  | [a0, a1, a2] => "rt_ap3(" ++ c ++ ", " ++ a0 ++ ", " ++ a1 ++ ", " ++ a2 ++ ")"
+  | _ => "rt_apply(" ++ c ++ ", " ++ natToStr (listLen as) ++ ", (V[]){" ++ joinL ", " as ++ "})"
+
+mutual
+-- 純式（可安全內聯為 C 運算式、無副作用、不產生語句）
+partial def isPureE (e : Expr) : Bool :=
+  match e with
+  | Expr.nat _ => true
+  | Expr.str _ => true
+  | Expr.var _ => true
+  | Expr.call _ xs => allPureEL xs
+  | Expr.bin _ a b => isPureE a && isPureE b
+  | Expr.bnot a => isPureE a
+  | Expr.ifE c t f => isPureE c && isPureE t && isPureE f
+  | Expr.mat _ _ => false
+  | Expr.letE _ _ _ => false
+  | Expr.lam _ _ => true
+  | Expr.clo _ _ caps => allPureEL caps
+  | Expr.dob _ => false
+
+partial def allPureEL (xs : EL) : Bool :=
+  match xs with
+  | EL.nil => true
+  | EL.cons h t => isPureE h && allPureEL t
+end
+
+def isSimpleE (e : Expr) : Bool :=
+  match e with
+  | Expr.var _ => true
+  | Expr.nat _ => true
+  | Expr.str _ => true
+  | _ => false
+
+-- 依引數清單（C 文字）生成直接呼叫/建構/內建；與 genCall 的派發一致
+def callTextFn (f : String) (as : List String) (p : Nat) : String :=
+  if listLen as <= p then "f_" ++ mangle f ++ "(" ++ joinL ", " as ++ ")"
+  else applyCall ("f_" ++ mangle f ++ "(" ++ joinL ", " (takeL p as) ++ ")") (dropL p as)
+
+def callTextC (ds : DL) (f : String) (as : List String) (csv : String) : String :=
+  if strEq f "Bool.true" then "rt_small(1)"
+  else if strEq f "Bool.false" then "0"
+  else if isLocalIn ds f then applyCall (cvar f) as
+  else if strEq f "IO.println" then "rt_println(" ++ csv ++ ")"
+  else if strEq f "IO.print" then "rt_print(" ++ csv ++ ")"
+  else if strEq f "IO.eprint" then "rt_eprint(" ++ csv ++ ")"
+  else if strEq f "IO.eprintln" then "rt_eprintln(" ++ csv ++ ")"
+  else if strEq f "IO.FS.readFile" then "rt_readfileV(" ++ csv ++ ")"
+  else if strEq f "toString" then "rt_natToStr(" ++ csv ++ ")"
+  else if strEq f "pure" then (match as with
+    | [a] => a
+    | _ => "0")
+  else if strEq f "Unit.unit" then "0"
+  else if strEq f "Char.toNat" || strEq f "Char.ofNat" then (match as with
+    | [a] => a
+    | _ => "0")
+  else if isBuiltin f then "rt_" ++ f ++ "(" ++ csv ++ ")"
+  else if 0 < ctorTag ds f then "c_" ++ mangle f ++ "(" ++ csv ++ ")"
+  else if 0 < fnArity ds f then
+    callTextFn f as (fnArity ds f - 1)
+  else "__undefined_" ++ mangle f
+
+def callText (ds : DL) (f : String) (as : List String) : String :=
+  callTextC ds f as (joinL ", " as)
+
+-- 二元運算文字（引數已降階為 C 文字）
+def binText (op : String) (strcmp : Bool) (a : String) (b : String) : String :=
+  if strcmp && strEq op "==" then "rt_strEq(" ++ a ++ ", " ++ b ++ ")"
+  else if strcmp && strEq op "!=" then "(!rt_strEq(" ++ a ++ ", " ++ b ++ "))"
+  else if strEq op "+" then "rt_nadd(" ++ a ++ ", " ++ b ++ ")"
+  else if strEq op "-" then "rt_nsub(" ++ a ++ ", " ++ b ++ ")"
+  else if strEq op "*" then "rt_nmul(" ++ a ++ ", " ++ b ++ ")"
+  else if strEq op "/" then "rt_ndiv(" ++ a ++ ", " ++ b ++ ")"
+  else if strEq op "%" then "rt_nmod(" ++ a ++ ", " ++ b ++ ")"
+  else if strEq op "<" then "rt_nlt(" ++ a ++ ", " ++ b ++ ")"
+  else if strEq op "<=" then "rt_nle(" ++ a ++ ", " ++ b ++ ")"
+  else if strEq op ">" then "rt_ngt(" ++ a ++ ", " ++ b ++ ")"
+  else if strEq op ">=" then "rt_nge(" ++ a ++ ", " ++ b ++ ")"
+  else if strEq op "==" then "rt_neq(" ++ a ++ ", " ++ b ++ ")"
+  else if strEq op "!=" then "(!rt_neq(" ++ a ++ ", " ++ b ++ "))"
+  else if strEq op "++" then "rt_strCat(" ++ a ++ ", " ++ b ++ ")"
+  else "(" ++ a ++ " " ++ op ++ " " ++ b ++ ")"
+
+partial def genArgL (ds : DL) (d : Nat) (xs : EL) : List String :=
+  match xs with
+  | EL.nil => []
+  | EL.cons h t => List.cons (genExpr ds d h) (genArgL ds d t)
+
+partial def bindVarsT (ds : DL) (ts : String) (vs : SL) (i : Nat) : String :=
+  match vs with
+  | SL.nil => ""
+  | SL.cons v rest =>
+    (if strEq v "_" then "" else (if isLocalIn ds v then cvar v ++ " = " else "V " ++ cvar v ++ " = ") ++ "((Node*)(" ++ ts ++ "))->f[" ++ natToStr i ++ "];\n") ++ bindVarsT ds ts rest (i + 1)
+
+partial def scrutBindT (ds : DL) (ts : String) (vs : SL) : String :=
+  match vs with
+  | SL.nil => ""
+  | SL.cons v _ => (if strEq v "_" then "" else (if isLocalIn ds v then cvar v ++ " = " else "V " ++ cvar v ++ " = ") ++ "(" ++ ts ++ ");\n")
+
+partial def assignParams (ps : SL) (ts : List String) : String :=
+  match ps with
+  | SL.nil => ""
+  | SL.cons p r =>
+    (match ts with
+    | [] => ""
+    | h :: t => cvar p ++ " = " ++ h ++ ";\n" ++ assignParams r t)
+
+mutual
+partial def hasSelfTailA (f : String) (arms : AL) : Bool :=
+  match arms with
+  | AL.nil => false
+  | AL.cons _ _ body rest => hasSelfTail f body || hasSelfTailA f rest
+
+partial def hasSelfTail (f : String) (e : Expr) : Bool :=
+  match e with
+  | Expr.call g _ => strEq g f
+  | Expr.ifE _ t f2 => hasSelfTail f t || hasSelfTail f f2
+  | Expr.mat _ arms => hasSelfTailA f arms
+  | Expr.letE _ _ b => hasSelfTail f b
+  | _ => false
+end
+
+partial def hasDefaultA (arms : AL) : Bool :=
+  match arms with
+  | AL.nil => false
+  | AL.cons cn _ _ rest => strEq cn "_" || hasDefaultA rest
+
+def dfltCode (dflt : Bool) (n : Nat) : CodeR :=
+  if dflt then CodeR.mk "" n else CodeR.mk "default: {\nreturn 0;\n}\n" n
+
+mutual
+-- 把引數全部降階為暫存（用於非純呼叫）
+partial def lowerArgs (ds : DL) (n : Nat) (xs : EL) : CodeA :=
+  match xs with
+  | EL.nil => CodeA.mk "" n []
+  | EL.cons h t =>
+    (let tv := tmpN n;
+     let c1 := lowerV ds (n + 1) h tv;
+     let c2 := lowerArgs ds c1.nxt t;
+     CodeA.mk (declTmp tv ++ c1.code ++ c2.code) c2.nxt (List.cons tv c2.temps))
+
+partial def lowerArms (ds : DL) (n : Nat) (ts : String) (arms : AL) (dst : String) : CodeR :=
+  match arms with
+  | AL.nil => CodeR.mk "" n
+  | AL.cons cn vs body rest =>
+    (let c1 := lowerV (addLocals vs ds) n body dst;
+     let b := if strEq cn "_" then ("default: {\n" ++ scrutBindT ds ts vs ++ c1.code ++ "}\n")
+              else ("case " ++ caseTag ds cn ++ ": {\n" ++ bindVarsT ds ts vs 0 ++ c1.code ++ "break;\n}\n")
+     let c2 := lowerArms ds c1.nxt ts rest dst;
+     CodeR.mk (b ++ c2.code) c2.nxt)
+
+-- 值模式：讓 dst 持有 e 的值（dst 必須已宣告）
+partial def lowerV (ds : DL) (n : Nat) (e : Expr) (dst : String) : CodeR :=
+  if isPureE e then CodeR.mk (dst ++ " = " ++ genExpr ds 0 e ++ ";\n") n
+  else
+    (match e with
+    | Expr.ifE c t f =>
+      (if isPureE c then
+         (let c2 := lowerV ds n t dst;
+          let c3 := lowerV ds c2.nxt f dst;
+          CodeR.mk ("if (rt_truthy(" ++ genExpr ds 0 c ++ ")) {\n" ++ c2.code ++ "} else {\n" ++ c3.code ++ "}\n") c3.nxt)
+       else
+         (let tc := tmpN n;
+          let c1 := lowerV ds (n + 1) c tc;
+          let c2 := lowerV ds c1.nxt t dst;
+          let c3 := lowerV ds c2.nxt f dst;
+          CodeR.mk (declTmp tc ++ c1.code ++ "if (rt_truthy(" ++ tc ++ ")) {\n" ++ c2.code ++ "} else {\n" ++ c3.code ++ "}\n") c3.nxt))
+    | Expr.mat s arms =>
+      (if isSimpleE s then
+         (let sv := genExpr ds 0 s;
+          let c2 := lowerArms ds n sv arms dst;
+          CodeR.mk ("switch (((Node*)(" ++ sv ++ "))->tag) {\n" ++ c2.code ++ "}\n") c2.nxt)
+       else
+         (let ts := tmpN n;
+          let c1 := lowerV ds (n + 1) s ts;
+          let c2 := lowerArms ds c1.nxt ts arms dst;
+          CodeR.mk (declTmp ts ++ c1.code ++ "switch (((Node*)(" ++ ts ++ "))->tag) {\n" ++ c2.code ++ "}\n") c2.nxt))
+    | Expr.letE x v b =>
+      (let ds2 := addLocals (SL.cons x SL.nil) ds;
+       (if isPureE v then
+          (let vv := genExpr ds 0 v;
+           let c2 := lowerV ds2 n b dst;
+           (if isLocalIn ds x then
+              CodeR.mk (cvar x ++ " = " ++ vv ++ ";\n" ++ c2.code) c2.nxt
+            else
+              CodeR.mk ("{\nV " ++ cvar x ++ " = " ++ vv ++ ";\n" ++ c2.code ++ "}\n") c2.nxt))
+        else
+          (let t := tmpN n;
+           let c1 := lowerV ds (n + 1) v t;
+           let c2 := lowerV ds2 c1.nxt b dst;
+           (if isLocalIn ds x then
+              CodeR.mk (declTmp t ++ c1.code ++ cvar x ++ " = " ++ t ++ ";\n" ++ c2.code) c2.nxt
+            else
+              CodeR.mk (declTmp t ++ c1.code ++ "{\n" ++ declTmp (cvar x) ++ cvar x ++ " = " ++ t ++ ";\n" ++ c2.code ++ "}\n") c2.nxt))))
+    | Expr.bin op a b =>
+      (let pa := isPureE a;
+       let ta := if pa then genExpr ds 0 a else tmpN n;
+       let c1 := if pa then CodeR.mk "" n else lowerV ds (n + 1) a ta;
+       let m1 := c1.nxt;
+       let pb := isPureE b;
+       let tb := if pb then genExpr ds 0 b else tmpN m1;
+       let c2 := if pb then CodeR.mk "" m1 else lowerV ds (m1 + 1) b tb;
+       let da := if pa then "" else declTmp ta;
+       let db := if pb then "" else declTmp tb;
+       (if strEq op "&&" then
+          CodeR.mk (da ++ c1.code ++ db ++ c2.code ++ dst ++ " = (rt_truthy(" ++ ta ++ ") ? rt_b(" ++ tb ++ ") : 0);\n") c2.nxt
+        else if strEq op "||" then
+          CodeR.mk (da ++ c1.code ++ db ++ c2.code ++ dst ++ " = (rt_truthy(" ++ ta ++ ") ? rt_small(1) : rt_b(" ++ tb ++ "));\n") c2.nxt
+        else
+          CodeR.mk (da ++ c1.code ++ db ++ c2.code ++ dst ++ " = " ++ binText op ((strEq op "==" || strEq op "!=") && (isStrE a || isStrE b)) ta tb ++ ";\n") c2.nxt))
+    | Expr.bnot a =>
+      (if isPureE a then
+         CodeR.mk (dst ++ " = rt_not(" ++ genExpr ds 0 a ++ ");\n") n
+       else
+         (let ta := tmpN n;
+          let c1 := lowerV ds (n + 1) a ta;
+          CodeR.mk (declTmp ta ++ c1.code ++ dst ++ " = rt_not(" ++ ta ++ ");\n") c1.nxt))
+    | Expr.clo nm np caps =>
+      (let ca := lowerArgs ds n caps;
+       let arr := if natEq (listLen ca.temps) 0 then "(V[]){0}" else "(V[]){" ++ joinL ", " ca.temps ++ ", 0}";
+       CodeR.mk (ca.code ++ dst ++ " = rt_clo((void*)clo_" ++ mangle nm ++ ", " ++ natToStr np ++ ", " ++ natToStr (listLen ca.temps) ++ ", " ++ arr ++ ");\n") ca.nxt)
+    | Expr.call f xs =>
+      (if isLocalIn ds f && !(elNil xs) then
+         (let ca := lowerArgs ds n xs;
+          CodeR.mk (ca.code ++ dst ++ " = " ++ applyCall (cvar f) ca.temps ++ ";\n") ca.nxt)
+       else
+         (let ca := lowerArgs ds n xs;
+          CodeR.mk (ca.code ++ dst ++ " = " ++ callText ds f ca.temps ++ ";\n") ca.nxt))
+    | _ => CodeR.mk (dst ++ " = 0;\n") n)
+
+partial def lowerTArms (ds : DL) (n : Nat) (ts : String) (arms : AL) (dflt : Bool) (fname : String) (ps : SL) : CodeR :=
+  match arms with
+  | AL.nil => dfltCode dflt n
+  | AL.cons cn vs body rest =>
+    (let c1 := lowerT (addLocals vs ds) n body fname ps;
+     let b := if strEq cn "_" then ("default: {\n" ++ scrutBindT ds ts vs ++ c1.code ++ "}\n")
+              else ("case " ++ caseTag ds cn ++ ": {\n" ++ bindVarsT ds ts vs 0 ++ c1.code ++ "}\n")
+     let c2 := lowerTArms ds c1.nxt ts rest dflt fname ps;
+     CodeR.mk (b ++ c2.code) c2.nxt)
+
+-- 尾模式：產生以 continue（自尾呼叫）或 return 結尾的語句
+partial def lowerT (ds : DL) (n : Nat) (e : Expr) (fname : String) (ps : SL) : CodeR :=
+  match e with
+  | Expr.call g xs => (if strEq g fname && !(isLocalIn ds fname) && natEq (elLen xs) (slLen ps) then
+      (let ca := lowerArgs ds n xs;
+       CodeR.mk (ca.code ++ assignParams ps ca.temps ++ "continue;\n") ca.nxt)
+    else
+      (let t := tmpN n;
+       let c1 := lowerV ds (n + 1) e t;
+       CodeR.mk (declTmp t ++ c1.code ++ "return " ++ t ++ ";\n") c1.nxt))
+  | Expr.ifE c t f =>
+    (let tc := tmpN n;
+     let c1 := lowerV ds (n + 1) c tc;
+     let c2 := lowerT ds c1.nxt t fname ps;
+     let c3 := lowerT ds c2.nxt f fname ps;
+     CodeR.mk (declTmp tc ++ c1.code ++ "if (rt_truthy(" ++ tc ++ ")) {\n" ++ c2.code ++ "} else {\n" ++ c3.code ++ "}\n") c3.nxt)
+  | Expr.mat s arms =>
+    (let ts := tmpN n;
+     let c1 := lowerV ds (n + 1) s ts;
+     let c2 := lowerTArms ds c1.nxt ts arms (hasDefaultA arms) fname ps;
+     CodeR.mk (declTmp ts ++ c1.code ++ "switch (((Node*)(" ++ ts ++ "))->tag) {\n" ++ c2.code ++ "}\n") c2.nxt)
+  | Expr.letE x v b =>
+    (let t := tmpN n;
+     let c1 := lowerV ds (n + 1) v t;
+     let ds2 := addLocals (SL.cons x SL.nil) ds;
+     let c2 := lowerT ds2 c1.nxt b fname ps;
+     (if isLocalIn ds x then
+        CodeR.mk (declTmp t ++ c1.code ++ cvar x ++ " = " ++ t ++ ";\n" ++ c2.code) c2.nxt
+      else
+        CodeR.mk (declTmp t ++ c1.code ++ "{\n" ++ declTmp (cvar x) ++ cvar x ++ " = " ++ t ++ ";\n" ++ c2.code ++ "}\n") c2.nxt))
+  | _ =>
+    (let t := tmpN n;
+     let c1 := lowerV ds (n + 1) e t;
+     CodeR.mk (declTmp t ++ c1.code ++ "return " ++ t ++ ";\n") c1.nxt)
+end
+
+-- 函式主體：尾迴圈或直線語句
+def genFnBody (ds : DL) (fname : String) (ps : SL) (body : Expr) : String :=
+  let ct := lowerT ds 0 body fname ps;
+  let cv := lowerV ds 0 body "_r";
+  if hasSelfTail fname body then
+    "V _r = 0;\nwhile (1) {\n" ++ ct.code ++ "}\nreturn _r;\n"
+  else
+    "V _r = 0;\n" ++ cv.code ++ "return _r;\n"
 
 -- ============ 8. 代码生成：声明 ============
 
@@ -3099,8 +3437,8 @@ partial def genProtosAll (ds : DL) : String := strConcat (genProtosL ds)
 
 def genFnD (ds : DL) (d : Decl) : String :=
   match d with
-  | Decl.funcD n ps _ _ body => "V f_" ++ mangle n ++ "(" ++ paramsDecl ps ++ ") { return " ++ genExpr (addLocals ps ds) 0 body ++ "; }\n"
-  | Decl.lamD nm caps ps body => "V f_" ++ mangle nm ++ "(" ++ paramsDecl (slAppend caps ps) ++ ") { return " ++ genExpr (addLocals (slAppend caps ps) ds) 0 body ++ "; }\nstatic V clo_" ++ mangle nm ++ "(V self, V *a) { return f_" ++ mangle nm ++ "(" ++ cloArgsFrom 0 (slLen caps) (slLen ps) ++ "); }\n"
+  | Decl.funcD n ps _ _ body => "V f_" ++ mangle n ++ "(" ++ paramsDecl ps ++ ") {\n" ++ genFnBody (addLocals ps ds) n ps body ++ "}\n"
+  | Decl.lamD nm caps ps body => "V f_" ++ mangle nm ++ "(" ++ paramsDecl (slAppend caps ps) ++ ") {\n" ++ genFnBody (addLocals (slAppend caps ps) ds) nm (slAppend caps ps) body ++ "}\nstatic V clo_" ++ mangle nm ++ "(V self, V *a) { return f_" ++ mangle nm ++ "(" ++ cloArgsFrom 0 (slLen caps) (slLen ps) ++ "); }\n"
   | Decl.errD => "#error syntax error\n"
   | _ => ""
 
@@ -3130,7 +3468,7 @@ def genDriver (ds : DL) : String :=
 def prelude : String := "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <stdint.h>\ntypedef intptr_t V;\ntypedef struct { long n; const char *p; } Str;\ntypedef struct { long tag; V f[]; } Node;\ntypedef struct { long n; unsigned int d[]; } Big;\n" ++
 "static void *rt_alloc(size_t n);\nstatic Str *rt_s(V v) { return (Str *)v; }\nstatic V rt_mk(const char *p, long n) { Str *s = rt_alloc(sizeof(Str)); char *q = rt_alloc(n + 1); memcpy(q, p, n); q[n] = 0; s->n = n; s->p = q; return (V)s; }\nstatic V rt_node(long tag, long n, V *f) { Node *x = rt_alloc(sizeof(Node) + n * sizeof(V)); long i; x->tag = tag; for (i = 0; i < n; i++) x->f[i] = f[i]; return (V)x; }\nstatic int rt_isS(V v) { return (v & 1) != 0 || v == 0; }\nstatic long long rt_getS(V v) { return v == 0 ? 0 : ((long long)v) >> 1; }\nstatic V rt_small(long long v) { return v == 0 ? 0 : (V)((((unsigned long long)v) << 1) | 1); }\n#define RT_SMAX 4611686018427387903LL\nstatic char *rt_ap = 0; static size_t rt_cap = 0, rt_pos = 0; static unsigned long long rt_total = 0, rt_chunks = 0;\nstatic void *rt_alloc(size_t n) { n = (n + 15) & ~(size_t)15; if (rt_pos + n > rt_cap) { rt_cap = 1; while (rt_cap < n + 64) rt_cap <<= 1; if (rt_cap < 4194304) rt_cap = 4194304; rt_ap = (char*)malloc(rt_cap); rt_pos = 0; rt_chunks++; } void *p = rt_ap + rt_pos; rt_pos += n; rt_total += n; return p; }\nstatic void rt_memstat(void) { fprintf(stderr, \"[lean0-mem] total=%llu chunks=%llu\", rt_total, rt_chunks); fputc(10, stderr); }\nstatic Big *rt_bigN(long n) { Big *b = (Big*)rt_alloc(sizeof(Big) + (n > 0 ? n : 1) * sizeof(unsigned int)); b->n = n > 0 ? n : 1; { long i; for (i = 0; i < b->n; i++) b->d[i] = 0; } return b; }\nstatic Big *rt_trimB(Big *b) { while (b->n > 1 && b->d[b->n - 1] == 0) b->n--; return b; }\nstatic V rt_fromBig(Big *b) { rt_trimB(b); if (b->n == 0 || (b->n == 1 && b->d[0] == 0)) return 0; if (b->n == 1) return rt_small((long long)b->d[0]); if (b->n == 2 && b->d[1] < 1073741824u) { long long v = (long long)b->d[0] + ((long long)b->d[1] << 30); if (v <= RT_SMAX) return rt_small(v); } return (V)b; }\nstatic Big *rt_toBig(V v) { if (rt_isS(v)) { long long x = rt_getS(v); Big *b = rt_bigN(3); b->d[0] = (unsigned int)(x & 0x3FFFFFFF); b->d[1] = (unsigned int)(((unsigned long long)x >> 30) & 0x3FFFFFFF); b->d[2] = (unsigned int)((unsigned long long)x >> 60); return rt_trimB(b); } return (Big*)v; }\nstatic V rt_fromLL(long long v) { if (v <= RT_SMAX) return rt_small(v); Big *b = rt_bigN(3); unsigned long long u = (unsigned long long)v; b->d[0] = (unsigned int)(u & 0x3FFFFFFF); b->d[1] = (unsigned int)((u >> 30) & 0x3FFFFFFF); b->d[2] = (unsigned int)(u >> 60); return rt_fromBig(b); }\nstatic int rt_bigcmp(Big *a, Big *b) { if (a->n != b->n) return a->n < b->n ? -1 : 1; long i; for (i = a->n - 1; i >= 0; i--) if (a->d[i] != b->d[i]) return a->d[i] < b->d[i] ? -1 : 1; return 0; }\nstatic int rt_cmpV(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); return x < y ? -1 : (x > y ? 1 : 0); } return rt_bigcmp(rt_toBig(a), rt_toBig(b)); }\nstatic V rt_bigadd(Big *a, Big *b) { long n = (a->n > b->n ? a->n : b->n) + 1; Big *r = rt_bigN(n); unsigned int c = 0; long i; for (i = 0; i < n; i++) { unsigned int t = c; if (i < a->n) t += a->d[i]; if (i < b->n) t += b->d[i]; r->d[i] = t & 0x3FFFFFFFu; c = t >> 30; } return rt_fromBig(r); }\nstatic Big *rt_bigsubB(Big *a, Big *b) { Big *r = rt_bigN(a->n); long i; unsigned int br = 0; for (i = 0; i < a->n; i++) { long long t = (long long)a->d[i] - br - (i < b->n ? (long long)b->d[i] : 0); if (t < 0) { t += 1073741824LL; br = 1; } else br = 0; r->d[i] = (unsigned int)t; } return rt_trimB(r); }\nstatic V rt_bigmul(Big *a, Big *b) { long n = a->n + b->n; Big *r = rt_bigN(n); long i, j; for (i = 0; i < n; i++) r->d[i] = 0; for (i = 0; i < a->n; i++) { unsigned long long c = 0; for (j = 0; j < b->n; j++) { unsigned long long t = (unsigned long long)a->d[i] * b->d[j] + r->d[i + j] + c; r->d[i + j] = (unsigned int)(t & 0x3FFFFFFFull); c = t >> 30; } long k = i + b->n; while (c && k < n) { unsigned long long t = r->d[k] + c; r->d[k] = (unsigned int)(t & 0x3FFFFFFFull); c = t >> 30; k++; } } return rt_fromBig(r); }\nstatic Big *rt_shl1(Big *b, unsigned int bit) { Big *r = rt_bigN(b->n + 1); long i; unsigned int c = bit; for (i = 0; i < b->n; i++) { unsigned int nv = ((b->d[i] << 1) | c) & 0x3FFFFFFFu; c = (b->d[i] >> 29) & 1u; r->d[i] = nv; } r->d[b->n] = c; return rt_trimB(r); }\nstatic unsigned int rt_bit(Big *b, long i) { if (i < 0 || i >= b->n * 30) return 0; return (b->d[i / 30] >> (i % 30)) & 1u; }\nstatic void rt_divmod(Big *a, Big *b, Big **qo, Big **ro) { Big *q = rt_bigN(a->n); Big *r = rt_bigN(1); long bit; for (bit = a->n * 30 - 1; bit >= 0; bit--) { r = rt_shl1(r, rt_bit(a, bit)); if (rt_bigcmp(r, b) >= 0) { r = rt_bigsubB(r, b); q->d[bit / 30] |= (1u << (bit % 30)); } } *qo = rt_trimB(q); *ro = rt_trimB(r); }\nstatic V rt_nadd(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); unsigned long long r = (unsigned long long)x + (unsigned long long)y; if (r <= (unsigned long long)RT_SMAX) return rt_small((long long)r); } return rt_bigadd(rt_toBig(a), rt_toBig(b)); }\nstatic V rt_nsub(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); return x >= y ? rt_small(x - y) : 0; } int c = rt_cmpV(a, b); if (c <= 0) return 0; return rt_fromBig(rt_bigsubB(rt_toBig(a), rt_toBig(b))); }\nstatic V rt_nmul(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long x = rt_getS(a), y = rt_getS(b); if (x == 0 || y == 0) return 0; unsigned long long r = (unsigned long long)x * (unsigned long long)y; if (r <= (unsigned long long)RT_SMAX) return rt_small((long long)r); } return rt_bigmul(rt_toBig(a), rt_toBig(b)); }\nstatic V rt_ndiv(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long y = rt_getS(b); if (y == 0) return 0; return rt_small(rt_getS(a) / y); } Big *qa, *ra; rt_divmod(rt_toBig(a), rt_toBig(b), &qa, &ra); return rt_fromBig(qa); }\nstatic V rt_nmod(V a, V b) { if (rt_isS(a) && rt_isS(b)) { long long y = rt_getS(b); if (y == 0) return 0; return rt_small(rt_getS(a) % y); } Big *qa, *ra; rt_divmod(rt_toBig(a), rt_toBig(b), &qa, &ra); return rt_fromBig(ra); }\nstatic V rt_nlt(V a, V b) { return rt_cmpV(a, b) < 0 ? rt_small(1) : 0; }\nstatic V rt_nle(V a, V b) { return rt_cmpV(a, b) <= 0 ? rt_small(1) : 0; }\nstatic V rt_ngt(V a, V b) { return rt_cmpV(a, b) > 0 ? rt_small(1) : 0; }\nstatic V rt_nge(V a, V b) { return rt_cmpV(a, b) >= 0 ? rt_small(1) : 0; }\nstatic V rt_neq(V a, V b) { return rt_cmpV(a, b) == 0 ? rt_small(1) : 0; }\n" ++
 "static V rt_natEq(V a, V b) { return rt_neq(a, b); }\nstatic int rt_truthy(V v) { return v != 0; }\n" ++
-"static V rt_not(V v) { return v ? 0 : rt_small(1); }\nstatic V rt_b(V v) { return v ? rt_small(1) : 0; }\nstatic V rt_bigFromStr(const char *s) { long len = strlen(s); V acc = 0; long i; for (i = 0; i < len; i++) acc = rt_nadd(rt_nmul(acc, rt_small(10)), rt_small(s[i] - '0')); return acc; }\nstatic V rt_natToStr(V v) { if (rt_isS(v)) { char buf[32]; snprintf(buf, sizeof buf, \"%lld\", rt_getS(v)); return rt_mk(buf, strlen(buf)); } Big *b = (Big*)v; if (b->n == 0 || (b->n == 1 && b->d[0] == 0)) return rt_mk(\"0\", 1); unsigned int *t = (unsigned int*)malloc(b->n * sizeof(unsigned int)); long n = b->n, i, j; for (i = 0; i < n; i++) t[i] = b->d[i]; char *out = (char*)malloc(n * 10 + 4); long pos = 0; while (n > 0) { unsigned long long rem = 0; for (j = n - 1; j >= 0; j--) { unsigned long long cur = (rem << 30) | t[j]; t[j] = (unsigned int)(cur / 1000000000ull); rem = cur % 1000000000ull; } while (n > 0 && t[n - 1] == 0) n--; char tmp[16]; int L = snprintf(tmp, sizeof tmp, n > 0 ? \"%09llu\" : \"%llu\", rem); for (j = L - 1; j >= 0; j--) out[pos++] = tmp[j]; } long lo = 0, hi = pos - 1; while (lo < hi) { char c = out[lo]; out[lo] = out[hi]; out[hi] = c; lo++; hi--; } V r = rt_mk(out, pos); free(t); free(out); return r; }\nstatic V rt_strLen(V s) { return rt_small(rt_s(s)->n); }\nstatic V rt_strByte(V s, V i) { long long k = rt_getS(i); return k < rt_s(s)->n ? rt_small((unsigned char)rt_s(s)->p[k]) : 0; }\nstatic V rt_strSub(V s, V i, V j) { long n = rt_s(s)->n; long long ii = rt_getS(i), jj = rt_getS(j); if (jj > n) jj = n; if (ii >= jj) return rt_mk(\"\", 0); return rt_mk(rt_s(s)->p + ii, jj - ii); }\nstatic V rt_strCat(V a, V b) { long na = rt_s(a)->n, nb = rt_s(b)->n; if (na == 0) return b; if (nb == 0) return a; char *q = rt_alloc(na + nb + 1); Str *s = rt_alloc(sizeof(Str)); memcpy(q, rt_s(a)->p, na); memcpy(q + na, rt_s(b)->p, nb); q[na + nb] = 0; s->n = na + nb; s->p = q; return (V)s; }\nstatic V rt_strConcat(V xs) { long total = 0; V p = xs; while (((Node*)p)->tag != 0) { total += rt_s(((Node*)p)->f[0])->n; p = ((Node*)p)->f[1]; } Str *r = rt_alloc(sizeof(Str)); char *q = rt_alloc(total + 1); long pos = 0; p = xs; while (((Node*)p)->tag != 0) { V s = ((Node*)p)->f[0]; long n = rt_s(s)->n; memcpy(q + pos, rt_s(s)->p, n); pos += n; p = ((Node*)p)->f[1]; } q[total] = 0; r->n = total; r->p = q; return (V)r; }\nstatic V rt_strEq(V a, V b) { return rt_s(a)->n == rt_s(b)->n && memcmp(rt_s(a)->p, rt_s(b)->p, rt_s(a)->n) == 0 ? rt_small(1) : 0; }\nstatic V rt_readfile(const char *path) { FILE *f = fopen(path, \"rb\"); long n; char *q; if (!f) { fprintf(stderr, \"cannot open %s\\\n\", path); exit(1); } fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET); q = rt_alloc(n + 1); fread(q, 1, n, f); fclose(f); return rt_mk(q, n); }\nstatic V rt_clo(void *fp, V np, V nc, V *caps) { V f[64]; long i; f[0] = (V)fp; f[1] = np; for (i = 0; i < nc; i++) f[2 + i] = caps[i]; return rt_node(1000000007L, 2 + nc, f); } static V rt_apply(V c, V n, V *a) { Node *x = (Node *)c; if (n != x->f[1]) exit(1); return ((V (*)(V, V *))(void *)x->f[0])(c, a); }\nstatic V rt_println(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stdout); fputc(10, stdout); return 0; }\nstatic V rt_eprint(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stderr); return 0; }\nstatic V rt_eprintln(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stderr); fputc(10, stderr); return 0; }\nstatic V rt_readfileV(V path) { return rt_readfile(rt_s(path)->p); }\nstatic V rt_print(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stdout); return 0; }\nstatic V rt_byteStr(V b) { char c = (char)rt_getS(b); return rt_mk(&c, 1); }\nstatic V rt_utf8Str(V n) { long long x = rt_getS(n); char q[4]; long k = 0; if (x < 0x80) q[k++] = (char)x; else if (x < 0x800) { q[k++] = (char)(0xC0 | (x >> 6)); q[k++] = (char)(0x80 | (x & 0x3F)); } else if (x < 0x10000) { q[k++] = (char)(0xE0 | (x >> 12)); q[k++] = (char)(0x80 | ((x >> 6) & 0x3F)); q[k++] = (char)(0x80 | (x & 0x3F)); } else { q[k++] = (char)(0xF0 | (x >> 18)); q[k++] = (char)(0x80 | ((x >> 12) & 0x3F)); q[k++] = (char)(0x80 | ((x >> 6) & 0x3F)); q[k++] = (char)(0x80 | (x & 0x3F)); } return rt_mk(q, k); }"
+"static V rt_not(V v) { return v ? 0 : rt_small(1); }\nstatic V rt_b(V v) { return v ? rt_small(1) : 0; }\nstatic V rt_bigFromStr(const char *s) { long len = strlen(s); V acc = 0; long i; for (i = 0; i < len; i++) acc = rt_nadd(rt_nmul(acc, rt_small(10)), rt_small(s[i] - '0')); return acc; }\nstatic V rt_natToStr(V v) { if (rt_isS(v)) { char buf[32]; snprintf(buf, sizeof buf, \"%lld\", rt_getS(v)); return rt_mk(buf, strlen(buf)); } Big *b = (Big*)v; if (b->n == 0 || (b->n == 1 && b->d[0] == 0)) return rt_mk(\"0\", 1); unsigned int *t = (unsigned int*)malloc(b->n * sizeof(unsigned int)); long n = b->n, i, j; for (i = 0; i < n; i++) t[i] = b->d[i]; char *out = (char*)malloc(n * 10 + 4); long pos = 0; while (n > 0) { unsigned long long rem = 0; for (j = n - 1; j >= 0; j--) { unsigned long long cur = (rem << 30) | t[j]; t[j] = (unsigned int)(cur / 1000000000ull); rem = cur % 1000000000ull; } while (n > 0 && t[n - 1] == 0) n--; char tmp[16]; int L = snprintf(tmp, sizeof tmp, n > 0 ? \"%09llu\" : \"%llu\", rem); for (j = L - 1; j >= 0; j--) out[pos++] = tmp[j]; } long lo = 0, hi = pos - 1; while (lo < hi) { char c = out[lo]; out[lo] = out[hi]; out[hi] = c; lo++; hi--; } V r = rt_mk(out, pos); free(t); free(out); return r; }\nstatic V rt_strLen(V s) { return rt_small(rt_s(s)->n); }\nstatic V rt_strByte(V s, V i) { long long k = rt_getS(i); return k < rt_s(s)->n ? rt_small((unsigned char)rt_s(s)->p[k]) : 0; }\nstatic V rt_strSub(V s, V i, V j) { long n = rt_s(s)->n; long long ii = rt_getS(i), jj = rt_getS(j); if (jj > n) jj = n; if (ii >= jj) return rt_mk(\"\", 0); return rt_mk(rt_s(s)->p + ii, jj - ii); }\nstatic V rt_strCat(V a, V b) { long na = rt_s(a)->n, nb = rt_s(b)->n; if (na == 0) return b; if (nb == 0) return a; char *q = rt_alloc(na + nb + 1); Str *s = rt_alloc(sizeof(Str)); memcpy(q, rt_s(a)->p, na); memcpy(q + na, rt_s(b)->p, nb); q[na + nb] = 0; s->n = na + nb; s->p = q; return (V)s; }\nstatic V rt_strConcat(V xs) { long total = 0; V p = xs; while (((Node*)p)->tag != 0) { total += rt_s(((Node*)p)->f[0])->n; p = ((Node*)p)->f[1]; } Str *r = rt_alloc(sizeof(Str)); char *q = rt_alloc(total + 1); long pos = 0; p = xs; while (((Node*)p)->tag != 0) { V s = ((Node*)p)->f[0]; long n = rt_s(s)->n; memcpy(q + pos, rt_s(s)->p, n); pos += n; p = ((Node*)p)->f[1]; } q[total] = 0; r->n = total; r->p = q; return (V)r; }\nstatic V rt_strEq(V a, V b) { return rt_s(a)->n == rt_s(b)->n && memcmp(rt_s(a)->p, rt_s(b)->p, rt_s(a)->n) == 0 ? rt_small(1) : 0; }\nstatic V rt_readfile(const char *path) { FILE *f = fopen(path, \"rb\"); long n; char *q; if (!f) { fprintf(stderr, \"cannot open %s\\\n\", path); exit(1); } fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET); q = rt_alloc(n + 1); fread(q, 1, n, f); fclose(f); return rt_mk(q, n); }\nstatic V rt_clo(void *fp, V np, V nc, V *caps) { V f[64]; long i; f[0] = (V)fp; f[1] = np; for (i = 0; i < nc; i++) f[2 + i] = caps[i]; return rt_node(1000000007L, 2 + nc, f); } static V rt_apply(V c, V n, V *a) { Node *x = (Node *)c; if (n != x->f[1]) exit(1); return ((V (*)(V, V *))(void *)x->f[0])(c, a); } static V rt_ap0(V c) { Node *x = (Node *)c; return ((V (*)(V, V *))(void *)x->f[0])(c, 0); } static V rt_ap1(V c, V a0) { Node *x = (Node *)c; V a[1]; a[0] = a0; return ((V (*)(V, V *))(void *)x->f[0])(c, a); } static V rt_ap2(V c, V a0, V a1) { Node *x = (Node *)c; V a[2]; a[0] = a0; a[1] = a1; return ((V (*)(V, V *))(void *)x->f[0])(c, a); } static V rt_ap3(V c, V a0, V a1, V a2) { Node *x = (Node *)c; V a[3]; a[0] = a0; a[1] = a1; a[2] = a2; return ((V (*)(V, V *))(void *)x->f[0])(c, a); }\nstatic V rt_println(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stdout); fputc(10, stdout); return 0; }\nstatic V rt_eprint(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stderr); return 0; }\nstatic V rt_eprintln(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stderr); fputc(10, stderr); return 0; }\nstatic V rt_readfileV(V path) { return rt_readfile(rt_s(path)->p); }\nstatic V rt_print(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stdout); return 0; }\nstatic V rt_byteStr(V b) { char c = (char)rt_getS(b); return rt_mk(&c, 1); }\nstatic V rt_utf8Str(V n) { long long x = rt_getS(n); char q[4]; long k = 0; if (x < 0x80) q[k++] = (char)x; else if (x < 0x800) { q[k++] = (char)(0xC0 | (x >> 6)); q[k++] = (char)(0x80 | (x & 0x3F)); } else if (x < 0x10000) { q[k++] = (char)(0xE0 | (x >> 12)); q[k++] = (char)(0x80 | ((x >> 6) & 0x3F)); q[k++] = (char)(0x80 | (x & 0x3F)); } else { q[k++] = (char)(0xF0 | (x >> 18)); q[k++] = (char)(0x80 | ((x >> 12) & 0x3F)); q[k++] = (char)(0x80 | ((x >> 6) & 0x3F)); q[k++] = (char)(0x80 | (x & 0x3F)); } return rt_mk(q, k); }"
 
 def genProgram (ds : DL) : String :=
   prelude ++ genCtorsAll ds ++ genProtosAll ds ++ genFnsAll ds ++ genDriver ds
@@ -3746,7 +4084,7 @@ def usageMsg : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v2.0"
+    IO.println "lean0 v2.1"
     return 0
   if args.contains "--help" then
     IO.println usageMsg

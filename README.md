@@ -304,6 +304,7 @@ cmp stage2.c stage3.c
 - 部分应用不支持；全局函数不能当值传递（须包 lambda）。
 - arena 不逐个回收，短命暂存直到程式结束才释放，长跑回圈仍会成长（v1.5 已知取舍，RC 延后）。
 - 解释执行 lean0 需要解释器有足够的栈；大文件的词法分析依赖尾递归优化。
+- 编译管线（v2.1）：纯式内联、非纯式降为语句（`while`/`switch`/`continue`），自尾递回转循环，闭包调用按 arity 走 `rt_ap0..3`；`doc/lang.md` §8。
 - 分档编译（v2.0）：跨模块顶层重名仍不允许（`lake0` 建置期拒绝）；
   跨模块 typeclass/字典不支援（链接期未定义符号，loud failure）。
 - 版本冻结：v1.9 仅收 bug 修复；v2.0 起走 `doc/roadmap2.x.md`；语法覆盖矩阵见 `doc/lang.md` §6。

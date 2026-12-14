@@ -45,7 +45,7 @@ namespace/open 名稱解析、行號診斷、lake0 v0.2（path 依賴、增量�
 | 版本 | 代號 | 主題 | 關鍵交付 | 粗估 |
 |---|---|---|---|---|
 | lean0 v2.0 ✅ | Modules III | 分檔編譯 | 每模組獨立 C + 文字介面 `.i0`；compileP fallback 修復；lake0 分檔建置 | L |
-| lean0 v2.1 | IR | Typed IR 與降階 | 自尾遞迴→迴圈；match 跳躍表；`rt_apply` 特化 | L |
+| lean0 v2.1 ✅ | IR | Typed IR 與降階 | 語句式 IR；自尾遞迴→迴圈；`rt_ap0..3` 特化；無 GNU 語句運算式 | L |
 | lean0 v2.2 | Runtime III | 引用計數 | 長跑 RSS 有界；arena 保留為退路 | L |
 | lean0 v2.3 | Data & FFI | Array/UInt*/Float 與 `@[extern]` | 繫結 C 函式；語料與真 Lean 一致 | M |
 | lake0 v0.3 | Packages | git 依賴、manifest、介面重用 | 依賴鎖定；分檔增量建置 | M |
@@ -95,7 +95,22 @@ compileP 以矩陣展開修復 structure scrutinee 混用 pattern 的 fallback
 - 風險：跨模組原型與符號遮蔽；以「先全量重編、只快取介面」控制增量
   複雜度。
 
-### v2.1 — Typed IR 與降階（IR）
+### v2.1 — Typed IR 與降階（IR）【已完成】
+
+**實際交付**：新增 §7b 語句式 IR（`CodeR`/`CodeA`，明確暫存編號
+`_t<n>` 由呼叫鏈線性配置）→ 純式仍內聯、非純式降為語句（`while (1)`、
+`switch`、`continue`），不再產生 GNU 語句運算式 `({ ... })`；自尾遞迴
+（`hasSelfTail`/`hasSelfTailA`）降為 `while` 迴圈＋參數重綁定
+（`assignParams`），互遞迴未處理；`match` 沿用 `switch`（同一
+scrutinee 已天然跳躍表），新增 `hasDefaultA` 避免重複 `default:`；
+closure 呼叫按 arity 特化 `rt_ap0..3`（≥4 退回 `rt_apply`）。
+語意細節：`let` 若名字已在作用域內則降為**賦值**（支援 `do` 區塊的
+可變變數與 `x := e` 語句），否則以 `{ V v_x = ...; }` 區域宣告；pattern
+綁定同名參數（`for` 迴圈頭）同樣改為賦值，修復迴圈狀態不更新的死迴圈。
+結果：41 個黃金檔＋19 個負面測試全綠、自舉不動點成立。效能**未達標**：
+stage2 編譯 lean0 0.91s（目標 ≤0.6s）、解釋執行編譯 lean0 24.6s（較
+v2.0 約 18.4s 退化），C 輸出 +13%（IR 展開的暫存與語句），列為 v2.2
+前的待優化項（純式內聯、暫存縮減已做一輪，仍不足）。
 
 **目標**：C 生成改經中間表示，最佳化有了著力點。
 
