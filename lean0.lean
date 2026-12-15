@@ -11896,6 +11896,15 @@ structure QD where
   dty : QE
   deriving Inhabited
 
+-- 延後的 coercion：?pm 是對區域變數抽象過的 metavariable（Lean 的 delayed assignment）
+structure QPC where
+  pm : Nat
+  pe : QE
+  pet : QE
+  pxt : QE
+  pctx : List QD
+  deriving Inhabited
+
 structure QS where
   env : QEnv
   mty : List (Nat × QE)
@@ -11909,6 +11918,8 @@ structure QS where
   stk : Bool
   fuel : Nat
   trans : Nat
+  pco : List QPC
+  pprf : Bool
   deriving Inhabited
 
 partial def qAsgLook (xs : List (Nat × QE)) (i : Nat) : Option QE :=
@@ -11974,7 +11985,12 @@ partial def qeIM (s : QS) (e : QE) : QE :=
     | none => e)
   | QE.sort l => QE.sort (qlSimp (qlIM s l))
   | QE.cn n ls => QE.cn n (qlsOf ((qlsL ls).map (fun l => qlSimp (qlIM s l))))
-  | QE.app f a => QE.app (qeIM s f) (qeIM s a)
+  | QE.app f a => (let f2 := qeIM s f; let a2 := qeIM s a;
+    match f with
+    | QE.lam _ _ _ _ => QE.app f2 a2
+    | _ => (match f2 with
+      | QE.lam _ _ _ b => qeIM s (qeInst b 0 a2)
+      | _ => QE.app f2 a2))
   | QE.lam n bi t b => QE.lam n bi (qeIM s t) (qeIM s b)
   | QE.pi n bi t b => QE.pi n bi (qeIM s t) (qeIM s b)
   | QE.lete n t v b => QE.lete n (qeIM s t) (qeIM s v) (qeIM s b)
@@ -11999,7 +12015,45 @@ def qUnfold (s : QS) (e : QE) : Option QE :=
      if c.qok && qCKind c == 1 && (s.trans == 0 || qIsRed s.env n) then some (qeMkApp (qeInstL (qCValue c) (qCLps c) (qlsL ls)) (qeArgs e)) else none)
   | _ => none
 
--- beta、zeta、已指派的 metavariable
+-- 自然數字面值（原始的 lit 或 OfNat.ofNat Nat n _）
+def qNatV0 (e : QE) : Option Nat :=
+  match e with
+  | QE.lit n => some n
+  | _ => (match qeHead e with
+    | QE.cn n _ => if strEq n "OfNat.ofNat" then
+        (match qeArgs e with
+         | [QE.cn tn _, QE.lit k, _] => if strEq tn "Nat" then some k else none
+         | _ => none)
+      else none
+    | _ => none)
+
+partial def qNatPow (a : Nat) (b : Nat) : Nat := if b == 0 then 1 else a * qNatPow a (b - 1)
+
+-- Nat.add 2 3 之類（兩個引數都是字面值）直接算出來（跟 Lean 的 reduceNat? 一樣）
+def qNatRed (e : QE) : QE :=
+  match e with
+  | QE.app (QE.app (QE.cn f _) a) b =>
+    (match qNatV0 a with
+     | some x => (match qNatV0 b with
+       | some y =>
+         if strEq f "Nat.add" then QE.lit (x + y)
+         else if strEq f "Nat.sub" then QE.lit (x - y)
+         else if strEq f "Nat.mul" then QE.lit (x * y)
+         else if strEq f "Nat.div" then QE.lit (if y == 0 then 0 else x / y)
+         else if strEq f "Nat.mod" then QE.lit (if y == 0 then x else x % y)
+         else if strEq f "Nat.pow" then QE.lit (qNatPow x y)
+         else if strEq f "Nat.beq" then QE.cn (if x == y then "Bool.true" else "Bool.false") QLs.nil
+         else if strEq f "Nat.ble" then QE.cn (if x <= y then "Bool.true" else "Bool.false") QLs.nil
+         else e
+       | none => e)
+     | none => e)
+  | QE.app (QE.cn f _) a =>
+    if strEq f "Nat.succ" then (match qNatV0 a with
+      | some x => QE.lit (x + 1)
+      | none => e) else e
+  | _ => e
+
+-- beta、zeta、已指派的 metavariable、自然數字面值的運算
 partial def qWhnfCore (s : QS) (e : QE) : QE :=
   match e with
   | QE.mv i => (match qAsgLook s.asg i with
@@ -12008,8 +12062,16 @@ partial def qWhnfCore (s : QS) (e : QE) : QE :=
   | QE.lete _ _ v b => qWhnfCore s (qeInst b 0 v)
   | QE.app f a => (match qWhnfCore s f with
     | QE.lam _ _ _ b => qWhnfCore s (qeInst b 0 a)
-    | f2 => QE.app f2 a)
+    | f2 => qNatRed (QE.app f2 (qNatArg s f2 a)))
   | _ => e
+
+-- Nat 運算的引數也先化簡（讓 Nat.add (Nat.add 1 2) 3 算得出來）
+partial def qNatArg (s : QS) (f : QE) (a : QE) : QE :=
+  match qeHead f with
+  | QE.cn n _ => if startsWith n "Nat." then (let a2 := qWhnfCore s a; match qNatV0 a2 with
+      | some _ => a2
+      | none => a) else a
+  | _ => a
 
 -- 投影化簡：結構引數化簡成建構子時，取出對應的欄位
 mutual
@@ -12094,6 +12156,10 @@ partial def qlDefEq (s : QS) (a : QL) (b : QL) : QB :=
            | _ => QB.mk false s)
          | QL.max x1 x2 => (match y with
            | QL.max y1 y2 => (let r := qlDefEq s x1 y1; if r.ok then qlDefEq r.st x2 y2 else QB.mk false (qKeepStk s r.st))
+           | QL.zero => (let r := qlDefEq s x1 QL.zero; if r.ok then qlDefEq r.st x2 QL.zero else QB.mk false (qKeepStk s r.st))
+           | _ => QB.mk false s)
+         | QL.zero => (match y with
+           | QL.max y1 y2 => (let r := qlDefEq s QL.zero y1; if r.ok then qlDefEq r.st QL.zero y2 else QB.mk false (qKeepStk s r.st))
            | _ => QB.mk false s)
          | _ => QB.mk false s))))
 
@@ -12140,6 +12206,11 @@ def qNatV (s : QS) (e : QE) : Option Nat :=
          | _ => none)
       else none
     | _ => none)
+
+def qOptN (o : Option Nat) (d : Nat) : Nat :=
+  match o with
+  | some n => n
+  | none => d
 
 structure QOff where
   ob : QE
@@ -12199,6 +12270,11 @@ partial def qDefEq (s : QS) (a : QE) (b : QE) : QB :=
    else if qIsMvA s x then qAssign s (qMvId x) y
    else if qIsMvA s y then qAssign s (qMvId y) x
    else if qIsMvU s x || qIsMvU s y then QB.mk false { s with stk := true }
+   else if (match qNatV s x with
+     | some _ => true
+     | none => false) && (match qNatV s y with
+     | some _ => true
+     | none => false) then QB.mk (qOptN (qNatV s x) 0 == qOptN (qNatV s y) 1) s
    else if qNatOffOk s x y then qDefEqOff s x y
    else
      (let r := qDefEqStruct s x y;
@@ -12210,7 +12286,11 @@ partial def qDefEq (s : QS) (a : QE) (b : QE) : QB :=
           | none => qDefEq s x2 y)
         | none => (match qUnfold s y with
           | some y2 => qDefEq s x y2
-          | none => qDefEqEta s x y))))
+          | none => (match qProjRed s x with
+            | some x2 => qDefEq s x2 y
+            | none => (match qProjRed s y with
+              | some y2 => qDefEq s x y2
+              | none => qDefEqEta s x y))))))
 
 partial def qAssign (s : QS) (m : Nat) (v : QE) : QB :=
   (let w := qeIM s v;
@@ -12331,7 +12411,7 @@ def qIsOpSym (s : String) : Bool :=
 
 def qStartsAtom (ts : TL) : Bool :=
   match tokOf ts with
-  | Tok.id s => !(strEq s "fun" || strEq s "λ" || strEq s "∀" || strEq s "forall" || strEq s "⌐" || qIsOpSym s || qIsTermKw s)
+  | Tok.id s => !(strEq s "fun" || strEq s "λ" || strEq s "∀" || strEq s "∃" || strEq s "forall" || strEq s "⌐" || qIsOpSym s || qIsTermKw s)
   | Tok.num _ => true
   | Tok.str _ => true
   | Tok.sym s => strEq s "(" || strEq s "@" || strEq s "_" || strEq s "[" || strEq s "·"
@@ -12512,6 +12592,12 @@ partial def qpTerm (ts : TL) : QP :=
      if qTok b.pbr "," then
        (let body := qpTerm (restOf b.pbr); QP.mk (qMkPi b.pbs body.px) body.pr)
      else QP.mk (QX.err "∀ 後面需要 ,") b.pbr)
+  else if qTok ts "∃" || qTok ts "exists" then
+    (let b := qpBinders (restOf ts) [];
+     if qTok b.pbr "," then
+       (let body := qpTerm (restOf b.pbr);
+        QP.mk (b.pbs.foldr (fun d acc => QX.app (QX.id "Exists" false) (QX.fn d.bn 0 d.bt acc)) body.px) body.pr)
+     else QP.mk (QX.err "∃ 後面需要 ,") b.pbr)
   else if qTok ts "if" then qpIf (restOf ts)
   else if qTok ts "let" || qTok ts "have" then qpLet (restOf ts) (qTok ts "have")
   else if qTok ts "show" then
@@ -13070,8 +13156,13 @@ partial def qExpandKids (s : QS) (e : QE) : QE :=
   | _ => e
 end
 
--- e : et 轉成 xt：合成 CoeT et e xt，再展開
-def qCoerce (s : QS) (e : QE) (et : QE) (xt : QE) : Option QER :=
+-- e : et 轉成 xt：合成 CoeT et e xt，再展開（cr：0 失敗、1 成功、2 卡住）
+structure QCo where
+  cr : Nat
+  ce : QER
+  deriving Inhabited
+
+def qCoerceR (s : QS) (e : QE) (et : QE) (xt : QE) : QCo :=
   (let u := qSortOf s (qInfer s et);
    let v := qSortOf s (qInfer s xt);
    let cty := qeMkApp (QE.cn "CoeT" (qlsOf [u, v])) [et, e, xt];
@@ -13080,8 +13171,11 @@ def qCoerce (s : QS) (e : QE) (et : QE) (xt : QE) : Option QER :=
    if r.sr == 1 then
      (let s2 := r.ss;
       let c := qeMkApp (QE.cn "CoeT.coe" (qlsOf [u, v])) [et, e, xt, qeIM s2 m.ee];
-      some (QER.mk (qeIM s2 (qExpandCoe s2 c)) xt s2))
-   else none)
+      QCo.mk 1 (QER.mk (qeIM s2 (qExpandCoe s2 c)) xt s2))
+   else QCo.mk r.sr (QER.mk e et s))
+
+def qCoerce (s : QS) (e : QE) (et : QE) (xt : QE) : Option QER :=
+  (let c := qCoerceR s e et xt; if c.cr == 1 then some c.ce else none)
 
 -- 有沒有從 a 到 b 的 coercion（binop% 的 hasCoe）
 def qHasCoe (s : QS) (a : QE) (b : QE) : Bool :=
@@ -13091,15 +13185,26 @@ def qHasCoe (s : QS) (a : QE) (b : QE) : Bool :=
    | some _ => true
    | none => false)
 
+-- coercion 卡住（型別裡還有未知的 metavariable）時，先放一個 ?m : xt，之後再試（Lean 的 postpone）
+def qCoerceP (s : QS) (e : QE) (et : QE) (xt : QE) : Option QER :=
+  (let c := qCoerceR s e et xt;
+   if c.cr == 1 then some c.ce
+   else if c.cr == 2 then
+     (let pty := s.ctx.foldl (fun acc d => QE.pi d.dn d.dbi d.dty (qeAbst acc d.did 0)) xt;
+      let m := qMkMv s pty;
+      let app := s.ctx.reverse.foldl (fun acc d => QE.app acc (QE.fv d.did)) m.ee;
+      some (QER.mk app xt { m.es with pco := m.es.pco ++ [QPC.mk s.nx e et xt s.ctx] }))
+   else none)
+
 -- 型別要是 exp：先 unify，不行就插入 coercion
 def qUnify (r : QER) (exp : Option QE) : QER :=
   match exp with
   | none => r
   | some t => (let b := qDefEq r.es r.et t;
     if b.ok then QER.mk r.ee r.et b.st
-    else (match (if b.st.stk then none else qCoerce r.es (qeIM r.es r.ee) (qeIM r.es r.et) (qeIM r.es t)) with
+    else (match (if b.st.stk then none else qCoerceP r.es (qeIM r.es r.ee) (qeIM r.es r.et) (qeIM r.es t)) with
       | some c => c
-      | none => QER.mk r.ee r.et (qErr b.st "型別不符")))
+      | none => QER.mk r.ee r.et (qErr b.st ("型別不符 " ++ qeDbg (qeIM b.st r.et) ++ " ≠ " ++ qeDbg (qeIM b.st t)))))
 
 -- 待解的 instance：每個試一次合成，回傳是否有進展
 structure QPd where
@@ -13118,9 +13223,24 @@ partial def qSynthStep (s : QS) (ms : List Nat) (keep : List Nat) (prog : Bool) 
        else if y.sr == 2 then qSynthStep s r (m :: keep) prog
        else qSynthStep (qErr s ("無法合成 instance " ++ qeDbg (qeIM s (qMvType s m)))) r keep prog)
 
+partial def qCoeStep (s : QS) (cs : List QPC) (keep : List QPC) (prog : Bool) : QPd :=
+  match cs with
+  | [] => QPd.mk { s with pco := keep.reverse ++ s.pco } prog
+  | p :: r =>
+    if qIsAsg s p.pm then qCoeStep s r keep prog
+    else
+      (let sc := { s with ctx := p.pctx };
+       let c := qCoerceR sc (qeIM s p.pe) (qeIM s p.pet) (qeIM s p.pxt);
+       if c.cr == 1 then
+         (let v := p.pctx.foldl (fun acc d => QE.lam d.dn d.dbi d.dty (qeAbst acc d.did 0)) (qeIM c.ce.es c.ce.ee);
+          qCoeStep { c.ce.es with asg := (p.pm, v) :: c.ce.es.asg, ctx := s.ctx } r keep true)
+       else if c.cr == 2 then qCoeStep s r (p :: keep) prog
+       else qCoeStep (qErr s ("型別不符 " ++ qeDbg (qeIM s p.pet) ++ " ≠ " ++ qeDbg (qeIM s p.pxt))) r keep prog)
+
 partial def qSynthLoop (s : QS) : QS :=
   (let r := qSynthStep { s with pend := [] } s.pend [] false;
-   if r.pdp then qSynthLoop r.pds else r.pds)
+   let c := qCoeStep { r.pds with pco := [] } r.pds.pco [] false;
+   if r.pdp || c.pdp then qSynthLoop c.pds else c.pds)
 
 -- instance metavariable：先試著合成，卡住就放進待解清單
 def qMkInstMv (s : QS) (t : QE) : QER :=
@@ -13178,10 +13298,21 @@ partial def qDefPrios (s : QS) (ps : List Nat) : QPd :=
 partial def qSynthFinal (s : QS) : QS :=
   (let s1 := qSynthLoop s;
    let left := s1.pend.filter (fun m => !(qIsAsg s1 m));
-   if left.isEmpty then { s1 with pend := [] }
+   if left.isEmpty then
+     (if (s1.pco.filter (fun p => !(qIsAsg s1 p.pm))).isEmpty then { s1 with pend := [], pco := [] }
+      else qErr s1 "強制轉型卡住")
    else
      (let d := qDefPrios { s1 with pend := left } (qPrios s1.env.dfls []);
       if d.pdp then qSynthFinal d.pds else qErr s1 ("型別類別問題卡住 " ++ String.intercalate ", " (left.map (fun m => qeDbg (qeIM s1 (qMvType s1 m)))))))
+
+-- 合成待解的 instance，必要時用預設 instance（不報錯；Lean 的 withSynthesize (postpone := .yes)）
+partial def qSynthDef (s : QS) : QS :=
+  (let s1 := qSynthLoop s;
+   let left := s1.pend.filter (fun m => !(qIsAsg s1 m));
+   if left.isEmpty then s1
+   else
+     (let d := qDefPrios { s1 with pend := left } (qPrios s1.env.dfls []);
+      if d.pdp then qSynthDef d.pds else s1))
 
 def qIsHole (x : QX) : Bool :=
   match x with
@@ -13299,9 +13430,11 @@ partial def qElab (s : QS) (x : QX) (exp : Option QE) : QER :=
     | some t => qMkMv s t
     | none => (let tm := qMkTyMv s; qMkMv tm.es tm.ee))
   | QX.ascr e t =>
-    (let tr := qElabType s t;
+    (let tr0 := qElabType { s with pend := [] } t;
+     let sd := qSynthDef tr0.es;
+     let tr := QER.mk tr0.ee tr0.et { sd with pend := s.pend ++ sd.pend };
      let er := qElab tr.es e (some tr.ee);
-     qUnify (QER.mk er.ee tr.ee er.es) exp)
+     qUnify (QER.mk er.ee er.et er.es) exp)
   | QX.fn n bi t b =>
     (let dom := (match exp with
        | some et => (match qWhnf s et with
@@ -13526,9 +13659,21 @@ partial def qElabApp1 (s : QS) (h : QX) (args : List QX) (exp : Option QE) : QER
      | _ => false);
    let hr := qElabHead s h;
    let r := qElabArgs hr args expl;
-   let r2 := if expl then r else qInsImpl r;
+   let r2 := if expl then r else qFillOpt (qInsImpl r);
    let r3 := qUnify r2 exp;
    QER.mk r3.ee r3.et (qSynthLoop r3.es))
+
+-- 引數用完時，後面的 optParam 填入預設值
+partial def qFillOpt (r : QER) : QER :=
+  match qWhnf r.es r.et with
+  | QE.pi _ bi t b =>
+    if bi == 0 then (match qeHead t with
+      | QE.cn n _ => if strEq n "optParam" then (match qeArgs t with
+          | [_, d] => qFillOpt (qInsImpl (QER.mk (QE.app r.ee d) (qeInst b 0 d) r.es))
+          | _ => r) else r
+      | _ => r)
+    else r
+  | _ => r
 
 partial def qElabArgs (r : QER) (args : List QX) (expl : Bool) : QER :=
   match args with
@@ -14143,7 +14288,7 @@ partial def qPPTup (s : QS) (e : QE) : List QF :=
    | _ => [qPP s e 10000])
 
 partial def qPP (s : QS) (e : QE) (p : Nat) : QF :=
-  (let f := if qIsProof s e then qfT "⋯" else qPP0 s e p;
+  (let f := if !s.pprf && qIsProof s e then qfT "⋯" else qPP0 s e p;
    if !(qRm p) && qfIsOpen f then qfParen true f else f)
 
 partial def qPP0 (s : QS) (e : QE) (p0 : Nat) : QF :=
@@ -14599,7 +14744,7 @@ def qCheckOne (s0 : QS) (src : String) : String :=
          let s2 := qGenLvls r.es (qEMvs t1 (qEMvs e1 [])) 1;
          let e := qeIM s2 e1;
          let t := qeIM s2 t1;
-         qfPretty (qfCat [qPPTop s2 e, qfT " : ", qPPTop s2 t]) 120)))
+         qfPretty (qfCat [qPPTop { s2 with pprf := qIsProof s2 e } e, qfT " : ", qPPTop s2 t]) 120)))
 
 partial def qCheckLines (s0 : QS) (ls : List String) : String :=
   match ls with
@@ -14616,7 +14761,7 @@ def qInstsInfo (lib : String) (src : String) : String :=
 
 -- LEAN0_OPTS=--check=LIB：檔案裡每一行 `#check 項` 印出一行結果
 def qCheckSrc (lib : String) (src : String) : String :=
-  qCheckLines (QS.mk (qEnvLoad lib) [] [] [] [] 1 "" [] 0 false 0 0) (src.splitOn "\n")
+  qCheckLines (QS.mk (qEnvLoad lib) [] [] [] [] 1 "" [] 0 false 0 0 [] false) (src.splitOn "\n")
 
 -- LEAN0_OPTS 可有多個以空白分隔的選項：取出 key 開頭那一個的值
 def optVal (opts : String) (key : String) : String :=
