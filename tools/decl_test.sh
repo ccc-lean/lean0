@@ -50,14 +50,15 @@ for f in tests/decl/*.lean; do
   cp "$f" "$T/ref_$b/$b.lean"
   if (cd "$T/ref_$b" && timeout 300 "$LEAN" -o "$b.olean" "$b.lean" > /dev/null 2>&1) &&
      out=$(timeout 300 "$LEAN" --run tools/olean_cmp.lean "$T/ref_$b/$b.olean" "$T/l0_$b/$b.olean" --all 2>&1) && echo "$out" | grep -q "olean_cmp ok"; then
-    n=$(echo "$out" | head -1 | sed 's/olean_cmp：\([0-9]*\) 個常數相同.*/\1/')
+    n=$(echo "$out" | grep '個常數相同' | head -1 | sed 's/olean_cmp：\([0-9]*\) 個常數相同.*/\1/')
+    ax=$(echo "$out" | grep '記法輔助常數' | sed 's/olean_cmp：\([0-9]*\) 個.*/\1/')
     timeout 300 "$LEAN" --run tools/olean_ents.lean "$T/ref_$b/$b.olean" 2>&1 | sort > "$T/ents_ref.txt"
     timeout 300 "$LEAN" --run tools/olean_ents.lean "$T/l0_$b/$b.olean" 2>&1 | sort > "$T/ents_l0.txt"
     if ! diff -q "$T/ents_ref.txt" "$T/ents_l0.txt" > /dev/null; then
       fail=1; echo "  decl：$b 的環境擴充項目與真 Lean 不同："; diff "$T/ents_ref.txt" "$T/ents_l0.txt" | head -10; continue
     fi
     m=$(wc -l < "$T/ents_ref.txt" | tr -d ' ')
-    echo "  decl：$b：$msg；寫出的 .olean 通過 leanchecker，$n 個常數的型別與值、$m 筆環境擴充項目與真 Lean 相同"
+    echo "  decl：$b：$msg；寫出的 .olean 通過 leanchecker，$n 個常數的型別與值、$m 筆環境擴充項目與真 Lean 相同${ax:+（另有 $ax 個記法的 macroRules／unexpander 輔助常數尚未產生）}"
   else
     fail=1; echo "  decl：$b 的常數與真 Lean 不同：$(echo "$out" | head -6 | cut -c1-200)"
   fi
