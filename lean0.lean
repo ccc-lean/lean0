@@ -16022,7 +16022,7 @@ def qiNCT (env : QEnv) (ii : QII) : QLD :=
      let bs := [pP] ++ qiImpl ii.qpds ++ [t] ++ qiImpl pds2 ++ [t2];
      qiAbbrev (ii.qin ++ ".noConfusionType") ["u"] (qPiFv bs su) (qLamFv bs body))
 
-def qiNCTc (env : QEnv) (ii : QII) (lv : QL) (args : List QE) : QE := qeMkApp (qiC (ii.qin ++ ".noConfusionType") [lv]) args
+def qiNCTc (_env : QEnv) (ii : QII) (lv : QL) (args : List QE) : QE := qeMkApp (qiC (ii.qin ++ ".noConfusionType") [lv]) args
 
 -- noConfusion 的 casesOn 分支：fun 欄位 (k : (a = a → …) → P) => k rfl …
 def qiNCMinor (env : QEnv) (ps : List QE) (pP : QD) (i : Nat) (c : String) : QE :=
@@ -16100,7 +16100,7 @@ def qiCtorNC (env : QEnv) (ii : QII) (i : Nat) (c : String) : QLD :=
 -- ctorElimType／ctorElim／C.elim（兩個以上的建構子）
 def qiMotiveD (ii : QII) (ps : List QE) : QD := QD.mk 5400 "motive" 1 (QE.pi "t" 0 (qiTy ii ps) (QE.sort qiU))
 
-def qiAlt (env : QEnv) (ii : QII) (ps : List QE) (mo : QD) (i : Nat) (c : String) : QE :=
+def qiAlt (env : QEnv) (_ii : QII) (ps : List QE) (mo : QD) (i : Nat) (c : String) : QE :=
   (let fs := qiFields env c ps (qiFB i); qPiFv fs (QE.app (qiFv mo) (qiCtorApp c ps fs)))
 
 def qiLvM : QL := QL.max qiL1 qiU
@@ -17009,7 +17009,6 @@ def qxNoConf (ds : List QLD) (x : QXI) : List (String × OV) :=
 def qxSimps (md : String) (x : QXI) : List OV :=
   if x.xcl then [] else
   (let ii := x.xii;
-   let I := ii.qin;
    let cs := (qiIdx ii.qcs 0).map (fun p => (match p with | (_, c) => (c, (match x.xwf.filter (fun q => (match q with | (c2, _) => strEq c2 c)) with
      | (_, k) :: _ => k
      | [] => 0))));
