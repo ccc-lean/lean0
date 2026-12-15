@@ -12894,9 +12894,10 @@ def qfT (s : String) : QF := QF.text s
 -- 一個 term 語法節點：Lean 的 categoryParser.formatter 把每個節點包成 fill (nest 2 …)
 def qfN (f : QF) : QF := QF.group (QF.nest 2 f) true
 
-def qfIsNode (f : QF) : Bool :=
+partial def qfIsNode (f : QF) : Bool :=
   match f with
   | QF.group _ b => b
+  | QF.opn g => qfIsNode g
   | _ => false
 
 -- 右邊開放的項（fun、∀、∃、let…的本體延伸到最後）：後面還有東西時要加括號
@@ -12970,6 +12971,11 @@ partial def qCtxUses (xs : List QD) (nm : String) : Bool :=
   match xs with
   | [] => false
   | d :: r => strEq (qDispName d.dn) nm || qCtxUses r nm
+
+-- 常數名稱：短名跟區域變數同名時加 _root_.
+def qCName (s : QS) (n : String) : String :=
+  (let sn := qShortName s.env n;
+   if (sn.splitOn ".").length == 1 && qCtxUses s.ctx sn then "_root_." ++ sn else sn)
 
 partial def qNth1 (xs : List String) (i : Nat) : String :=
   match xs with
@@ -13093,9 +13099,12 @@ partial def qPP0 (s : QS) (e : QE) (p0 : Nat) : QF :=
   | QE.mv i => qfT ("?m." ++ toString i)
   | QE.sort l => qfT (qPPSort (qlSimp l) p)
   | QE.cn n _ =>
+    (match qPPUnexp s n [] p with
+     | some uf => uf
+     | none =>
     (match qWhnf s (qInfer s e) with
-     | QE.pi _ bi _ _ => if bi != 0 then qfN (qfT ("@" ++ qShortName s.env n)) else qfT (qShortName s.env n)
-     | _ => qfT (qShortName s.env n))
+     | QE.pi _ bi _ _ => if bi != 0 then qfN (qfT ("@" ++ qCName s n)) else qfT (qCName s n)
+     | _ => qfT (qCName s n)))
   | QE.app _ _ => qPPApp s e p
   | QE.lam _ _ _ _ => QF.opn (qfCat [qfT "fun", qfN (qPPLamBs s e), QF.line, qPPLamBody s e])
   | QE.pi _ _ _ _ => qPPPi s e p
@@ -13293,14 +13302,14 @@ partial def qPPConstApp (s : QS) (n : String) (h : QE) (ags : List QE) (p : Nat)
      | (a, _) => a));
    let bis := qBisGo s (qInfer s h) ags [];
    let fieldOk := !(qMotiveFirst s (qInfer s h) (ags.length + 1)) && qCKind (qFind s.env n) != 2;
-   if qLast bis != 0 then qfParen (p > 1024) (qfN (qfLines (qfN (qfT ("@" ++ qShortName s.env n)) :: qPPArgs s ags)))
+   if qLast bis != 0 then qfParen (p > 1024) (qfN (qfLines (qfN (qfT ("@" ++ qCName s n)) :: qPPArgs s ags)))
    else
      (let xs := qExplArgs ags bis;
       match qPPUnexp s n xs p with
       | some uf => uf
       | none =>
       match xs with
-      | [] => qfT (qShortName s.env n)
+      | [] => qfT (qCName s n)
       | x :: rest =>
         (let tn := (match qeHead (qWhnfCore s (qeIM s (qInfer s x))) with
            | QE.cn m _ => m
@@ -13311,7 +13320,7 @@ partial def qPPConstApp (s : QS) (n : String) (h : QE) (ags : List QE) (p : Nat)
          if fieldOk && !(strEq (qPrefix n) "") && strEq (qPrefix n) tn && !isNum then
            (let fld := qfN (qfCat [qPPLhs s x, qfT ("." ++ qLastComp n)]);
             if rest.isEmpty then fld else qfParen (p > 1024) (qfN (qfLines (fld :: qPPArgs s rest))))
-         else qfParen (p > 1024) (qfN (qfLines (qfT (qShortName s.env n) :: qPPArgs s xs))))))
+         else qfParen (p > 1024) (qfN (qfLines (qfT (qCName s n) :: qPPArgs s xs))))))
 
 -- if c then t else e 的排版：
 -- ppRealGroup(ppRealFill(ppIndent("if " c " then") ppSpace t) ppDedent(ppSpace) ppRealFill("else " e))
