@@ -8744,6 +8744,11 @@ def kMinorTy (env : List String) (blk : List String) (i : KI) (c : KC) : KE :=
   kPiFields env c.cty 0 7 (fun e => kIHs e (kRecFields blk c.cty 0)
     (fun e2 => kApp (kVar e2 ("m:" ++ i.iname)) (kApps (kConst c.cn) (kPVars e2 i.ips ++ kFVars e2 c.cty.length 0))))
 
+def kShort (n : String) : String :=
+  match (n.splitOn ".").reverse with
+  | h :: _ => h
+  | [] => n
+
 partial def kAllCtors (mem : List KI) : List (KI × KC) :=
   match mem with
   | [] => []
@@ -8758,7 +8763,7 @@ partial def kBindMotives (env : List String) (ps : List String) (ms : List KI) (
 partial def kBindMinors (env : List String) (blk : List String) (cs : List (KI × KC)) (tag : Nat) (k : List String → KE) : KE :=
   match cs with
   | [] => k env
-  | (i, c) :: r => kBindI tag "minor" (kMinorTy env blk i c) (kBindMinors (("c:" ++ c.cn) :: env) blk r tag k) 0
+  | (i, c) :: r => kBindI tag (kShort c.cn) (kMinorTy env blk i c) (kBindMinors (("c:" ++ c.cn) :: env) blk r tag k) 0
 
 -- 參數、motive、minor 的完整前綴（tag 7 = ∀ 用於型別、6 = λ 用於規則）
 def kRecPrefix (ps : List String) (mem : List KI) (blk : List String) (tag : Nat) (k : List String → KE) : KE :=
@@ -8806,6 +8811,48 @@ def kRecInfo (ps : List String) (mem : List KI) (blk : List String) (i : KI) : O
       kListOV (i.ics.map (fun c => OV.ctor 0 (olList [(olName c.cn).nv, OV.sc c.cty.length, (kRuleRhs ps mem blk c).kv]) ByteArray.empty))])
     (olBytes [0, 0])]) ByteArray.empty
 
+-- v3.4 casesOn（真 Lean 的 match 要用）：
+--   I.casesOn.{u} : ∀ {參數} {motive : I 參數 → Sort u} (t : I 參數), (∀ 欄位, motive (c 參數 欄位))… → motive t
+--   := λ 參數 motive t minor…, I.rec 參數 (motive 或 fun _ => PUnit) (λ 欄位 ih…, minor 欄位 或 PUnit.unit)… t
+def kCaseMinorTy (env : List String) (i : KI) (c : KC) : KE :=
+  kPiFields env c.cty 0 7 (fun e => kApp (kVar e ("m:" ++ i.iname)) (kApps (kConst c.cn) (kPVars e i.ips ++ kFVars e c.cty.length 0)))
+
+partial def kCaseMinors (env : List String) (i : KI) (cs : List KC) (tag : Nat) (k : List String → KE) : KE :=
+  match cs with
+  | [] => k env
+  | c :: r => kBindI tag (kShort c.cn) (kCaseMinorTy env i c) (kCaseMinors (("c:" ++ c.cn) :: env) i r tag k) 0
+
+def kCasesType (i : KI) : KE :=
+  kPiParams [] i.ips 1 7 (fun e1 => kBindI 7 "motive" (kMotiveTy e1 i.ips i.iname)
+    (kPi "t" (kIApp (("m:" ++ i.iname) :: e1) i.ips i.iname)
+      (kCaseMinors ("t" :: ("m:" ++ i.iname) :: e1) i i.ics 7 (fun e => kApp (kVar e ("m:" ++ i.iname)) (kVar e "t")))) 1)
+
+-- λ 欄位，(λ ih…)，body
+partial def kLamIHs (env : List String) (i : KI) (rs : List (Nat × String)) (k : List String → KE) : KE :=
+  match rs with
+  | [] => k env
+  | (fi, rn) :: r => kLam "ih" (if strEq rn i.iname then kApp (kVar env ("m:" ++ rn)) (kVar env ("f:" ++ toString fi)) else kConstU "PUnit")
+      (kLamIHs ("#" :: env) i r k)
+
+def kCaseArg (env : List String) (blk : List String) (i : KI) (j : KI) (c : KC) : KE :=
+  kPiFields env c.cty 0 6 (fun e => kLamIHs e i (kRecFields blk c.cty 0) (fun e2 =>
+    if strEq j.iname i.iname then kApps (kVar e2 ("c:" ++ c.cn)) (kFVars e2 c.cty.length 0) else kConstU "PUnit.unit"))
+
+def kCasesVal (mem : List KI) (blk : List String) (i : KI) : KE :=
+  kPiParams [] i.ips 1 6 (fun e1 => kBindI 6 "motive" (kMotiveTy e1 i.ips i.iname)
+    (kLam "t" (kIApp (("m:" ++ i.iname) :: e1) i.ips i.iname)
+      (kCaseMinors ("t" :: ("m:" ++ i.iname) :: e1) i i.ics 6 (fun e =>
+        kApps (kConstU (i.iname ++ ".rec"))
+          (kPVars e i.ips
+           ++ mem.map (fun m => if strEq m.iname i.iname then kVar e ("m:" ++ i.iname) else kLam "t" (kIApp e i.ips m.iname) (kConstU "PUnit"))
+           ++ (kAllCtors mem).map (fun jc => (match jc with | (j, c) => kCaseArg e blk i j c))
+           ++ [kVar e "t"])))) 1)
+
+-- defnInfo（tag 1）：ConstantVal、value、hints（abbrev）、all；safety（safe = 1）
+def kCasesInfo (mem : List KI) (blk : List String) (i : KI) : OV :=
+  (let nm := i.iname ++ ".casesOn";
+   OV.ctor 1 (olList [OV.ctor 0 (olList [kCVal nm ["u"] (kCasesType i), (kCasesVal mem blk i).kv, OV.sc 1, kNames [nm]]) (olBytes [1])]) ByteArray.empty)
+
 partial def kIdxCtors (i : KI) (cs : List KC) (n : Nat) : List (String × OV) :=
   match cs with
   | [] => []
@@ -8828,7 +8875,8 @@ def kBlockRec (blk : List String) (mem : List KI) : Bool :=
 partial def kBlockGo (ps : List String) (mem : List KI) (blk : List String) (isRec : Bool) (is : List KI) : List (String × OV) :=
   match is with
   | [] => []
-  | i :: r => ((i.iname, kIndInfo blk i isRec) :: kIdxCtors i i.ics 0) ++ ((i.iname ++ ".rec", kRecInfo ps mem blk i) :: kBlockGo ps mem blk isRec r)
+  | i :: r => ((i.iname, kIndInfo blk i isRec) :: kIdxCtors i i.ics 0) ++ ((i.iname ++ ".rec", kRecInfo ps mem blk i)
+      :: (i.iname ++ ".casesOn", kCasesInfo mem blk i) :: kBlockGo ps mem blk isRec r)
 
 def kBlockConsts (mem : List KI) : List (String × OV) :=
   (let blk := mem.map (fun i => i.iname);
@@ -8871,6 +8919,226 @@ partial def kLoop (is : List KI) (s : KDS) : KDS :=
 
 -- 程式裡可寫出的使用者型別的全部常數，以及這些型別的名稱
 def kIndRes (ds : DL) : KDS := kLoop (kIndsOf ds false) (KDS.mk [] [] [] false)
+
+-- ============ v3.4 編譯器快取（真 Lean 編譯用到這些型別的程式時要查）============
+-- 真 Lean 在定義型別的模組就把這些算好存進 .olean（compileDecls → compileInductives）；
+-- 匯入的型別若沒有就會說「was not compiled」。這裡照 Lean 的規則算出同樣的值：
+--   trivialStructureInfoExt／impureTrivialStructureInfoExt：非遞迴、單一建構子、恰好一個欄位 → some {ctor, numParams, 0}
+--   monoTypeExt：型別 := lcErased；建構子 := ∀ {參數 : lcErased}, 欄位的 mono 型別… → 結果
+--   impureTypeExt：全部建構子都沒有欄位 → tagged／UInt8／UInt16；都有欄位 → obj；混合 → tobj
+--   ctorLayoutExt：欄位依 IR 型別分成物件（依序編號）、usize、純量（依 8、4、2、1 位元組排位移）
+def kTrivF (is : List KI) (i : KI) : Option Ty :=
+  match i.ics with
+  | [c] => (match c.cty with
+    | [t] => if kIn (kReach is (kTyUsers t []) []) i.iname then none else some t
+    | _ => none)
+  | _ => none
+
+partial def kSubLook (ps : List String) (as : List Ty) (g : String) : Ty :=
+  match ps with
+  | [] => Ty.gen g
+  | p :: pr => (match as with
+    | [] => Ty.gen g
+    | a :: ar => if strEq p g then a else kSubLook pr ar g)
+
+mutual
+partial def kSubstT (ps : List String) (as : List Ty) (t : Ty) : Ty :=
+  match t with
+  | Ty.gen g => kSubLook ps as g
+  | Ty.con n xs => Ty.con n (kSubstL ps as xs)
+  | Ty.fn a b => Ty.fn (kSubstT ps as a) (kSubstT ps as b)
+  | _ => t
+
+partial def kSubstL (ps : List String) (as : List Ty) (xs : TyL) : TyL :=
+  match xs with
+  | TyL.nil => TyL.nil
+  | TyL.cons h r => TyL.cons (kSubstT ps as h) (kSubstL ps as r)
+end
+
+-- 使用者的 trivial 結構：欄位型別（代入實際參數後）
+def kTrivSub (is : List KI) (n : String) (as : TyL) : Option Ty :=
+  if kInitLv n != 99 then none
+  else (let i := kFindI is n;
+    match kTrivF is i with
+    | some t => some (kSubstT i.ips (kTyList as) t)
+    | none => none)
+
+def kLcAny : KE := kConst "lcAny"
+
+mutual
+partial def kMono (is : List KI) (t : Ty) : KE :=
+  match t with
+  | Ty.gen _ => kLcAny
+  | Ty.fn a b => kPi "a" (kMono is a) (kMono is b)
+  | Ty.con n as =>
+    if strEq n "Char" then kConst "UInt32" else if strEq n "Unit" then kConst "PUnit"
+    else (match kTrivSub is n as with
+      | some ft => kMono is ft
+      | none => kApps (kConst n) (kMonoL is as))
+  | _ => kLcAny
+
+partial def kMonoL (is : List KI) (as : TyL) : List KE :=
+  match as with
+  | TyL.nil => []
+  | TyL.cons h r => kMono is h :: kMonoL is r
+end
+
+partial def kAnyTy (is : List KI) (t : Ty) : Bool :=
+  match t with
+  | Ty.gen _ => true
+  | Ty.fn _ b => kAnyTy is b
+  | Ty.con n as => (match kTrivSub is n as with
+    | some ft => kAnyTy is ft
+    | none => false)
+  | _ => true
+
+-- 型別本身的 IR 型別
+def kImpDecl (i : KI) : String :=
+  (let n := i.ics.length;
+   let ns := (i.ics.filter (fun c => c.cty.isEmpty)).length;
+   if ns == n then (if n == 1 then "tagged" else if n < 256 then "UInt8" else if n < 65536 then "UInt16" else "UInt32")
+   else if ns == 0 then "obj" else "tobj")
+
+-- 欄位的 IR 型別：obj、tobj、tagged、UInt8、UInt16、UInt32、UInt64、Float、USize
+partial def kImpF (is : List KI) (t : Ty) : String :=
+  match t with
+  | Ty.gen _ => "tobj"
+  | Ty.fn _ b => if kAnyTy is b then "tobj" else "obj"
+  | Ty.con n as =>
+    if strEq n "Char" || strEq n "UInt32" then "UInt32" else if strEq n "Bool" || strEq n "UInt8" then "UInt8"
+    else if strEq n "UInt16" then "UInt16" else if strEq n "UInt64" then "UInt64" else if strEq n "Float" then "Float"
+    else if strEq n "USize" then "USize" else if strEq n "Unit" then "tagged"
+    else if strEq n "Nat" || strEq n "Int" || strEq n "List" || strEq n "Option" then "tobj"
+    else if kInitLv n != 99 then "obj"
+    else (match kTrivSub is n as with
+      | some ft => kImpF is ft
+      | none => kImpDecl (kFindI is n))
+  | _ => "tobj"
+
+def kScSz (k : String) : Nat :=
+  if strEq k "UInt8" then 1 else if strEq k "UInt16" then 2 else if strEq k "UInt32" then 4
+  else if strEq k "UInt64" || strEq k "Float" then 8 else 0
+
+def kIsObjK (k : String) : Bool := strEq k "obj" || strEq k "tobj" || strEq k "tagged"
+
+-- 純量欄位依大小 sz 排位移：offs 的 key 是欄位編號
+structure KSO where
+  offs : List (Nat × Nat)
+  next : Nat
+  deriving Inhabited
+
+partial def kScOff (ks : List String) (sz : Nat) (i : Nat) (s : KSO) : KSO :=
+  match ks with
+  | [] => s
+  | k :: r => if kScSz k == sz then kScOff r sz (i + 1) (KSO.mk ((i, s.next) :: s.offs) (s.next + sz)) else kScOff r sz (i + 1) s
+
+partial def kLookN (xs : List (Nat × Nat)) (i : Nat) : Nat :=
+  match xs with
+  | [] => 0
+  | (a, b) :: r => if a == i then b else kLookN r i
+
+-- 每個欄位的 CtorFieldInfo：object i t = ctor 1、usize i = ctor 2、scalar sz off t = ctor 3
+partial def kFieldInfos (ks : List String) (i oi ui : Nat) (offs : List (Nat × Nat)) : List OV :=
+  match ks with
+  | [] => []
+  | k :: r =>
+    if kIsObjK k then OV.ctor 1 (olList [OV.sc oi, (kConst k).kv]) ByteArray.empty :: kFieldInfos r (i + 1) (oi + 1) ui offs
+    else if strEq k "USize" then OV.ctor 2 (olList [OV.sc ui]) ByteArray.empty :: kFieldInfos r (i + 1) oi (ui + 1) offs
+    else OV.ctor 3 (olList [OV.sc (kScSz k), OV.sc (kLookN offs i), (kConst k).kv]) ByteArray.empty :: kFieldInfos r (i + 1) oi ui offs
+
+def kLayout (is : List KI) (c : KC) (cidx : Nat) : OV :=
+  (let ks := c.cty.map (kImpF is);
+   let nObj := (ks.filter kIsObjK).length;
+   let nUs := (ks.filter (fun k => strEq k "USize")).length;
+   let r1 := kScOff ks 1 0 (kScOff ks 2 0 (kScOff ks 4 0 (kScOff ks 8 0 (KSO.mk [] 0))));
+   OV.ctor 0 (olList [OV.ctor 0 (olList [(olName c.cn).nv, OV.sc cidx, OV.sc nObj, OV.sc nUs, OV.sc r1.next]) ByteArray.empty,
+     OV.arr (olList (kFieldInfos ks 0 0 nObj r1.offs))]) ByteArray.empty)
+
+-- 建構子的 mono 型別：∀ {參數 : lcErased}, 欄位… → 結果
+partial def kMonoFields (is : List KI) (ts : List Ty) (res : KE) : KE :=
+  match ts with
+  | [] => res
+  | t :: r => kPi "a" (kMono is t) (kMonoFields is r res)
+
+partial def kMonoParams (ps : List String) (body : KE) : KE :=
+  match ps with
+  | [] => body
+  | p :: r => kBindI 7 p (kConst "lcErased") (kMonoParams r body) 1
+
+def kCtorMono (is : List KI) (i : KI) (c : KC) : KE :=
+  (let res := (match kTrivF is i with
+     | some ft => kMono is ft
+     | none => kApps (kConst i.iname) (i.ips.map (fun _ => kLcAny)));
+   kMonoParams i.ips (kMonoFields is c.cty res))
+
+def kPairOV (n : String) (v : OV) : OV := OV.ctor 0 (olList [(olName n).nv, v]) ByteArray.empty
+
+def kHeadCn (cs : List KC) : String :=
+  match cs with
+  | c :: _ => c.cn
+  | [] => ""
+
+def kTrivOV (is : List KI) (i : KI) : OV :=
+  match kTrivF is i with
+  | some _ => OV.ctor 1 (olList [OV.ctor 0 (olList [(olName (kHeadCn i.ics)).nv, OV.sc i.ips.length, OV.sc 0]) ByteArray.empty]) ByteArray.empty
+  | none => OV.sc 0
+
+partial def kIdxLayouts (is : List KI) (cs : List KC) (n : Nat) : List (String × OV) :=
+  match cs with
+  | [] => []
+  | c :: r => (c.cn, kLayout is c n) :: kIdxLayouts is r (n + 1)
+
+-- 依 Name.quickLt（先比雜湊再比名稱）排序
+structure KEn where
+  eh : Nat
+  en : String
+  ev : OV
+  deriving Inhabited
+
+def kKeyLe (a b : KEn) : Bool := a.eh < b.eh || (natEq a.eh b.eh && !(b.en < a.en))
+
+partial def kMergeE (xs ys : List KEn) : List KEn :=
+  match xs with
+  | [] => ys
+  | x :: xr => (match ys with
+    | [] => xs
+    | y :: yr => if kKeyLe x y then x :: kMergeE xr ys else y :: kMergeE xs yr)
+
+partial def kSortE (xs : List KEn) : List KEn :=
+  (let n := xs.length;
+   if n < 2 then xs else kMergeE (kSortE (xs.take (n / 2))) (kSortE (xs.drop (n / 2))))
+
+partial def kToEn (es : List (String × OV)) : List KEn :=
+  match es with
+  | [] => []
+  | (n, v) :: r => KEn.mk (olName n).nh.toNat n v :: kToEn r
+
+def kSortedPairs (es : List (String × OV)) : List OV :=
+  (kSortE (kToEn es)).map (fun e => kPairOV e.en e.ev)
+
+def kSortedNames (ns : List String) : List OV :=
+  (kSortE (kToEn (ns.map (fun n => (n, OV.sc 0))))).map (fun e => (olName e.en).nv)
+
+partial def kConcatP (xss : List (List (String × OV))) : List (String × OV) :=
+  match xss with
+  | [] => []
+  | xs :: r => xs ++ kConcatP r
+
+-- 全部可寫出的型別的編譯器快取（ModuleData.entries 的項目）
+def kCacheEntries (is0 : List KI) (ok : List String) : List OV :=
+  (let is := is0.filter (fun i => kIn ok i.iname);
+   if is.isEmpty then [] else
+   (let triv := is.map (fun i => (i.iname, kTrivOV is i));
+    let mono := is.map (fun i => (i.iname, (kConst "lcErased").kv)) ++
+      kConcatP (is.map (fun i => i.ics.map (fun c => (c.cn, (kCtorMono is i c).kv))));
+    let imp := is.map (fun i => (i.iname, (kConst (kImpDecl i)).kv));
+    let lay := kConcatP (is.map (fun i => kIdxLayouts is i.ics 0));
+    [olEntry "Lean.auxRecExt" (kSortedNames (is.map (fun i => i.iname ++ ".casesOn"))),
+     olEntry "_private.Lean.Compiler.LCNF.MonoTypes.0.Lean.Compiler.LCNF.trivialStructureInfoExt" (kSortedPairs triv),
+     olEntry "Lean.Compiler.LCNF.monoTypeExt" (kSortedPairs mono),
+     olEntry "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.impureTypeExt" (kSortedPairs imp),
+     olEntry "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.impureTrivialStructureInfoExt" (kSortedPairs triv),
+     olEntry "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.ctorLayoutExt" (kSortedPairs lay)]))
 
 def olModuleDataK (cnames : List OV) (consts : List OV) (extraNames : List OV) (extra : List OV) : OV :=
   OV.ctor 0 (olList [
@@ -10014,7 +10282,7 @@ partial def irDropNames (ds : List IRD) (ns : List String) : List IRD :=
   | [] => []
   | d :: r => if kIn ns d.dn then irDropNames r ns else d :: irDropNames r ns
 
-def irOlean (modName : String) (prog : DL) (xs0 : List KX) (ics : List (String × OV)) : ByteArray :=
+def irOlean (modName : String) (prog : DL) (xs0 : List KX) (ics : List (String × OV)) (iex : List OV) : ByteArray :=
   (let all := appendDL prog (parseSrc (lexFrom irPreludeSrc 0));
    let c := IRC.mk (withIdx all);
    let base := irDecls c all ++ irHandDecls ++ irMainD c;
@@ -10030,7 +10298,7 @@ def irOlean (modName : String) (prog : DL) (xs0 : List KX) (ics : List (String �
       let inl := ics.map (fun c => (match c with | (n, _) => n));
       let inc := ics.map (fun c => (match c with | (_, v) => v));
       olFile modName (olModuleDataK ((cnl ++ inl).map irNmOV) (cs ++ inc) (irDeclNamesOV (irDropNames sds cnl))
-        [olEntry "Lean.IR.declMapExt" (irDeclsOV bt sds), olEntry "Lean.Compiler.LCNF.impureSigExt" (kSigsOV bt sds cnl)]))
+        ([olEntry "Lean.IR.declMapExt" (irDeclsOV bt sds), olEntry "Lean.Compiler.LCNF.impureSigExt" (kSigsOV bt sds cnl)] ++ iex)))
    else ("#error " ++ err ++ "\n").toUTF8)
 
 
@@ -10040,7 +10308,7 @@ def compileExpIR (modName : String) (ds0 : DL) : ByteArray :=
   (let ds := pruneProg ds0;
    match elabProgram ds with
    | SD.mk st out => (match st with
-     | TSt.mk _ _ e _ => if strEq e "" then irOlean modName (liftProg (balProg out)) (kExports ds0 false) (kIndRes ds0).out else irErrBytes e))
+     | TSt.mk _ _ e _ => if strEq e "" then (let kr := kIndRes ds0; irOlean modName (liftProg (balProg out)) (kExports ds0 false) kr.out (kCacheEntries (kIndsOf ds0 false) kr.ok)) else irErrBytes e))
 
 -- v3.1 LEAN0_OPTS=--olean-ir=<Mod>：與 compileDL 相同的前段，最後輸出含 IR 的 .olean
 def compileIR (modName : String) (ds0 : DL) : ByteArray :=
