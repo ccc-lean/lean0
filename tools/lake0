@@ -36,7 +36,7 @@ toml_get() { # toml_get <key> <file> <default>
 
 load_config() {
   [ -f lakefile.toml ] || die "找不到 lakefile.toml"
-  [ -x "$COMPILER" ] || die "找不到編譯器 $COMPILER（請先在 lean0 執行 ./bootstrap.sh，或設 LEAN0_HOME）"
+  [ -x "$COMPILER" ] || die "找不到編譯器 ${COMPILER}（請先在 lean0 執行 ./bootstrap.sh，或設 LEAN0_HOME）"
   name=$(toml_get name lakefile.toml "proj")
   UPDATE_ALL="${UPDATE_ALL:-0}"; UPDATE_ONLY="${UPDATE_ONLY:-}"
   srcdir=$(toml_get src lakefile.toml "src")
@@ -101,7 +101,7 @@ ensure_git() { # ensure_git <名稱> <url> <rev>；輸出鎖定後的 commit
   case " $UPDATE_ALL $UPDATE_ONLY " in *" 1 "*|*" $name "*) ;; *) locked=$(manifest_rev "$name");; esac
   if [ ! -d "$dir/.git" ]; then
     mkdir -p .lake/packages
-    echo "lake0: 下載 $name（$url）" >&2
+    echo "lake0: 下載 ${name}（${url}）" >&2
     git clone -q "$url" "$dir" >&2 || die "git clone 失敗：$url"
   elif [ -z "$locked" ]; then
     git -C "$dir" fetch -q --tags origin >&2 || die "git fetch 失敗：$name"
@@ -109,13 +109,13 @@ ensure_git() { # ensure_git <名稱> <url> <rev>；輸出鎖定後的 commit
   if [ -n "$locked" ]; then
     want="$locked"
     git -C "$dir" cat-file -e "$want^{commit}" 2>/dev/null || git -C "$dir" fetch -q --tags origin >&2 || true
-    git -C "$dir" cat-file -e "$want^{commit}" 2>/dev/null || die "$name：找不到鎖定的 commit $want（請 lake0 update $name）"
+    git -C "$dir" cat-file -e "$want^{commit}" 2>/dev/null || die "${name}：找不到鎖定的 commit ${want}（請 lake0 update ${name}）"
   else
     want=$(git_target "$dir" "$rev") || true
-    [ -n "$want" ] || die "$name：找不到 rev「$rev」"
+    [ -n "$want" ] || die "${name}：找不到 rev「${rev}」"
   fi
   if [ "$(git -C "$dir" rev-parse HEAD)" != "$want" ]; then
-    git -C "$dir" -c advice.detachedHead=false checkout -q "$want" >&2 || die "$name：checkout $want 失敗"
+    git -C "$dir" -c advice.detachedHead=false checkout -q "$want" >&2 || die "${name}：checkout $want 失敗"
   fi
   echo "$want"
 }
@@ -127,7 +127,7 @@ dep_add() { # dep_add <名稱> <專案目錄>；登記一個依賴並遞迴解�
   [ -d "$dir" ] || die "依賴目錄不存在：$dir"
   [ -f "$dir/lakefile.toml" ] || die "依賴缺少 lakefile.toml：$dir"
   lname=$(toml_get name "$dir/lakefile.toml" "$name")
-  [ "$lname" = "$name" ] || die "依賴名稱不符：require 寫 $name，$dir/lakefile.toml 的 name 是 $lname"
+  [ "$lname" = "$name" ] || die "依賴名稱不符：require 寫 ${name}，$dir/lakefile.toml 的 name 是 $lname"
   ds=$(toml_get src "$dir/lakefile.toml" "src")
   DEPS="$DEPS $dir/$ds"
   DEPDIRS="$DEPDIRS $dir"
@@ -219,7 +219,7 @@ collect() { # collect <主檔路徑>；設定 VISITED/INPROG/ORDER
   while IFS= read -r imp; do
     [ -z "$imp" ] && continue
     mod=$(echo "$imp" | tr '.' '/')
-    mf=$(findmod "$mod") || die "找不到模組 $imp（搜尋 $srcdir 與依賴）"
+    mf=$(findmod "$mod") || die "找不到模組 ${imp}（搜尋 $srcdir 與依賴）"
     collect "$mf"
   done < <(grep -E '^import[[:space:]]' "$f" | awk '{print $2}' | tr -d '\r')
   VISITED="$VISITED$f "
@@ -387,15 +387,15 @@ LEAN
           if diff -u "tests/expected/$base.out" "build/test_$base.out" > /dev/null; then
             echo "  ✓ $base"; npass=$((npass + 1))
           else
-            echo "  ✗ $base（輸出不符）"; diff -u "tests/expected/$base.out" "build/test_$base.out" || true
+            echo "  ✗ ${base}（輸出不符）"; diff -u "tests/expected/$base.out" "build/test_$base.out" || true
             nfail=$((nfail + 1))
           fi
         else
-          echo "  ✓ $base（無黃金檔，輸出如下）"; cat "build/test_$base.out"
+          echo "  ✓ ${base}（無黃金檔，輸出如下）"; cat "build/test_$base.out"
           npass=$((npass + 1))
         fi
       else
-        echo "  ✗ $base（執行失敗）"; nfail=$((nfail + 1))
+        echo "  ✗ ${base}（執行失敗）"; nfail=$((nfail + 1))
       fi
     done
     echo "lake0: 測試 $npass 通過、$nfail 失敗"
