@@ -5,7 +5,9 @@
 #      同一個 .olean 再交給 leanchecker 重新做 kernel 檢查。
 #   2. tests/import/*.use.lean：先把同名的 tests/X.lean 編成模組 X，再用真 Lean 執行 use 檔，
 #      輸出必須與 tests/import/*.use.out 相同（#check 與 #eval 匯出的純函式）。
-#   3. SELF=1 時：lean0 自己編成 Lean0.olean，真 Lean import 後 #eval lean0 的函式，並跑 leanchecker。
+#   3. tests/import/*.cmp（v3.4）：tests/X.lean 由真 Lean 與 lean0 各編一次，用 tools/olean_cmp.lean 比對
+#      lean0 寫出的 kernel 常數（inductive、建構子、遞迴子、casesOn、below、brecOn、投影…）與編譯器快取。
+#   4. SELF=1 時：lean0 自己編成 Lean0.olean，真 Lean import 後 #eval lean0 的函式，並跑 leanchecker。
 # 環境變數：LEAN_BIN=lean 執行檔（預設 PATH 上的 lean），LEANCHECKER=leanchecker（預設 PATH 上的，或 lean 安裝目錄的 bin/）。
 set -u
 cd "$(dirname "$0")/.."
@@ -50,6 +52,18 @@ for u in tests/import/*.use.lean; do
     echo "  import：$b 的匯出函式在真 Lean 中 #check／#eval 正確"
   else fail=$((fail+1)); echo "  import：$b 的匯出函式結果不同：$(echo "$out" | head -3 | cut -c1-150)"; fi
 done
+# v3.4 tests/import/*.cmp：同一個 tests/X.lean 由真 Lean 與 lean0 各編一次，lean0 寫出的常數與編譯器快取必須與真 Lean 的相同
+for c in tests/import/*.cmp; do
+  [ -f "$c" ] || continue
+  b=$(basename "$c" .cmp)
+  mkdir -p "$T/ref_$b"
+  cp "tests/$b.lean" "$T/ref_$b/$b.lean"
+  LEAN0_OPTS=--olean-ir=$b "$L0" "tests/$b.lean" > "$T/$b.olean" 2>/dev/null
+  if (cd "$T/ref_$b" && timeout 300 "$LEAN" -o "$b.olean" "$b.lean" > /dev/null 2>&1) &&
+     out=$(timeout 300 "$LEAN" --run tools/olean_cmp.lean "$T/ref_$b/$b.olean" "$T/$b.olean" 2>&1) && echo "$out" | grep -q "olean_cmp ok"; then
+    echo "  import：$b 的常數與編譯器快取與真 Lean 編出的相同（$(echo "$out" | head -1)）"
+  else fail=$((fail+1)); echo "  import：$b 與真 Lean 編出的不同：$(echo "$out" | head -5 | cut -c1-200)"; fi
+done
 if [ "${SELF:-0}" = "1" ]; then
   LEAN0_OPTS=--olean-ir=Lean0 "$L0" lean0.lean > "$T/Lean0.olean"
   printf 'import Lean0\n#check startsWith\n#eval startsWith "lean0 rocks" "lean0"\n#eval strToNat "1234" 0 0\n' > "$T/U_Lean0.lean"
@@ -58,6 +72,12 @@ if [ "${SELF:-0}" = "1" ]; then
   if [ "$out" == "$want" ] && (cd "$T" && timeout 300 "$LC" Lean0 > /dev/null 2>&1); then
     echo "  import：真 Lean import lean0 自己的 IR .olean，#eval lean0 的函式正確，leanchecker 通過"
   else fail=$((fail+1)); echo "  import：Lean0 匯入失敗：$(echo "$out" | head -3 | cut -c1-150)"; fi
+  # v3.4 lean0 自己的型別：與真 Lean 編 lean0.lean 寫出的常數、快取逐項比對
+  mkdir -p "$T/ref_Lean0"; cp lean0.lean "$T/ref_Lean0/Lean0.lean"
+  if (cd "$T/ref_Lean0" && timeout 600 "$LEAN" -o Lean0.olean Lean0.lean > /dev/null 2>&1) &&
+     out=$(timeout 300 "$LEAN" --run tools/olean_cmp.lean "$T/ref_Lean0/Lean0.olean" "$T/Lean0.olean" 2>&1) && echo "$out" | grep -q "olean_cmp ok"; then
+    echo "  import：lean0 自己的型別與真 Lean 編出的相同（$(echo "$out" | head -1)）"
+  else fail=$((fail+1)); echo "  import：lean0 自己的型別與真 Lean 編出的不同：$(echo "$out" | head -5 | cut -c1-200)"; fi
 fi
 [ $fail = 0 ] && echo "import 測試通過"
 exit $((fail > 0))

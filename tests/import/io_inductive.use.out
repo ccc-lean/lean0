@@ -1,0 +1,24 @@
+"green"
+1
+3
+6
+2
+6
+("hi", 4)
+10
+"hi3"
+('q', true, 7, 1000, "blue", 5, 42, [1, 2], 'z')
+9
+@T.rec : {motive : T → Sort u_1} →
+  motive T.leaf →
+    ((x0 : T) → (x1 : Nat) → (x2 : T) → motive x0 → motive x2 → motive (x0.node x1 x2)) → (t : T) → motive t
+tsum : T → Nat
+4
+1
+[1, 3, 3]
+"p21=42"
+12
+"blue"
+10
+106
+"own=1"
