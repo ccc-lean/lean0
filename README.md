@@ -99,6 +99,18 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.2 变更（IR 品质：真正的引用计数）
+
+- IR 后端的 RC 改成仿 Lean `ExplicitRC` 的活跃度分析：变数最后一次使用后才 `dec`，还会用到时才在消耗前 `inc`；
+  并做借用参数推断（仿 `inferBorrow`，尾呼叫保持自有）。`Array.set!`、`String.push`、`ByteArray.push` 等在独占时就地更新。
+- lean0 在 ruolean 上自我编译（输出 C）：峰值记忆体 3.3 GB → 158 MB，时间 7.5 秒 → 3.8 秒。
+- 闭包只捕捉本体真的用到的变数（以前捕捉整个作用域，会让输出缓冲区被共用、每次 `push` 都整份复制）。
+- ruolean 上的 lean0 现在也能输出 `.olean`（`-o 档案`）：84 个黄金测试编成 C 与 IR `.olean` 都与原生 lean0 逐字节相同；
+  lean0 在 ruolean 上把自己编成 IR `.olean`，与原生产生的逐字节相同（IR 的不动点，26 秒）。
+- IR 宣告依 `Name.quickLt` 排序写出（真 Lean 对汇入模组的 IR 用二分搜寻）。把 lean0 的 IR 宣告交给真 Lean 的 IR 直译器执行，
+  编出的 `.olean` 与原生相同；直接 `import` 后执行还要等 v3.3 写出常数（Lean 靠常数找宣告所在的模组）。
+- 新测试 `tests/io_inplace.lean`（20 万次 `set!`、共用阵列不被改到）；`tools/ir_test.sh` 的 `SELF=1` 加上述比对。
+
 ## v3.1 变更（Lean IR 输出，ruolean 执行）
 
 - `LEAN0_OPTS=--olean-ir=<模组名> lean0 X.lean > X.olean`：把程式降成 Lean 4.36 的 IR（`IR.Decl`），写进 `.olean`，
