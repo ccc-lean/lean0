@@ -36,7 +36,7 @@
 | v3.2 ✅ | IR 品質 | 真正的所有權：活躍度分析的 `inc`/`dec`、借用參數推斷，讓 `Array.set!` 等就地更新；閉包只捕捉用到的變數；IR 宣告依 `Name.quickLt` 排序 | ruolean 上自我編譯峰值記憶體 3.3 GB → 158 MB、7.5 → 3.8 秒；ruolean 上的 lean0 把自己編成 IR `.olean` 與原生逐位元相同（不動點） |
 | v3.3 ✅ | kernel 常數 I | 寫出 kernel `Expr`（data 欄位照 Lean 4.36 公式算雜湊）與 `ConstantInfo`：`main` 與一階純函式（`Nat`/`String`/`Bool`/`Char` 及其 `List`/`Option`/`Array`）成為 `opaque` 常數，IR 接到別名宣告；寫出 LCNF 的 impure 簽名與 `extraConstNames` | 真 Lean `import` lean0 產出的 olean 後 `#check`／`#eval main` 與匯出函式成功（86 個黃金測試）；`leanchecker` 重新檢查全部通過；lean0 自己的 IR olean 也能被 import 並呼叫 |
 | v3.4 ✅ | kernel 常數 II | 使用者的 `inductive`／`structure` 寫成 `inductInfo`／`ctorInfo`／`recInfo`（含遞迴子規則，mutual 區塊依相依關係分組），另寫 `casesOn`、`below`／`brecOn`、投影函式與 `_flat_ctor`；編譯器快取（mono／impure 型別、trivial 結構、建構子 layout）與 `structureExt`；參數或回傳是使用者型別的函式（與真 Lean 表示法相同者）也匯出 | 真 Lean `import` 後對使用者型別 `match`、結構遞迴、`{ x := … }`、`#eval`；`leanchecker` 通過；常數與快取和真 Lean 編同一檔案的結果逐項相同（含 lean0 自己的 625 個常數） |
-| v3.5 | IR 完整性 | 多型函式匯出（universe 參數、隱式型別參數）；mutual 型別的 `below`／`brecOn`；建構子欄位名稱；字串改用 UTF-8 安全的操作；`#ext:` FFI 的 IR 版 | 真 Lean `import` 後呼叫多型函式；含 `#ext:` 的測試在 ruolean 執行正確 |
+| v3.5 ✅ | IR 完整性 | 多型函式匯出（隱式型別參數、函式型別參數）；mutual 型別的 `below`／`brecOn`；建構子欄位名稱；UTF-8 字串三種後端一致；`@[extern]` FFI 寫成 IR 的 `Decl.extern`（ruolean `--native`、真 Lean `--ffi-glue`＋`--load-dynlib`） | 真 Lean `import` 後呼叫多型函式與高階函式；含 `@[extern]` 的測試在 ruolean 與真 Lean 都執行正確；mutual 型別的常數與真 Lean 逐項相同 |
 | v3.6 | 讀真 `Init` | lean0 讀真 Lean 的 `Init` olean（名稱、型別、IR），用真 `Nat`/`List`/`String`/`Array` 取代自帶 prelude | lean0 程式 `import Init` 後編譯，連結真 Lean 的 runtime（或在 ruolean 執行） |
 | v3.7 | Elab I | 依值型別 `Expr`、universe、metavariable、一階 pattern unification；`--check` | 依值型別小語料 `#check` 結果與真 Lean 一致 |
 | v3.8 | Elab II | 型別類合成（tabled resolution）、隱式參數、coercion、`do` 記法完整版 | `Init` 中非 tactic 檔案可由 lean0 elaborate 並產出 olean，真 Lean kernel 接受 |
@@ -103,3 +103,10 @@
   只在 lean0 與真 Lean 的值表示法相同時匯出（列舉在簽名裡寫成 `tobj`，呼叫端會 box；有 `Bool`／`Char` 純量欄位或
   trivial 結構的不行）；lean0 自己匯出的函式從 151 個增加到 691 個，真 Lean 可以直接 `#eval compile "…" "" ""`。
   多型函式、mutual 型別的 `below`、UTF-8 字串、`#ext:` FFI 移到新的 v3.5「IR 完整性」，之後各版順延一號。
+- 2026-12-15（v3.5）：IR 完整性。多型函式的型別變數變成隱式參數 `{α : Type}`，IR 別名前面補 `◾` 參數；函式型別參數
+  （真 Lean 的閉包經 `lean_apply` 呼叫，引數與結果都是 box 過的）也匯出，`opaque` 的值沒有預設值時用同型別參數或 `sorryAx`。
+  `below`／`brecOn` 推廣到 mutual 區塊，`io_inductive` 的 81 個常數與真 Lean 相同；建構子欄位名稱照真 Lean 取名（`a`、`a_1`…）。
+  UTF-8 經檢查已經正確（lean0 的位元組原語只在字元邊界切開），加上三種後端的測試。`@[extern "c"]` 寫成 IR 的
+  `Decl.extern`：ruolean 讀 `ExternAttrData` 的 C 名稱，真 Lean 的直譯器卻用名稱編碼（`l___lean0_f`）找符號，所以新增
+  `--ffi-glue` 產生轉接函式；`runtime/lean0_ffi.h` 以 `-DLEAN0_FFI_LEAN_H` 切到 lean.h 的 ABI，同一份 C 檔兩邊共用。
+  universe 參數（`{α : Type u}`）沒有做：lean0 的使用者型別都在 `Type`，留到 v3.6 讀真 `Init` 時一起處理。

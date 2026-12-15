@@ -99,6 +99,19 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.5 变更（IR 完整性）
+
+- 多型函数汇出：型别变数变成隐式参数 `{α : Type}`，IR 别名宣告前面多出 `◾` 参数（与真 Lean 的呼叫惯例相同）；
+  函数型别的参数（`f : α → β`）也汇出。真 Lean `import` 后可以 `#eval myMap (fun x => x * 10) [1, 2, 3]`，
+  `α := Float`、`UInt64` 也正确。有型别类别参数的不汇出。
+- mutual 区块也写出 `below`／`brecOn.go`／`brecOn`（`motive_1`…、`F_1`…），真 Lean 可以对 lean0 的 mutual 型别写结构递回；
+  `io_inductive` 的 81 个常数与真 Lean 编出的逐项相同。
+- inductive 建构子的栏位名称写进 kernel 常数（没有名称的取 `a`、`a_1`…，与真 Lean 相同）。
+- `@[extern "c"]` FFI 的 IR 版：写成 `Decl.extern`。同一份 C 档以 `-DLEAN0_FFI_LEAN_H` 编译即改用 lean.h 的 ABI；
+  ruolean 用 `--native` 载入，真 Lean 用新的 `LEAN0_OPTS=--ffi-glue` 产生转接函数后 `--load-dynlib`。
+- 新测试：`tests/io_polyexp.lean`＋`tests/import/io_polyexp.use.lean`、`tests/io_utf8.lean`（C、IR、真 Lean 三种后端一致）、
+  `tests/ffi/ffi_ir.lean`（ruolean 与真 Lean 都执行）。
+
 ## v3.4 变更（kernel 常数 II：使用者型别）
 
 - 使用者的 `inductive`／`structure` 也写成 kernel 常数（`inductInfo`、`ctorInfo`、`recInfo`、`casesOn`、`below`／`brecOn`、
