@@ -105,7 +105,7 @@ end
 
 inductive CL where
   | nil
-  | cons (cname : String) (ar : Nat) (tys : TyL) (rest : CL)
+  | cons (cname : String) (ar : Nat) (tys : TyL) (fns : SL) (rest : CL)
   deriving Inhabited
 
 mutual
@@ -2121,9 +2121,15 @@ partial def parseBinderTyDone (names : SL) (p : TR) : PBR :=
     | PBR.mk ps2 ts2 rs2 => PBR.mk (slAppend names ps2) (tyRepHead names t ts2) rs2)
 end
 
-def consCL (cname : String) (n : Nat) (tys : TyL) (c : CLR) : CLR :=
+def consCL (cname : String) (n : Nat) (tys : TyL) (fns : SL) (c : CLR) : CLR :=
   match c with
-  | CLR.mk cl clr => CLR.mk (CL.cons cname n tys cl) clr
+  | CLR.mk cl clr => CLR.mk (CL.cons cname n tys fns cl) clr
+
+-- v3.5 建構子簽名裡箭頭左側的參數沒有名稱（kernel 常數裡由 kFixNames 補成 a、a_1…）
+partial def fnArgsNm (t : Ty) : SL :=
+  match t with
+  | Ty.fn _ b => SL.cons "" (fnArgsNm b)
+  | _ => SL.nil
 
 -- v2.6 建構子型別簽名 `| node : Tree α → α → Tree α → Tree α`：取箭頭左側為參數型別
 partial def fnArgsTy (t : Ty) : TyL :=
@@ -2148,11 +2154,11 @@ partial def parseCtors (ts : TL) : CLR :=
 
 partial def parseCtorGroups (cname : String) (pb : PBR) : CLR :=
   match pb with
-  | PBR.mk ps tys r => if isSym (tokOf r) ":" then parseCtorSig cname ps tys (parseTyArrow (restOf r)) else consCL cname (slLen ps) tys (parseCtors r)
+  | PBR.mk ps tys r => if isSym (tokOf r) ":" then parseCtorSig cname ps tys (parseTyArrow (restOf r)) else consCL cname (slLen ps) tys ps (parseCtors r)
 
 partial def parseCtorSig (cname : String) (ps : SL) (tys : TyL) (p : TR) : CLR :=
   match p with
-  | TR.mk t r => consCL cname (slLen ps + tylCount (fnArgsTy t)) (tylCat tys (fnArgsTy t)) (parseCtors r)
+  | TR.mk t r => consCL cname (slLen ps + tylCount (fnArgsTy t)) (tylCat tys (fnArgsTy t)) (slAppend ps (fnArgsNm t)) (parseCtors r)
 end
 
 mutual
@@ -2608,12 +2614,12 @@ partial def drvEqs (i : Nat) (n : Nat) : String :=
 partial def drvRows (tn : String) (cl : CL) : String :=
   match cl with
   | CL.nil => ""
-  | CL.cons cn ar _ r => "  | " ++ tn ++ "." ++ cn ++ drvVars "x" 0 ar ++ ", " ++ tn ++ "." ++ cn ++ drvVars "y" 0 ar ++ " => " ++ drvEqs 0 ar ++ "\n" ++ drvRows tn r
+  | CL.cons cn ar _ _ r => "  | " ++ tn ++ "." ++ cn ++ drvVars "x" 0 ar ++ ", " ++ tn ++ "." ++ cn ++ drvVars "y" 0 ar ++ " => " ++ drvEqs 0 ar ++ "\n" ++ drvRows tn r
 
 partial def clLen (cl : CL) : Nat :=
   match cl with
   | CL.nil => 0
-  | CL.cons _ _ _ r => 1 + clLen r
+  | CL.cons _ _ _ _ r => 1 + clLen r
 
 partial def drvSrc (d : Decl) : String :=
   match d with
@@ -2836,7 +2842,7 @@ def parseSrc (ts0 : TL) : DL := (let ts := letRecPass (abbrevPass ts0);
 partial def clTag (tn : String) (cl : CL) (name : String) (i : Nat) : Nat :=
   match cl with
   | CL.nil => 0
-  | CL.cons cn _ _ rest => if strEq (tn ++ "." ++ cn) name then i + 1 else clTag tn rest name (i + 1)
+  | CL.cons cn _ _ _ rest => if strEq (tn ++ "." ++ cn) name then i + 1 else clTag tn rest name (i + 1)
 
 def declCtorTag (d : Decl) (name : String) : Nat :=
   match d with
@@ -3088,7 +3094,7 @@ partial def fnBuckets (ds : DL) (fb : Array DL) : Array DL :=
 partial def clKeys (tn : String) (cl : CL) : SL :=
   match cl with
   | CL.nil => SL.nil
-  | CL.cons cn _ _ rest => SL.cons (tn ++ "." ++ cn) (clKeys tn rest)
+  | CL.cons cn _ _ _ rest => SL.cons (tn ++ "." ++ cn) (clKeys tn rest)
 
 def declKeys (d : Decl) : SL :=
   match d with
@@ -3491,7 +3497,7 @@ partial def paramsTy (ps : SL) : TyL :=
 partial def clCtorTy (tn : String) (ps : SL) (cl : CL) (name : String) : Ty :=
   match cl with
   | CL.nil => anyTy
-  | CL.cons cn _ tys rest => if strEq (tn ++ "." ++ cn) name then fnChain tys (Ty.con tn (paramsTy ps)) else clCtorTy tn ps rest name
+  | CL.cons cn _ tys _ rest => if strEq (tn ++ "." ++ cn) name then fnChain tys (Ty.con tn (paramsTy ps)) else clCtorTy tn ps rest name
 
 partial def fieldAt (fs : SL) (tys : TyL) (f : String) : Ty :=
   match fs with
@@ -3789,7 +3795,7 @@ partial def freshPairs (xs : EL) (st : TSt) : TLS :=
 
 partial def clOne (tn : String) (cl : CL) : String :=
   match cl with
-  | CL.cons cn _ _ CL.nil => tn ++ "." ++ cn
+  | CL.cons cn _ _ _ CL.nil => tn ++ "." ++ cn
   | _ => ""
 
 partial def anonCtor (ds : DL) (tn : String) : String :=
@@ -6368,7 +6374,7 @@ def genCtorFn (cn : String) (n : Nat) (tag : Nat) : String :=
 partial def genCtorList (tn : String) (cl : CL) (i : Nat) : String :=
   match cl with
   | CL.nil => ""
-  | CL.cons cn ar _ rest => genCtorFn (tn ++ "." ++ cn) ar i ++ genCtorList tn rest (i + 1)
+  | CL.cons cn ar _ _ rest => genCtorFn (tn ++ "." ++ cn) ar i ++ genCtorList tn rest (i + 1)
 
 def genCtorD (d : Decl) : String :=
   match d with
@@ -7792,7 +7798,7 @@ def mkArg (v : String) (pfx : String) : String :=
 partial def nsAddCtors (tn : String) (cl : CL) (acc : SL) : SL :=
   match cl with
   | CL.nil => acc
-  | CL.cons cn _ _ rest => nsAddCtors tn rest (SL.cons (tn ++ "." ++ cn) acc)
+  | CL.cons cn _ _ _ rest => nsAddCtors tn rest (SL.cons (tn ++ "." ++ cn) acc)
 
 partial def nsCollect (cur : DL) (stack : SL) (acc : SL) : SL :=
   match cur with
@@ -7932,7 +7938,7 @@ partial def nsRewriteInst (cur : DL) (stack : SL) (opened : SL) (names : Array S
 partial def rwNsCL (cl : CL) (stack : SL) (opened : SL) (names : Array SL) : CL :=
   match cl with
   | CL.nil => CL.nil
-  | CL.cons cn ar tys rest => CL.cons cn ar (rwNsTyL tys stack opened names) (rwNsCL rest stack opened names)
+  | CL.cons cn ar tys fns rest => CL.cons cn ar (rwNsTyL tys stack opened names) fns (rwNsCL rest stack opened names)
 
 partial def nsRewrite (cur : DL) (stack : SL) (opened : SL) (names : Array SL) : DL :=
   match cur with
@@ -8070,7 +8076,7 @@ partial def ctorSigArgs (tys : TyL) (i : Nat) : String :=
 partial def sigCtors (cl : CL) : String :=
   match cl with
   | CL.nil => ""
-  | CL.cons cn _ tys rest => "\n  | " ++ cn ++ ctorSigArgs tys 0 ++ sigCtors rest
+  | CL.cons cn _ tys _ rest => "\n  | " ++ cn ++ ctorSigArgs tys 0 ++ sigCtors rest
 
 partial def sigFields (fl : SL) (ftys : TyL) : String :=
   match fl with
@@ -8530,10 +8536,21 @@ partial def kSLList (xs : SL) : List String :=
   | SL.nil => []
   | SL.cons h r => h :: kSLList r
 
+-- v3.5 沒有名稱的欄位與真 Lean 一樣取 a、a_1、a_2…（避開已用過的名稱）
+partial def kFreshA (used : List String) (k : Nat) : String :=
+  (let n := if k == 0 then "a" else "a_" ++ toString k;
+   if kIn used n then kFreshA used (k + 1) else n)
+
+partial def kFixNames (ns : List String) (used : List String) : List String :=
+  match ns with
+  | [] => []
+  | n :: r => (let m := if strEq n "" || startsWith n "_" then kFreshA used 0 else n;
+    m :: kFixNames r (m :: used))
+
 partial def kCtors (tn : String) (cl : CL) : List KC :=
   match cl with
   | CL.nil => []
-  | CL.cons cn _ tys rest => KC.mk (tn ++ "." ++ cn) (kTyList tys) [] :: kCtors tn rest
+  | CL.cons cn _ tys fns rest => KC.mk (tn ++ "." ++ cn) (kTyList tys) (kFixNames (kSLList fns) []) :: kCtors tn rest
 
 -- 哨兵 __preludeEnd 之後的 inductive／structure
 partial def kIndsOf (ds : DL) (after : Bool) : List KI :=
@@ -8729,10 +8746,18 @@ partial def kAllCtors (mem : List KI) : List (KI × KC) :=
   | i :: r => i.ics.map (fun c => (i, c)) ++ kAllCtors r
 
 -- 依序綁定 motive（tag 7 時 implicit）
-partial def kBindMotives (env : List String) (ps : List String) (ms : List KI) (tag bi : Nat) (k : List String → KE) : KE :=
+def kMotNm (n k : Nat) : String := if n == 1 then "motive" else "motive_" ++ toString k
+
+-- v3.5 單一型別叫 motive，mutual 區塊叫 motive_1、motive_2…（與真 Lean 相同）
+partial def kBindMotsM (env : List String) (ps : List String) (ms : List KI) (n k1 tag : Nat) (k : List String → KE) : KE :=
   match ms with
   | [] => k env
-  | m :: r => kBindI tag "motive" (kMotiveTy env ps m.iname) (kBindMotives (("m:" ++ m.iname) :: env) ps r tag bi k) bi
+  | m :: r => kBindI tag (kMotNm n k1) (kMotiveTy env ps m.iname) (kBindMotsM (("m:" ++ m.iname) :: env) ps r n (k1 + 1) tag k) 1
+
+partial def kMemCtors (mem : List KI) : List KC :=
+  match mem with
+  | [] => []
+  | i :: r => i.ics ++ kMemCtors r
 
 partial def kBindMinors (env : List String) (blk : List String) (cs : List (KI × KC)) (tag : Nat) (k : List String → KE) : KE :=
   match cs with
@@ -8741,7 +8766,7 @@ partial def kBindMinors (env : List String) (blk : List String) (cs : List (KI �
 
 -- 參數、motive、minor 的完整前綴（tag 7 = ∀ 用於型別、6 = λ 用於規則）
 def kRecPrefix (ps : List String) (mem : List KI) (blk : List String) (tag : Nat) (k : List String → KE) : KE :=
-  kPiParams [] ps 1 tag (fun e1 => kBindMotives e1 ps mem tag 1 (fun e2 => kBindMinors e2 blk (kAllCtors mem) tag k))
+  kPiParams [] ps 1 tag (fun e1 => kBindMotsM e1 ps mem mem.length 1 tag (fun e2 => kBindMinors e2 blk (kAllCtors mem) tag k))
 
 -- T.rec 的型別：… → ∀ (t : T 參數), motive_T t
 def kRecType (ps : List String) (mem : List KI) (blk : List String) (i : KI) : KE :=
@@ -8924,90 +8949,109 @@ def kFst (r : Nat × String) : Nat :=
   match r with
   | (a, _) => a
 
-def kMot (env : List String) (i : KI) : KE := kVar env ("m:" ++ i.iname)
+def kSnd (r : Nat × String) : String :=
+  match r with
+  | (_, b) => b
+
+-- 遞迴欄位 fi 的型別名稱
+partial def kRecTy (rs : List (Nat × String)) (fi : Nat) : String :=
+  match rs with
+  | [] => ""
+  | (a, b) :: r => if a == fi then b else kRecTy r fi
+
+def kMotN (env : List String) (n : String) : KE := kVar env ("m:" ++ n)
 
 def kFV (env : List String) (fi : Nat) : KE := kVar env ("f:" ++ toString fi)
 
 def kIHV (env : List String) (fi : Nat) : KE := kVar env ("ih:" ++ toString fi)
 
--- 參數 motive 的前綴（implicit），之後接 k
-def kBelowPre (i : KI) (tag : Nat) (k : List String → KE) : KE :=
-  kPiParams [] i.ips 1 tag (fun e1 => kBindI tag "motive" (kMotiveTy e1 i.ips i.iname) (k (("m:" ++ i.iname) :: e1)) 1)
+-- v3.5 mutual 區塊：每個成員各一個 motive 與 F_1…
+def kBelowPre (mem : List KI) (i : KI) (tag : Nat) (k : List String → KE) : KE :=
+  kPiParams [] i.ips 1 tag (fun e1 => kBindMotsM e1 i.ips mem mem.length 1 tag k)
 
-def kBelowApp (env : List String) (i : KI) (t : KE) : KE :=
-  kApps (kConstLs (i.iname ++ ".below") [kLU]) (kPVars env i.ips ++ [kMot env i, t])
+def kMotsV (env : List String) (mem : List KI) : List KE := mem.map (fun j => kMotN env j.iname)
 
-def kBelowType (i : KI) : KE :=
-  kBelowPre i 7 (fun e => kPi "t" (kIApp e i.ips i.iname) (kSortK kLM))
+def kBelowApp (env : List String) (mem : List KI) (j : KI) (t : KE) : KE :=
+  kApps (kConstLs (j.iname ++ ".below") [kLU]) (kPVars env j.ips ++ kMotsV env mem ++ [t])
 
-def kBelowVal (i : KI) : KE :=
-  kBelowPre i 6 (fun e => kLam "t" (kIApp e i.ips i.iname)
-    (kApps (kConstLs (i.iname ++ ".rec") [kLSucc kLM])
-      (kPVars ("t" :: e) i.ips ++ [kLam "t" (kIApp ("t" :: e) i.ips i.iname) (kSortK kLM)]
-       ++ i.ics.map (fun c => kPiFieldsN c.cfs ("t" :: e) c.cty 0 6 (fun e2 =>
-            (let rs := kRecFields [i.iname] c.cty 0;
-             kLamIHsT e2 rs (fun _e _f => kSortK kLM) (fun e3 =>
-               kFoldPProd (rs.map (fun r => kPProd kLU kLM (kApp (kMot e3 i) (kFV e3 (kFst r))) (kIHV e3 (kFst r))))))))
-       ++ [kBVar 0])))
+def kBelowType (mem : List KI) (i : KI) : KE :=
+  kBelowPre mem i 7 (fun e => kPi "t" (kIApp e i.ips i.iname) (kSortK kLM))
 
--- F_1 : ∀ (t : I 參數), I.below 參數 motive t → motive t
-def kFTy (env : List String) (i : KI) : KE :=
-  kPi "t" (kIApp env i.ips i.iname) (kPi "f" (kBelowApp ("t" :: env) i (kBVar 0)) (kApp (kMot ("#" :: "t" :: env) i) (kBVar 1)))
-
-def kPairTy (env : List String) (i : KI) (t : KE) : KE := kPProd kLU kLM (kApp (kMot env i) t) (kBelowApp env i t)
-
-def kGoType (i : KI) : KE :=
-  kBelowPre i 7 (fun e => kPi "t" (kIApp e i.ips i.iname) (kPi "F_1" (kFTy ("t" :: e) i)
-    (kPairTy ("F_1" :: "t" :: e) i (kVar ("F_1" :: "t" :: e) "t"))))
-
-def kGoMinor (env : List String) (i : KI) (c : KC) : KE :=
+def kBelowMinor (env : List String) (blk : List String) (c : KC) : KE :=
   kPiFieldsN c.cfs env c.cty 0 6 (fun e2 =>
-    (let rs := kRecFields [i.iname] c.cty 0;
-     kLamIHsT e2 rs (fun e fi => kPairTy e i (kFV e fi)) (fun e3 =>
-       (let cv := kApps (kConst c.cn) (kPVars e3 i.ips ++ kFVars e3 c.cty.length 0);
-        let ts := rs.map (fun r => kPairTy e3 i (kFV e3 (kFst r)));
+    (let rs := kRecFields blk c.cty 0;
+     kLamIHsT e2 rs (fun _e _f => kSortK kLM) (fun e3 =>
+       kFoldPProd (rs.map (fun r => kPProd kLU kLM (kApp (kMotN e3 (kSnd r)) (kFV e3 (kFst r))) (kIHV e3 (kFst r)))))))
+
+def kBelowVal (mem : List KI) (i : KI) : KE :=
+  (let blk := mem.map (fun j => j.iname);
+   kBelowPre mem i 6 (fun e => kLam "t" (kIApp e i.ips i.iname)
+    (kApps (kConstLs (i.iname ++ ".rec") [kLSucc kLM])
+      (kPVars ("t" :: e) i.ips ++ mem.map (fun j => kLam "t" (kIApp ("t" :: e) j.ips j.iname) (kSortK kLM))
+       ++ (kMemCtors mem).map (fun c => kBelowMinor ("t" :: e) blk c)
+       ++ [kBVar 0]))))
+
+-- F_j : ∀ (t : I_j 參數), I_j.below 參數 motives t → motive_j t
+def kFTy (env : List String) (mem : List KI) (j : KI) : KE :=
+  kPi "t" (kIApp env j.ips j.iname) (kPi "f" (kBelowApp ("t" :: env) mem j (kBVar 0)) (kApp (kMotN ("#" :: "t" :: env) j.iname) (kBVar 1)))
+
+partial def kBindFs (env : List String) (mem : List KI) (ms : List KI) (k1 tag : Nat) (k : List String → KE) : KE :=
+  match ms with
+  | [] => k env
+  | j :: r => kBindI tag ("F_" ++ toString k1) (kFTy env mem j) (kBindFs (("F:" ++ j.iname) :: env) mem r (k1 + 1) tag k) 0
+
+def kFsV (env : List String) (mem : List KI) : List KE := mem.map (fun j => kVar env ("F:" ++ j.iname))
+
+def kPairTy (env : List String) (mem : List KI) (n : String) (t : KE) : KE :=
+  kPProd kLU kLM (kApp (kMotN env n) t) (kBelowApp env mem (kFindI mem n) t)
+
+def kGoType (mem : List KI) (i : KI) : KE :=
+  kBelowPre mem i 7 (fun e => kPi "t" (kIApp e i.ips i.iname) (kBindFs ("t" :: e) mem mem 1 7 (fun e2 =>
+    kPairTy e2 mem i.iname (kVar e2 "t"))))
+
+def kGoMinor (env : List String) (mem : List KI) (blk : List String) (j : KI) (c : KC) : KE :=
+  kPiFieldsN c.cfs env c.cty 0 6 (fun e2 =>
+    (let rs := kRecFields blk c.cty 0;
+     kLamIHsT e2 rs (fun e fi => kPairTy e mem (kRecTy rs fi) (kFV e fi)) (fun e3 =>
+       (let cv := kApps (kConst c.cn) (kPVars e3 j.ips ++ kFVars e3 c.cty.length 0);
+        let ts := rs.map (fun r => kPairTy e3 mem (kSnd r) (kFV e3 (kFst r)));
         let b := kFoldPMk ts (rs.map (fun r => kIHV e3 (kFst r)));
-        kApps (kConstLs "PProd.mk" [kLU, kLM]) [kApp (kMot e3 i) cv, kFoldPProd ts, kApps (kVar e3 "F_1") [cv, b], b]))))
+        kApps (kConstLs "PProd.mk" [kLU, kLM]) [kApp (kMotN e3 j.iname) cv, kFoldPProd ts, kApps (kVar e3 ("F:" ++ j.iname)) [cv, b], b]))))
 
-def kGoVal (i : KI) : KE :=
-  kBelowPre i 6 (fun e => kLam "t" (kIApp e i.ips i.iname) (kLam "F_1" (kFTy ("t" :: e) i)
-    (let e2 := "F_1" :: "t" :: e;
+def kGoVal (mem : List KI) (i : KI) : KE :=
+  (let blk := mem.map (fun j => j.iname);
+   kBelowPre mem i 6 (fun e => kLam "t" (kIApp e i.ips i.iname) (kBindFs ("t" :: e) mem mem 1 6 (fun e2 =>
      kApps (kConstLs (i.iname ++ ".rec") [kLM])
-       (kPVars e2 i.ips ++ [kLam "t" (kIApp e2 i.ips i.iname) (kPairTy ("t" :: e2) i (kBVar 0))]
-        ++ i.ics.map (fun c => kGoMinor e2 i c) ++ [kVar e2 "t"]))))
+       (kPVars e2 i.ips ++ mem.map (fun j => kLam "t" (kIApp e2 j.ips j.iname) (kPairTy ("t" :: e2) mem j.iname (kBVar 0)))
+        ++ (kAllCtors mem).map (fun jc => (match jc with | (j, c) => kGoMinor e2 mem blk j c)) ++ [kVar e2 "t"])))))
 
-def kBrecType (i : KI) : KE :=
-  kBelowPre i 7 (fun e => kPi "t" (kIApp e i.ips i.iname) (kPi "F_1" (kFTy ("t" :: e) i)
-    (kApp (kMot ("F_1" :: "t" :: e) i) (kBVar 1))))
+def kBrecType (mem : List KI) (i : KI) : KE :=
+  kBelowPre mem i 7 (fun e => kPi "t" (kIApp e i.ips i.iname) (kBindFs ("t" :: e) mem mem 1 7 (fun e2 =>
+    kApp (kMotN e2 i.iname) (kVar e2 "t"))))
 
-def kBrecVal (i : KI) : KE :=
-  kBelowPre i 6 (fun e => kLam "t" (kIApp e i.ips i.iname) (kLam "F_1" (kFTy ("t" :: e) i)
-    (let e2 := "F_1" :: "t" :: e;
-     kProj "PProd" 0 (kApps (kConstLs (i.iname ++ ".brecOn.go") [kLU]) (kPVars e2 i.ips ++ [kMot e2 i, kVar e2 "t", kVar e2 "F_1"])))))
+def kBrecVal (mem : List KI) (i : KI) : KE :=
+  kBelowPre mem i 6 (fun e => kLam "t" (kIApp e i.ips i.iname) (kBindFs ("t" :: e) mem mem 1 6 (fun e2 =>
+    kProj "PProd" 0 (kApps (kConstLs (i.iname ++ ".brecOn.go") [kLU]) (kPVars e2 i.ips ++ kMotsV e2 mem ++ [kVar e2 "t"] ++ kFsV e2 mem)))))
 
 def kAbbrevDef (nm : String) (ty v : KE) : (String × OV) :=
   (nm, OV.ctor 1 (olList [OV.ctor 0 (olList [kCVal nm ["u"] ty, v.kv, OV.sc 1, kNames [nm]]) (olBytes [1])]) ByteArray.empty)
 
--- 單一型別、遞迴的區塊才有
+partial def kBrecGo (mem : List KI) (is : List KI) : List (String × OV) :=
+  match is with
+  | [] => []
+  | i :: r => [kAbbrevDef (i.iname ++ ".below") (kBelowType mem i) (kBelowVal mem i),
+       kAbbrevDef (i.iname ++ ".brecOn.go") (kGoType mem i) (kGoVal mem i),
+       kAbbrevDef (i.iname ++ ".brecOn") (kBrecType mem i) (kBrecVal mem i)] ++ kBrecGo mem r
+
+-- 遞迴的區塊才有（v3.5 含 mutual 區塊）
 def kBrecConsts (mem : List KI) (isRec : Bool) : List (String × OV) :=
-  match mem with
-  | [i] => if isRec then
-      [kAbbrevDef (i.iname ++ ".below") (kBelowType i) (kBelowVal i),
-       kAbbrevDef (i.iname ++ ".brecOn.go") (kGoType i) (kGoVal i),
-       kAbbrevDef (i.iname ++ ".brecOn") (kBrecType i) (kBrecVal i)]
-    else []
-  | _ => []
+  if isRec then kBrecGo mem mem else []
 
 -- 一個區塊的全部常數（名稱, ConstantInfo）
 def kHeadPs (mem : List KI) : List String :=
   match mem with
   | i :: _ => i.ips
   | [] => []
-
-partial def kMemCtors (mem : List KI) : List KC :=
-  match mem with
-  | [] => []
-  | i :: r => i.ics ++ kMemCtors r
 
 def kBlockRec (blk : List String) (mem : List KI) : Bool :=
   (kMemCtors mem).any (fun c => !((kRecFields blk c.cty 0).isEmpty))
@@ -9441,7 +9485,7 @@ def kCacheEntries (is0 : List KI) (ok : List String) : List OV :=
       kConcatP (is.map (fun i => i.ics.map (fun c => (c.cn, (kCtorMono is i c).kv))));
     let imp := is.map (fun i => (i.iname, (kConst (kImpDecl i)).kv));
     let lay := kConcatP (is.map (fun i => kIdxLayouts is i.ics 0));
-    let brec := (is.filter (fun i => kIn (kReach is (kIUsers i.ics []) []) i.iname && (kBlockOf is i.iname).length == 1)).map (fun i => i.iname);
+    let brec := (is.filter (fun i => kIn (kReach is (kIUsers i.ics []) []) i.iname)).map (fun i => i.iname);
     [olEntry "Lean.auxRecExt" (kSortedNames (is.map (fun i => i.iname ++ ".casesOn") ++ brec.map (fun n => n ++ ".below") ++ brec.map (fun n => n ++ ".brecOn"))),
      olEntry "_private.Lean.Compiler.LCNF.MonoTypes.0.Lean.Compiler.LCNF.trivialStructureInfoExt" (kSortedPairs triv),
      olEntry "Lean.Compiler.LCNF.monoTypeExt" (kSortedPairs mono),

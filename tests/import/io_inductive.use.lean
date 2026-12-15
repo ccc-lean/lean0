@@ -50,3 +50,14 @@ theorem size_leaf : size .leaf = 0 := rfl
 #eval size (mkTree 10)
 #eval ts [mkTree 3, T.node .leaf 100 .leaf]
 #eval pDesc { x := 1, s := "own" }
+mutual
+def evLen : Ev → Nat
+  | .z => 0
+  | .s o => odLen o + 1
+def odLen : Od → Nat
+  | .s e => evLen e + 2
+end
+#eval evLen (Ev.s (Od.s (Ev.s (Od.s Ev.z))))
+theorem evLen_z : evLen .z = 0 := rfl
+#check @Ev.brecOn
+#check @Ev.rec

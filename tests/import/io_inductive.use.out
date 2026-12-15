@@ -10,8 +10,7 @@
 ('q', true, 7, 1000, "blue", 5, 42, [1, 2], 'z')
 9
 @T.rec : {motive : T → Sort u_1} →
-  motive T.leaf →
-    ((x0 : T) → (x1 : Nat) → (x2 : T) → motive x0 → motive x2 → motive (x0.node x1 x2)) → (t : T) → motive t
+  motive T.leaf → ((l : T) → (v : Nat) → (r : T) → motive l → motive r → motive (l.node v r)) → (t : T) → motive t
 tsum : T → Nat
 4
 1
@@ -22,3 +21,11 @@ tsum : T → Nat
 10
 106
 "own=1"
+6
+@Ev.brecOn : {motive_1 : Ev → Sort u_1} →
+  {motive_2 : Od → Sort u_1} →
+    (t : Ev) → ((t : Ev) → t.below → motive_1 t) → ((t : Od) → t.below → motive_2 t) → motive_1 t
+@Ev.rec : {motive_1 : Ev → Sort u_1} →
+  {motive_2 : Od → Sort u_1} →
+    motive_1 Ev.z →
+      ((o : Od) → motive_2 o → motive_1 (Ev.s o)) → ((e : Ev) → motive_1 e → motive_2 (Od.s e)) → (t : Ev) → motive_1 t
