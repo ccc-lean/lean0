@@ -2754,7 +2754,7 @@ inductive AbL where
 partial def tlHasAbbrev (ts : TL) : Bool :=
   match ts with
   | TL.nil => false
-  | TL.cons t _ r => isKw t "abbrev" || tlHasAbbrev r
+  | TL.cons t _ r => if isKw t "abbrev" then true else tlHasAbbrev r
 
 partial def abTake (ts : TL) (acc : TL) : TL :=
   if isTopKw (tokOf ts) || isSym (tokOf ts) "@" then revTL acc TL.nil
@@ -6450,8 +6450,28 @@ partial def lowerT (ds : DL) (n : Nat) (e : Expr) (fname : String) (ps : SL) : C
      CodeR.mk (declTmp t ++ c1.code ++ "return " ++ t ++ ";\n") c1.nxt)
 end
 
+-- v3.12：尾端位置的 a || f x、a && f x 改寫成 if，讓自我遞迴變成迴圈（長串列上不會用完堆疊）
+mutual
+partial def tailBoolA (arms : AL) : AL :=
+  match arms with
+  | AL.nil => AL.nil
+  | AL.cons cn vs body rest => AL.cons cn vs (tailBool body) (tailBoolA rest)
+
+partial def tailBool (e : Expr) : Expr :=
+  match e with
+  | Expr.bin op a b =>
+    if strEq op "||" then Expr.ifE a (Expr.call "Bool.true" EL.nil) (tailBool b)
+    else if strEq op "&&" then Expr.ifE a (tailBool b) (Expr.call "Bool.false" EL.nil)
+    else e
+  | Expr.ifE c t f => Expr.ifE c (tailBool t) (tailBool f)
+  | Expr.mat x arms => Expr.mat x (tailBoolA arms)
+  | Expr.letE x v b => Expr.letE x v (tailBool b)
+  | _ => e
+end
+
 -- 函式主體：尾迴圈或直線語句
-def genFnBody (ds : DL) (fname : String) (ps : SL) (body : Expr) : String :=
+def genFnBody (ds : DL) (fname : String) (ps : SL) (body0 : Expr) : String :=
+  let body := if hasSelfTail fname (tailBool body0) then tailBool body0 else body0;
   let ct := lowerT ds 0 body fname ps;
   let cv := lowerV ds 0 body "_r";
   if hasSelfTail fname body then
