@@ -31,7 +31,7 @@
 
 | 版本 | 主題 | 關鍵交付 | 驗收 |
 |---|---|---|---|
-| v3.0 | olean 寫出器 | 以 Lean 4.36 compacted region 格式寫出 `.olean`（檔頭、物件圖、`Name`、`ModuleData`） | `ruolean inspect` 與真 Lean 的 `#eval` 讀回內容一致 |
+| v3.0 ✅ | olean 寫出器 | 以 Lean 4.36 compacted region 格式寫出 `.olean`（檔頭、物件圖、`Name`、`ModuleData`） | `ruolean inspect` 與真 Lean 的 `#eval` 讀回內容一致 |
 | v3.1 | λRC IR 輸出 | lean0 的 typed IR 降到 Lean 的 `IR.Decl`（`FnBody`/`Expr`/`IRType`），寫進 olean 的 IR 擴充 | `ruolean run X.olean main` 輸出與 lean0 原生執行逐位元一致；lean0 自舉產物可在 ruolean 上跑 |
 | v3.2 | kernel `Expr` | 為每個宣告產生 kernel 層 `Expr`／`ConstantInfo`（先限 inductive、def、structure） | 真 Lean `import` lean0 產出的 olean 並 `#check`／`#eval` 成功；kernel 重新檢查通過 |
 | v3.3 | 讀真 `Init` | lean0 讀真 Lean 的 `Init` olean（名稱、型別、IR），用真 `Nat`/`List`/`String`/`Array` 取代自帶 prelude | lean0 程式 `import Init` 後編譯，連結真 Lean 的 runtime（或在 ruolean 執行） |
@@ -65,3 +65,6 @@
 
 - 2026-12-14（v2.3）：建立本文件；原 roadmap2.x 的 v2.4 Elab、v2.5 Kernel、
   v2.6 Tactic、lake0 v1.0 併入 v3.4–v3.8。
+- 2026-12-15（v3.0）：olean 寫出器完成。驗收改為更嚴格的「空模組與 `lean -o` 逐位元相同」（7 個模組名稱）＋真 Lean
+  `import` 成功＋`ruolean inspect` 讀得懂。寫出器用 lean0 子集寫成（`lean0.lean` 第 11 節），種子與自編譯產物輸出相同。
+  基底位址算法（`Name.hash % 0x7f0000000000`，64 KiB 對齊）與結構共用都對照 Lean 原始碼確認。

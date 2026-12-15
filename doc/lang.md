@@ -132,6 +132,7 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
   但只在兩邊型別於推斷當下都已知時；未標注的 lambda 參數須寫 `fun (x : Int) => …`。
 - `(fun x => e) a`（直接套用括號內的 lambda）可用（v2.10 起）。
 - 頂層名稱不可重複（v2.11 起報 `重複定義的名稱`，與真 Lean 一致）。
+- 不同 structure 可以有同名欄位（v3.0 起依接收者型別找欄位位置）。
 - 單子只支援 `Option`、`Except`（與 `IO`、`Id.run`）；`StateM`、`try … catch` 不支援。
 
 ## 6. 語法覆蓋矩陣（v2.11 盤點）
@@ -196,3 +197,14 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
 不再補空 `default`）。變數語意：`let x := v` 若 `x` 已在作用域（含 `do`
 區塊的 `x := v` 語句）則降為賦值；否則以 `{ V v_x = ...; }` 開新作用域。
 閉包呼叫依 arity 走 `rt_ap0..3`，≥4 個參數退回 `rt_apply`。
+
+## 9. `.olean` 寫出（v3.0）
+
+- `LEAN0_OPTS=--olean=<模組名> lean0 X.lean > X.olean`（種子：`LEAN0_OPTS=--olean=<模組名> lean --run lean0.lean -o X.olean X.lean`）。
+- 格式：Lean 4.36 的 compacted region（檔頭版本 2）。檔頭之後是物件圖：子物件在前（後序），內容相同的物件只寫一份
+  （與 Lean 的 `object_compactor` 一樣做結構共用），根物件位址寫在 0x58；基底位址 = 模組名稱 `Name` 雜湊
+  `% 0x7f0000000000`，再對齊 64 KiB。`Name` 的雜湊（MurmurHash64A 種子 11 與 `mixHash`）存在建構子的純量區。
+- v3.0 寫出的是「空模組」的 `ModuleData`：`import Init`（一般與 meta 各一筆）、沒有常數、兩筆環境擴充
+  （`modPkgExt`、`deprecatedModuleExt`）。對空的 Lean 檔，結果與 `lean -o` 逐位元相同；真 Lean 可以 `import` 它，
+  `ruolean inspect` 讀得懂。程式裡的定義還不會寫進去：常數（kernel `Expr`）在 v3.2、IR 在 v3.1。
+

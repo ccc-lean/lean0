@@ -99,6 +99,16 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.0 变更（.olean 写出器）
+
+- `LEAN0_OPTS=--olean=<模组名> lean0 X.lean > X.olean` 写出 Lean 4.36 格式的 `.olean`（compacted region、header v2）：
+  物件图后序写出并做结构共用，`Name` 杂凑（MurmurHash64A＋`mixHash`）与基底位址算法都和 Lean 一致。
+- 目前写出空模组的 `ModuleData`：对空的 Lean 档，结果与 `lean -o` 逐位元相同（7 个模组名称测试，`tests/olean/`）；
+  真 Lean 可以 `import` lean0 写出的模组，`ruolean inspect` 读得懂。程式里的定义要到 v3.1（IR）／v3.2（常数）才写进去。
+- 修正：两个 structure 有同名字段时，`x.f` 会取到另一个 structure 的字段位置（执行时当机）。现在依接收者型别找位置。
+- 种子模式 `lean --run lean0.lean -o out X.lean` 不再把 `-o` 的输出档误当成依赖介面读取。
+- 新测试 `tools/olean_test.sh`（纳入 `tools/ci.sh`）、`tests/io_same_field.lean`。
+
 ## v2.11 变更（RC：真实小程式盘点）
 
 - 用三支照真 Lean 惯用写法写的综合程式（`tests/io_rc_prog1..3`）盘点，补上编不过或悄悄算错的地方，输出与真 Lean 4.36 相同。

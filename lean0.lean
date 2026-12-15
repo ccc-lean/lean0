@@ -2924,7 +2924,8 @@ partial def projChain (ds : DL) (cur : String) (fs : SL) : String :=
   match fs with
   | SL.nil => cur
   | SL.cons f rest =>
-    if natEq (fieldIdx ds f) 0 then "__undefined_field_" ++ mangle f
+    if startsWith f "#" then projChain ds ("(((Node*)(" ++ cur ++ "))->f[" ++ natToStr (strToNat (strSub f 1 (strLen f)) 0 0 - 1) ++ "])") rest
+    else if natEq (fieldIdx ds f) 0 then "__undefined_field_" ++ mangle f
     else projChain ds ("(((Node*)(" ++ cur ++ "))->f[" ++ natToStr (fieldIdx ds f - 1) ++ "])") rest
 
 def genProj (ds : DL) (x : String) : String :=
@@ -3643,6 +3644,20 @@ partial def fldField (x : String) : String :=
     | _ => "")
   | _ => ""
 
+-- v3.0 結構投影依型別找欄位位置（"#I:k"，k 從 1 起）；不同 structure 可以有同名欄位
+partial def structFieldsOf (ds : DL) (sn : String) : SL :=
+  match ds with
+  | DL.nil => SL.nil
+  | DL.cons d r => (match d with
+    | Decl.structD n fs _ _ => if strEq n sn then fs else structFieldsOf r sn
+    | _ => structFieldsOf r sn)
+
+partial def projTag (ds : DL) (t : Ty) (f : String) : String :=
+  match t with
+  | Ty.con sn _ => (match slIndex (structFieldsOf ds sn) f 0 with
+    | k => if natEq k 0 then "" else "#I:" ++ natToStr k)
+  | _ => ""
+
 -- 回傳 ""（結構投影）、"T.f"（函式）、"!"（型別未定）、"?"（找不到）
 partial def fldTarget (ds : DL) (t : Ty) (f : String) : String :=
   match t with
@@ -3863,7 +3878,7 @@ partial def inferFld (env : TEnv) (ds : DL) (x : String) (xs : EL) (st : TSt) : 
           | TyLS.mk mvs s0 => inferArgsTo env ds xs mvs (recC s0 ("#fldP:" ++ x) (Ty.con "#fld" (TyL.cons ht mvs))))
         else if strEq tgt "" then (match freshTy st with
           | TyS.mk rv s0 => (match ht with
-            | Ty.con _ _ => inferArgs env ds rv xs (unifySt (recC s0 ("#fldE:" ++ x ++ "=") anyTy) rv (fieldTyAt ds ht (fldField x)))
+            | Ty.con _ _ => inferArgs env ds rv xs (unifySt (recC s0 ("#fldE:" ++ x ++ "=" ++ projTag ds ht (fldField x)) anyTy) rv (fieldTyAt ds ht (fldField x)))
             | _ => TyS.mk anyTy s0))
         else (match recvIdx (dropDicts (globalTy ds tgt)) (tyHead ht) 0 with
           | k => if elLen xs < k then TyS.mk anyTy (errSt st ("欄位記法 " ++ x ++ " 的參數不足"))
@@ -4549,7 +4564,7 @@ partial def resolveFldP (ds : DL) (st : TSt) (x : String) (cv : Ty) : RN :=
     | TyL.cons ht rest => (match fldDefault ds (fldTarget ds ht (fldField x)) (tylLen rest) with
       | tgt => if strEq tgt "!" then RN.mk (errSt st ("欄位記法 " ++ x ++ " 需要已知的型別")) ""
         else if strEq tgt "?" then RN.mk (errSt st ("無法解析欄位記法 " ++ x ++ "（型別 " ++ showTy ht ++ "）")) ""
-        else if strEq tgt "" then RN.mk (unifySt st (fieldTyAt ds ht (fldField x)) (fnChain (initTys rest) (lastTy rest))) ("#fld:" ++ x ++ "=")
+        else if strEq tgt "" then RN.mk (unifySt st (fieldTyAt ds ht (fldField x)) (fnChain (initTys rest) (lastTy rest))) ("#fld:" ++ x ++ "=" ++ projTag ds ht (fldField x))
         else if 0 < dictCountTys (funcPtysOf ds tgt) then RN.mk (errSt st ("欄位記法 " ++ x ++ " 的目標需要型別類別實例，請標註 " ++ headOf x ++ " 的型別")) ""
         else (match instScheme (globalTy ds tgt) st with
           | TyS.mk ft s1 => (match recvIdx ft (tyHead ht) 0 with
@@ -4869,8 +4884,9 @@ partial def lastAt (s : String) (i : Nat) : Nat :=
 partial def rwFld (ds : DL) (x : String) (xs : EL) (ns : SL) : RE :=
   match ns with
   | SL.cons nm rest => (match strSub nm (6 + strLen x) (strLen nm) with
-    | tk => if strEq tk "" then (match rwEL ds xs rest with
-        | RLs.mk xs2 n2 => RE.mk (if elNil xs2 then Expr.var x else Expr.call x xs2) n2)
+    | tk => if strEq tk "" || startsWith tk "#I:" then (match rwEL ds xs rest with
+        | RLs.mk xs2 n2 => (let x2 := if strEq tk "" then x else headOf x ++ ".#" ++ strSub tk 3 (strLen tk);
+            RE.mk (if elNil xs2 then Expr.var x2 else Expr.call x2 xs2) n2))
       else (match lastAt tk (strLen tk) with
         | ai => rwCall ds (strSub tk 0 ai) (insertEL xs (natOfStr (strSub tk (ai + 1) (strLen tk)) 0 0) (Expr.var (headOf x))) rest))
   | SL.nil => RE.mk (Expr.call x xs) SL.nil
@@ -8079,6 +8095,177 @@ def compileDLM (src deps opts : String) : String :=
        compileExpM rnExt dsg))
    else "#error " ++ mutProgErr own ++ "\n")
 
+-- ============ 11. v3.0 .olean 寫出器（Lean 4.36 compacted region，header v2） ============
+-- 物件圖以 OV 表示；寫出時後序（子物件在前）並做結構共用（與 Lean 的 object_compactor 相同），
+-- 所以同樣的 ModuleData 會得到逐位元相同的檔案。位址 = 基底 + 檔案偏移；根物件位址寫在 0x58。
+
+mutual
+inductive OV where
+  | sc (n : Nat)
+  | ctor (tag : Nat) (fs : OVL) (sb : ByteArray)
+  | str (s : String)
+  | arr (xs : OVL)
+  deriving Inhabited
+
+inductive OVL where
+  | nil
+  | cons (h : OV) (t : OVL)
+  deriving Inhabited
+end
+
+def olM : UInt64 := 0xc6a4a7935bd1e995
+
+def olRdU64 (b : ByteArray) (i : Nat) : UInt64 :=
+  (List.range 8).foldl (fun acc j => acc ||| ((b.get! (i + j)).toUInt64 <<< (8 * j).toUInt64)) 0
+
+partial def olMurTail (b : ByteArray) (off : Nat) (n : Nat) (h : UInt64) : UInt64 :=
+  if n == 0 then h
+  else olMurTail b off (n - 1) (h ^^^ ((b.get! (off + n - 1)).toUInt64 <<< (8 * (n - 1)).toUInt64))
+
+partial def olMurBlocks (b : ByteArray) (i nb : Nat) (h : UInt64) : UInt64 :=
+  if i >= nb then h
+  else
+    (let k0 := olRdU64 b (i * 8) * olM;
+     let k1 := (k0 ^^^ (k0 >>> 47)) * olM;
+     olMurBlocks b (i + 1) nb ((h ^^^ k1) * olM))
+
+-- Lean 的 String.hash：MurmurHash64A，種子 11
+def olMurmur (b : ByteArray) (seed : UInt64) : UInt64 :=
+  (let len := b.size;
+   let h1 := olMurBlocks b 0 (len / 8) (seed ^^^ (len.toUInt64 * olM));
+   let t := len % 8;
+   let h2 := if t == 0 then h1 else olMurTail b (len - t) t h1 * olM;
+   let h3 := (h2 ^^^ (h2 >>> 47)) * olM;
+   h3 ^^^ (h3 >>> 47))
+
+-- Lean 的 mixHash（lean_uint64_mix_hash）
+def olMix (a1 a2 : UInt64) : UInt64 :=
+  (let k := a2 * olM;
+   ((k >>> 47) ^^^ (a1 ^^^ k) ^^^ olM) * olM)
+
+def olPushU64 (b : ByteArray) (x : UInt64) : ByteArray :=
+  (List.range 8).foldl (fun acc j => acc.push ((x >>> (8 * j).toUInt64).toUInt8)) b
+
+def olPushNat (b : ByteArray) (n : Nat) : ByteArray := olPushU64 b n.toUInt64
+
+partial def olPad (b : ByteArray) : ByteArray :=
+  if b.size % 8 == 0 then b else olPad (b.push 0)
+
+partial def olZeros (b : ByteArray) (n : Nat) : ByteArray :=
+  if n == 0 then b else olZeros (b.push 0) (n - 1)
+
+-- Name：anonymous = box 0；str p s = 建構子 1 (p, s)＋8 位元組雜湊；num p n = 建構子 2 (p, n)＋雜湊
+structure ONm where
+  nv : OV
+  nh : UInt64
+  deriving Inhabited
+
+def olNameAnon : ONm := ONm.mk (OV.sc 0) 1723
+
+def olNameStr (p : ONm) (s : String) : ONm :=
+  (let h := olMix p.nh (olMurmur s.toUTF8 11);
+   ONm.mk (OV.ctor 1 (OVL.cons p.nv (OVL.cons (OV.str s) OVL.nil)) (olPushU64 ByteArray.empty h)) h)
+
+def olNameNum (p : ONm) (n : Nat) : ONm :=
+  (let h := olMix p.nh n.toUInt64;
+   ONm.mk (OV.ctor 2 (OVL.cons p.nv (OVL.cons (OV.sc n) OVL.nil)) (olPushU64 ByteArray.empty h)) h)
+
+def olIsDigits (s : String) : Bool := !s.isEmpty && s.all (fun c => c.isDigit)
+
+-- 點分隔的名稱；純數字的片段當成 Name.num（例如 _private.X.0.Y）
+def olName (s : String) : ONm :=
+  (s.splitOn ".").foldl (fun acc c => if olIsDigits c then olNameNum acc c.toNat! else olNameStr acc c) olNameAnon
+
+-- 寫出狀態：已寫出的物件（位元組）、各物件的位址（結構共用表）、基底
+structure OSt where
+  out : ByteArray
+  tbl : List (ByteArray × Nat)
+  base : Nat
+  deriving Inhabited
+
+structure OR where
+  ost : OSt
+  addr : Nat
+  deriving Inhabited
+
+partial def olLook (t : List (ByteArray × Nat)) (k : ByteArray) : Nat :=
+  match t with
+  | [] => 0
+  | (b, a) :: r => if b == k then a else olLook r k
+
+-- 寫入一個物件（子物件已寫出），相同內容只留一份
+def olEmit (st : OSt) (ob : ByteArray) : OR :=
+  (let hit := olLook st.tbl ob;
+   if hit != 0 then OR.mk st hit
+   else (let a := st.base + 0x60 + st.out.size;
+         OR.mk (OSt.mk (st.out ++ ob) ((ob, a) :: st.tbl) st.base) a))
+
+def olHdr (b : ByteArray) (cs other tag : Nat) : ByteArray :=
+  ((((((b.push 0).push 0).push 0).push 0).push (cs % 256).toUInt8).push (cs / 256).toUInt8 |>.push other.toUInt8).push tag.toUInt8
+
+structure OLR where
+  lst : OSt
+  addrs : List Nat
+  deriving Inhabited
+
+mutual
+partial def olWrite (st : OSt) (v : OV) : OR :=
+  match v with
+  | OV.sc n => OR.mk st (2 * n + 1)
+  | OV.str s =>
+    (let bs := s.toUTF8;
+     let ob := olPad ((olPushNat (olPushNat (olPushNat (olHdr ByteArray.empty 1 0 249) (bs.size + 1)) (bs.size + 1)) s.length ++ bs).push 0);
+     olEmit st ob)
+  | OV.arr xs => (match olWriteL st xs with
+    | OLR.mk s2 as =>
+      (let n := as.length;
+       let ob := as.foldl (fun acc a => olPushNat acc a) (olPushNat (olPushNat (olHdr ByteArray.empty 1 0 246) n) n);
+       olEmit s2 ob))
+  | OV.ctor tag fs sb => (match olWriteL st fs with
+    | OLR.mk s2 as =>
+      (let n := as.length;
+       let body := olPad (as.foldl (fun acc a => olPushNat acc a) ByteArray.empty ++ sb);
+       olEmit s2 (olHdr ByteArray.empty (8 + body.size) n tag ++ body)))
+
+partial def olWriteL (st : OSt) (xs : OVL) : OLR :=
+  match xs with
+  | OVL.nil => OLR.mk st []
+  | OVL.cons h t => (match olWrite st h with
+    | OR.mk s2 a => (match olWriteL s2 t with
+      | OLR.mk s3 as => OLR.mk s3 (a :: as)))
+end
+
+def olFixStr (s : String) (n : Nat) : ByteArray := olZeros s.toUTF8 (n - s.utf8ByteSize)
+
+-- 整個檔案：檔頭（olean、版本 2、旗標 1、"4.36.0"、git hash）＋基底＋根位址＋物件
+def olFile (modName : String) (root : OV) : ByteArray :=
+  (let h := (olName modName).nh.toNat;
+   let base := h % 0x7f0000000000 / 65536 * 65536;
+   match olWrite (OSt.mk ByteArray.empty [] base) root with
+   | OR.mk st ra =>
+     ((((ByteArray.empty ++ "olean".toUTF8).push 2).push 1 ++ olFixStr "4.36.0" 33 ++ "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9".toUTF8
+       |> fun b => olPushNat b base) |> fun b => olPushNat b ra) ++ st.out)
+
+def olList (xs : List OV) : OVL := xs.foldr (fun x acc => OVL.cons x acc) OVL.nil
+
+def olBytes (xs : List Nat) : ByteArray := xs.foldl (fun b x => b.push x.toUInt8) ByteArray.empty
+
+-- Import { module, importAll := false, isExported := true, isMeta }
+def olImport (m : String) (isMeta : Bool) : OV :=
+  OV.ctor 0 (olList [(olName m).nv]) (olBytes [0, 1, if isMeta then 1 else 0])
+
+-- 空模組的 ModuleData（imports、constNames、constants、extraConstNames、entries；isModule := false）
+def olModuleData : OV :=
+  OV.ctor 0 (olList [
+      OV.arr (olList [olImport "Init" false, olImport "Init" true]),
+      OV.arr OVL.nil, OV.arr OVL.nil, OV.arr OVL.nil,
+      OV.arr (olList [
+        OV.ctor 0 (olList [(olName "_private.Lean.Compiler.ModPkgExt.0.Lean.modPkgExt").nv, OV.arr (olList [OV.sc 0])]) ByteArray.empty,
+        OV.ctor 0 (olList [(olName "Lean.deprecatedModuleExt").nv, OV.arr (olList [OV.sc 0])]) ByteArray.empty])])
+    (olBytes [0])
+
+def oleanOf (modName : String) (_src : String) : ByteArray := olFile modName olModuleData
+
 -- v2.10 除錯：LEAN0_OPTS=--tokens 印出前處理（abbrev／let rec）之後的記號（行:欄 記號）
 def tokDump1 (t : Tok) : String :=
   match t with
@@ -8099,6 +8286,7 @@ def tokDump (src : String) : String :=
 
 def compile (src deps opts : String) : String :=
   if strEq opts "--tokens" then tokDump src
+  else if startsWith opts "--olean=" then String.fromUTF8! (oleanOf (strSub opts 8 (strLen opts)) src)
   else if strEq opts "--prelude" || strEq opts "--module" || strEq opts "--interface" then compileDLM src deps opts
   else compileDL (parseSrc (lexFrom (preludeSrc ++ src) 0))
 
@@ -8148,12 +8336,13 @@ def usageMsg : String :=
 "  --parse     dump parsed declarations\n" ++
 "  --ds        dump desugared declarations\n" ++
 "  --stats     print token/decl counts to stderr\n" ++
+"  LEAN0_OPTS=--olean=<Mod> with -o <file>: write an empty-module .olean (v3.0)\n" ++
 "  --version   print version\n" ++
 "  --help      show this help"
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v2.11"
+    IO.println "lean0 v3.0"
     return 0
   if args.contains "--help" then
     IO.println usageMsg
@@ -8164,10 +8353,16 @@ def main (args : List String) : IO UInt32 := do
     return 1
   | some path =>
     let src ← IO.FS.readFile path
-    let deps ← (if args.length > 1 then IO.FS.readFile (args[(args.length - 2)]!) else pure "")
+    let depArg := args.length > 1 && !(args[(args.length - 2)]!.startsWith "-") && !(args.length > 2 && args[(args.length - 3)]! == "-o")
+    let deps ← (if depArg then IO.FS.readFile (args[(args.length - 2)]!) else pure "")
     let optso ← IO.getEnv "LEAN0_OPTS"
     let opts := match optso with | some v => v | none => ""
     let toks := lexFrom (preludeSrc ++ src) 0
+    if startsWith opts "--olean=" then
+      (match (List.zip args (args.drop 1)).filterMap (fun p => match p with | ("-o", v) => some v | _ => none) |>.head? with
+       | some f => IO.FS.writeBinFile f (oleanOf (strSub opts 8 (strLen opts)) src)
+       | none => IO.eprintln "--olean 需要 -o <檔案>")
+      return 0
     if args.contains "--stats" then
       IO.eprintln s!"tokens: {countTL toks}"
       IO.eprintln s!"decls: {countDL (parseProgram toks)}"
