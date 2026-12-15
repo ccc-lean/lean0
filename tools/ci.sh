@@ -33,7 +33,7 @@ echo "  ffi（v2.7）：@[extern] 綁定 C 函式、csrc 連結、跨模組函�
 bash tools/lake_git_test.sh
 echo "  olean（v3.0）：空模組 .olean 與真 Lean 逐位元相同"
 L0=build/stage2 bash tools/olean_test.sh
-echo "  ir（v3.1）：黃金測試編成 Lean IR 在 ruolean 上執行（有 RUOLEAN 與 LEAN_LIB 才跑）"
+echo "  ir（v3.1–v3.2）：黃金測試編成 Lean IR 在 ruolean 上執行（有 RUOLEAN 與 LEAN_LIB 才跑；SELF=1 加自我編譯與不動點）"
 L0=build/stage2 bash tools/ir_test.sh
 
 echo "[ci 3/3] 效能門檻（stage2 編譯 fib / lean0）"

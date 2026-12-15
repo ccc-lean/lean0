@@ -33,8 +33,8 @@
 |---|---|---|---|
 | v3.0 ✅ | olean 寫出器 | 以 Lean 4.36 compacted region 格式寫出 `.olean`（檔頭、物件圖、`Name`、`ModuleData`） | `ruolean inspect` 與真 Lean 的 `#eval` 讀回內容一致 |
 | v3.1 ✅ | λRC IR 輸出 | lean0 的程式降到 Lean 的 `IR.Decl`（`FnBody`/`Expr`/`IRType`），寫進 olean 的 `Lean.IR.declMapExt` | 83 個黃金測試 `ruolean run X.olean main` 輸出正確；lean0 自己編成 IR 後在 ruolean 上編譯 `lean0.lean`，C 輸出與原生逐位元相同 |
-| v3.2 | IR 品質 | 真正的所有權：最後一次使用、`dec`、借用參數推斷，讓 `Array.set!` 等就地更新；字串改用 UTF-8 安全的操作；`#ext:` FFI | 記憶體不再只增不減（自我編譯的峰值記憶體下降）；ruolean 執行 lean0 的時間記錄並縮短 |
-| v3.3 | kernel `Expr` | 為每個宣告產生 kernel 層 `Expr`／`ConstantInfo`（先限 inductive、def、structure） | 真 Lean `import` lean0 產出的 olean 並 `#check`／`#eval` 成功；kernel 重新檢查通過 |
+| v3.2 ✅ | IR 品質 | 真正的所有權：活躍度分析的 `inc`/`dec`、借用參數推斷，讓 `Array.set!` 等就地更新；閉包只捕捉用到的變數；IR 宣告依 `Name.quickLt` 排序 | ruolean 上自我編譯峰值記憶體 3.3 GB → 158 MB、7.5 → 3.8 秒；ruolean 上的 lean0 把自己編成 IR `.olean` 與原生逐位元相同（不動點） |
+| v3.3 | kernel `Expr` | 為每個宣告產生 kernel 層 `Expr`／`ConstantInfo`（先限 inductive、def、structure）；字串改用 UTF-8 安全的操作；`#ext:` FFI 的 IR 版 | 真 Lean `import` lean0 產出的 olean 並 `#check`／`#eval` 成功（IR 直譯器找得到宣告）；kernel 重新檢查通過 |
 | v3.4 | 讀真 `Init` | lean0 讀真 Lean 的 `Init` olean（名稱、型別、IR），用真 `Nat`/`List`/`String`/`Array` 取代自帶 prelude | lean0 程式 `import Init` 後編譯，連結真 Lean 的 runtime（或在 ruolean 執行） |
 | v3.5 | Elab I | 依值型別 `Expr`、universe、metavariable、一階 pattern unification；`--check` | 依值型別小語料 `#check` 結果與真 Lean 一致 |
 | v3.6 | Elab II | 型別類合成（tabled resolution）、隱式參數、coercion、`do` 記法完整版 | `Init` 中非 tactic 檔案可由 lean0 elaborate 並產出 olean，真 Lean kernel 接受 |
@@ -75,3 +75,10 @@
   IR 版 lean0 自我編譯 6.4 秒（main 5.7 秒，其中惰性 JIT 約 1 秒）。RC 目前是保守的「只 inc 不 dec」，
   所以插入一版 v3.2「IR 品質」處理所有權與就地更新，原 v3.2 以後順延一號。ruolean 需用
   `LEAN_INCLUDE=<lean>/include cargo build --release` 建置（lean.h 內嵌函式如 `String.getUtf8Byte`）。
+- 2026-12-15（v3.2）：IR 品質完成。RC 改成仿 `ExplicitRC` 的活躍度分析加借用推斷，ruolean 上自我編譯（輸出 C）
+  峰值記憶體 3.3 GB → 158 MB、時間 7.5 → 3.8 秒（原生 0.4 秒）。追查 ruolean 上的 lean0 寫 IR `.olean` 爆記憶體時，
+  發現閉包捕捉整個作用域，讓寫出器的輸出緩衝被共用、每次 `push` 都複製（ruolean 複製共用的 `ByteArray` 時容量還加倍，
+  另在 ruolean 修正）；改成只捕捉用到的變數後，ruolean 上的 lean0 把自己編成 IR `.olean` 與原生逐位元相同（26 秒；
+  原生 3.1 秒）。也確認了真 Lean 的 IR 直譯器能正確執行 lean0 的 IR，但直接 `import` 需要常數才找得到宣告所在模組，
+  所以把「UTF-8 安全的字串操作」與「`#ext:` FFI 的 IR 版」併進 v3.3，v3.3 的驗收加上「IR 直譯器找得到宣告」。
+  下一個速度目標：原生 lean0 輸出 IR（3.1 秒）比輸出 C（0.5 秒）慢約 6 倍，原因待量測（借用推斷與 RC 用串列當集合是嫌疑之一）。
