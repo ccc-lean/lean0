@@ -8,6 +8,11 @@
 # 注意：ruolean 要用 `LEAN_INCLUDE=<lean>/include cargo build --release` 建置，才會有 lean.h 的內嵌函式。
 set -u
 cd "$(dirname "$0")/.."
+# macOS 沒有 timeout（coreutils 裝的是 gtimeout）；兩個都沒有就不限時直接執行
+if ! command -v timeout > /dev/null 2>&1; then
+  if command -v gtimeout > /dev/null 2>&1; then timeout() { gtimeout "$@"; }
+  else timeout() { shift; "$@"; }; fi
+fi
 L0=${L0:-build/stage2}
 R=${RUOLEAN:-}
 if [ -z "$R" ] || [ ! -x "$R" ] || [ -z "${LEAN_LIB:-}" ]; then
