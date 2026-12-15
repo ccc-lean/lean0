@@ -8,6 +8,10 @@
 # 環境變數：LEAN_LIB=lib/lean（預設用 PATH 上 lean 的 --print-libdir）、LEAN_BIN、LEANCHECKER。
 set -u
 cd "$(dirname "$0")/.."
+if ! command -v timeout > /dev/null 2>&1; then
+  if command -v gtimeout > /dev/null 2>&1; then timeout() { gtimeout "$@"; }
+  else timeout() { shift; "$@"; }; fi
+fi
 L0=${L0:-build/stage2}
 LIB=${LEAN_LIB:-}
 if [ -z "$LIB" ] && command -v lean > /dev/null 2>&1; then LIB=$(lean --print-libdir 2>/dev/null || true); fi
