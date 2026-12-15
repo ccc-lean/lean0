@@ -77,7 +77,9 @@ if [ -f "$LINC/lean/lean.h" ] && command -v "${CC0%% *}" > /dev/null; then
     LEAN0_OPTS=--olean-ir=$b "$L0" "$f" > "$T/$b.olean" 2>/dev/null
     LEAN0_OPTS=--ffi-glue "$L0" "$f" > "$T/glue_$b.c"
     printf 'import %s\n#eval main\n' "$b" > "$T/U_$b.lean"
-    if $CC0 -shared -fPIC -DLEAN0_FFI_LEAN_H -I "$LINC" examples/ffi/c/ffi.c "$T/glue_$b.c" -o "$T/ffi_$b.so" 2> "$T/cc.txt"; then
+    # macOS 的 .so 不能留未定義符號，lean_* 由載入它的 lean 行程提供
+    UNDEF=""; [ "$(uname)" = "Darwin" ] && UNDEF="-undefined dynamic_lookup"
+    if $CC0 -shared -fPIC $UNDEF -DLEAN0_FFI_LEAN_H -I "$LINC" examples/ffi/c/ffi.c "$T/glue_$b.c" -o "$T/ffi_$b.so" 2> "$T/cc.txt"; then
       out=$(cd "$T" && timeout 120 "$LEAN" --load-dynlib="$T/ffi_$b.so" "U_$b.lean" 2>&1)
       if [ "$out" == "$(cat "tests/ffi/$b.out")" ]; then echo "  import：FFI $b 在真 Lean（--load-dynlib）上輸出正確"
       else fail=$((fail+1)); echo "  import：FFI $b 輸出不同：$(echo "$out" | head -3 | cut -c1-150)"; fi
