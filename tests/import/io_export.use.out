@@ -1,0 +1,16 @@
+shout (s : String) : String
+join (xs : List String) (sep : String) : String
+"hey!"
+false
+true
+false
+'b'
+[2, 4, 10]
+some 20
+none
+6
+#[0, 1, 2, 3]
+"a, b, c"
+hi!
+10
+50

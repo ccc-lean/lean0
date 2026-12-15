@@ -209,7 +209,7 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   `ruolean inspect` 讀得懂。程式裡的定義：IR 見第 10 節（v3.1），常數（kernel `Expr`）在 v3.3。
 
 
-## 10. Lean IR 輸出（v3.1–v3.2）
+## 10. Lean IR 輸出（v3.1–v3.3）
 
 - `LEAN0_OPTS=--olean-ir=<模組名> lean0 X.lean > X.olean`，或 `lean0 X.lean -o X.olean` 搭配同一個 `LEAN0_OPTS`。
   產生的 `.olean` 在 `Lean.IR.declMapExt` 裡放 Lean 4.36 的 `IR.Decl`，可用
@@ -227,7 +227,21 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
 - 閉包只捕捉本體用到的變數（v3.2；C 後端也受惠）。
 - 宣告依 `Name.quickLt` 排序寫出，與 Lean 匯出 `declMapExt` 的順序相同。
 - ruolean 上執行的 lean0 可以用 `-o 檔案` 寫出 `.olean`（ruolean 的 stdout 會把非 UTF-8 位元組換掉，所以二進位輸出要寫檔）。
-- 限制：Lean 字串必須是合法 UTF-8，所以在非字元邊界切開的位元組字串操作結果會不同；`@[extern]`／`#ext:` FFI 尚不支援；
-  `.olean` 還沒有常數（kernel `ConstantInfo`），所以真 Lean `import` 後找不到這些 IR 宣告（v3.3）。
+- 常數（v3.3）：`.olean` 寫出 kernel 常數，真 Lean 可以 `import` 後 `#check`／`#eval`：
+  - `main` 寫成 `opaque main : IO Unit`（或 `List String → IO UInt32`），`#eval main` 執行 lean0 產生的 IR。
+  - 使用者寫的一階純函式（至少一個參數，參數與回傳型別都是 `Nat`、`String`、`Bool`、`Char`，或它們的
+    `List`／`Option`／`Array`）寫成同名的 `opaque` 常數，參數名稱沿用原始碼；IR 端多一個同名別名宣告呼叫 `_lean0.<原名>`。
+    回傳 `IO`、多型、用到使用者自訂型別或函式型別的宣告暫不匯出（v3.4）。
+  - `opaque` 的值是型別的一個居民（`0`、`""`、`false`、`[]`、`none`、`#[]`，`IO α` 用 `fun w => EST.Out.ok v w`），
+    只給 kernel 檢查用；執行時用的是 IR。
+  - kernel `Expr` 的 `data` 欄位（雜湊、深度、旗標、鬆綁 bvar 範圍）照 Lean 4.36 的計算公式產生，錯了真 Lean 的
+    `Expr` 比較會失敗，所以用 `leanchecker` 重新檢查。
+  - 另外寫出 LCNF 的 impure 簽名（`Lean.Compiler.LCNF.impureSigExt`：參數的 IR 型別與借用旗標），真 Lean 的 `#eval`
+    編譯呼叫端時要用；其餘 IR 宣告名稱列在 `extraConstNames`，IR 直譯器才找得到所在模組。
+  - 匯出的名稱若與 `Init` 相同（例如 lean0 允許、真 Lean 不允許的 `def flip`），真 Lean `import` 會失敗。
+- 限制：Lean 字串必須是合法 UTF-8，所以在非字元邊界切開的位元組字串操作結果會不同；`@[extern]`／`#ext:` FFI 尚不支援（v3.4）。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
+  `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean
+  `import` 後 `#eval main` 輸出必須與黃金檔相同、`leanchecker` 必須通過；`tests/import/*.use.lean` 檢查匯出函式的
+  `#check`／`#eval`；`SELF=1` 再 `import` lean0 自己的 IR `.olean` 並呼叫它的函式。

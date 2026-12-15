@@ -99,6 +99,17 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.3 变更（kernel 常数：真 Lean 可以 import）
+
+- IR `.olean` 现在带 kernel 常数：真 Lean `import X` 之后可以 `#check main`、`#eval main`；
+  一阶纯函数（`Nat`、`String`、`Bool`、`Char` 及其 `List`／`Option`／`Array`）也以原名汇出，能直接 `#eval square 12`。
+- kernel `Expr` 的 `data` 栏位依 Lean 4.36 的公式计算；常数写成 `opaque`，再写出 LCNF 的 impure 签名
+  与 `extraConstNames`，让真 Lean 的 `#eval` 编译与 IR 直译器都找得到宣告。
+- 86 个黄金测试在真 Lean `import` 后 `#eval main` 输出全部正确，`leanchecker` 全部通过；
+  真 Lean `import Lean0` 后可以直接呼叫 lean0 自己的函数。
+- 修正（v3.2 引入）：闭包漏掉捕捉 `p.name` 这类点号名称开头的变数。
+- 新测试：`tools/import_test.sh`（纳入 `tools/ci.sh`）、`tests/io_export.lean` 与 `tests/import/io_export.use.lean`、`tests/io_clo_field.lean`。
+
 ## v3.2 变更（IR 品质：真正的引用计数）
 
 - IR 后端的 RC 改成仿 Lean `ExplicitRC` 的活跃度分析：变数最后一次使用后才 `dec`，还会用到时才在消耗前 `inc`；

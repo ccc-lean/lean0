@@ -35,6 +35,8 @@ echo "  olean（v3.0）：空模組 .olean 與真 Lean 逐位元相同"
 L0=build/stage2 bash tools/olean_test.sh
 echo "  ir（v3.1–v3.2）：黃金測試編成 Lean IR 在 ruolean 上執行（有 RUOLEAN 與 LEAN_LIB 才跑；SELF=1 加自我編譯與不動點）"
 L0=build/stage2 bash tools/ir_test.sh
+echo "  import（v3.3）：真 Lean import lean0 產出的 .olean，#eval main 與匯出的純函式，leanchecker 重新檢查（有 Lean 4.36 才跑）"
+L0=build/stage2 bash tools/import_test.sh
 
 echo "[ci 3/3] 效能門檻（stage2 編譯 fib / lean0）"
 tools/bench.sh --check 3

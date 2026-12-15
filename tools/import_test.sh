@@ -1,0 +1,63 @@
+#!/bin/bash
+# v3.3 真 Lean 匯入測試（需要 Lean 4.36 的 lean 與 leanchecker；沒有就跳過）：
+#   1. 每個黃金測試用 `LEAN0_OPTS=--olean-ir=模組名` 編成 .olean（IR＋kernel 常數），
+#      寫一個 `import 模組名` 再 `#eval main` 的檔案交給真 Lean，輸出必須與 tests/expected 相同；
+#      同一個 .olean 再交給 leanchecker 重新做 kernel 檢查。
+#   2. tests/import/*.use.lean：先把同名的 tests/X.lean 編成模組 X，再用真 Lean 執行 use 檔，
+#      輸出必須與 tests/import/*.use.out 相同（#check 與 #eval 匯出的純函式）。
+#   3. SELF=1 時：lean0 自己編成 Lean0.olean，真 Lean import 後 #eval lean0 的函式，並跑 leanchecker。
+# 環境變數：LEAN_BIN=lean 執行檔（預設 PATH 上的 lean），LEANCHECKER=leanchecker（預設 PATH 上的，或 lean 安裝目錄的 bin/）。
+set -u
+cd "$(dirname "$0")/.."
+L0=${L0:-build/stage2}
+LEAN=${LEAN_BIN:-$(command -v lean || true)}
+LC=${LEANCHECKER:-$(command -v leanchecker || true)}
+if [ -z "$LC" ] && [ -n "$LEAN" ]; then
+  p=$("$LEAN" --print-prefix 2>/dev/null)
+  [ -x "$p/bin/leanchecker" ] && LC="$p/bin/leanchecker"
+fi
+if [ -z "$LEAN" ] || [ -z "$LC" ] || ! "$LEAN" --version 2>/dev/null | grep -q "4\.36\."; then
+  echo "  import：沒有 Lean 4.36 的 lean／leanchecker，跳過"; exit 0
+fi
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+export LEAN_PATH="$T"
+pass=0; fail=0; chk=0
+for f in tests/*.lean; do
+  b=$(basename "$f" .lean); exp=tests/expected/$b.out
+  [ -f "$exp" ] || continue
+  m=T_${b//[^A-Za-z0-9]/_}
+  LEAN0_OPTS=--olean-ir=$m "$L0" "$f" > "$T/$m.olean" 2>/dev/null
+  if head -c 6 "$T/$m.olean" | grep -q '#error'; then
+    fail=$((fail+1)); echo "  import 編譯失敗 $b"; continue
+  fi
+  if grep -q "^def main (" "$f"; then ev='#eval (do let _ ← main []; pure () : IO Unit)'; else ev='#eval main'; fi
+  printf 'import %s\n%s\n' "$m" "$ev" > "$T/U_$m.lean"
+  out=$(timeout 120 "$LEAN" "$T/U_$m.lean" 2>&1)
+  if [ "$out" == "$(cat "$exp")" ]; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "  import 輸出不同 $b：$(echo "$out" | head -3 | cut -c1-150)"; fi
+  if (cd "$T" && timeout 120 "$LC" "$m" > "$T/lc.txt" 2>&1); then chk=$((chk+1))
+  else fail=$((fail+1)); echo "  leanchecker 不通過 $b：$(head -3 "$T/lc.txt")"; fi
+done
+echo "  import：$pass 個黃金測試在真 Lean import 後 #eval main 輸出正確，$chk 個通過 leanchecker，$fail 個失敗"
+for u in tests/import/*.use.lean; do
+  [ -f "$u" ] || continue
+  b=$(basename "$u" .use.lean)
+  LEAN0_OPTS=--olean-ir=$b "$L0" "tests/$b.lean" > "$T/$b.olean" 2>/dev/null
+  cp "$u" "$T/U_$b.lean"
+  out=$(cd "$T" && timeout 120 "$LEAN" "U_$b.lean" 2>&1)
+  if [ "$out" == "$(cat "tests/import/$b.use.out")" ] && (cd "$T" && timeout 120 "$LC" "$b" > /dev/null 2>&1); then
+    echo "  import：$b 的匯出函式在真 Lean 中 #check／#eval 正確"
+  else fail=$((fail+1)); echo "  import：$b 的匯出函式結果不同：$(echo "$out" | head -3 | cut -c1-150)"; fi
+done
+if [ "${SELF:-0}" = "1" ]; then
+  LEAN0_OPTS=--olean-ir=Lean0 "$L0" lean0.lean > "$T/Lean0.olean"
+  printf 'import Lean0\n#check startsWith\n#eval startsWith "lean0 rocks" "lean0"\n#eval strToNat "1234" 0 0\n' > "$T/U_Lean0.lean"
+  out=$(cd "$T" && timeout 300 "$LEAN" U_Lean0.lean 2>&1)
+  want=$(printf 'startsWith (s p : String) : Bool\ntrue\n1234')
+  if [ "$out" == "$want" ] && (cd "$T" && timeout 300 "$LC" Lean0 > /dev/null 2>&1); then
+    echo "  import：真 Lean import lean0 自己的 IR .olean，#eval lean0 的函式正確，leanchecker 通過"
+  else fail=$((fail+1)); echo "  import：Lean0 匯入失敗：$(echo "$out" | head -3 | cut -c1-150)"; fi
+fi
+[ $fail = 0 ] && echo "import 測試通過"
+exit $((fail > 0))

@@ -8322,15 +8322,195 @@ def oleanOf (modName : String) (_src : String) : ByteArray := olFile modName olM
 
 def olEntry (ext : String) (xs : List OV) : OV := OV.ctor 0 (olList [(olName ext).nv, OV.arr (olList xs)]) ByteArray.empty
 
-def olModuleDataE (extra : List OV) : OV :=
+def olModuleDataE (extraNames : List OV) (extra : List OV) : OV :=
   OV.ctor 0 (olList [
       OV.arr (olList [olImport "Init" false, olImport "Init" true]),
-      OV.arr OVL.nil, OV.arr OVL.nil, OV.arr OVL.nil,
+      OV.arr OVL.nil, OV.arr OVL.nil, OV.arr (olList extraNames),
       OV.arr (olList (extra ++ [
         olEntry "_private.Lean.Compiler.ModPkgExt.0.Lean.modPkgExt" [OV.sc 0],
         olEntry "Lean.deprecatedModuleExt" [OV.sc 0]]))])
     (olBytes [0])
 
+
+-- ============ 11b. v3.3 kernel Expr／ConstantInfo（寫進 .olean 的常數） ============
+-- Expr 物件：物件欄位之後是計算欄位 data : UInt64（雜湊 32｜深度 8｜四個旗標｜鬆綁 bvar 範圍 20），
+-- 公式照抄 Lean 4.36 的 Expr.data（app 以 mixHash 混合兩個完整的 data 字）。
+-- data 錯了真 Lean 的 Expr 相等比較（先比雜湊）會失敗，所以由 leanchecker 重新檢查來驗收。
+structure KE where
+  kv : OV
+  kd : UInt64
+  deriving Inhabited
+
+def kH32 (x : UInt64) : UInt64 := x &&& 0xffffffff
+
+def kDep (d : UInt64) : UInt64 := (d >>> 32) &&& 255
+
+def kRng (d : UInt64) : UInt64 := d >>> 44
+
+def kFlg (d : UInt64) : UInt64 := d &&& 0xf0000000000
+
+def kMax (a b : UInt64) : UInt64 := if a < b then b else a
+
+def kPack (h r dep fl : UInt64) : UInt64 :=
+  kH32 h ||| ((if dep > 255 then 255 else dep) <<< 32) ||| fl ||| (r <<< 44)
+
+def kSc (d : UInt64) : ByteArray := olPushU64 ByteArray.empty d
+
+-- Lean 的 List：nil = box 0，cons = 建構子 1 (h, t)
+def kListOV (xs : List OV) : OV := xs.foldr (fun x acc => OV.ctor 1 (olList [x, acc]) ByteArray.empty) (OV.sc 0)
+
+-- Level.zero：建構子 0，沒有物件欄位，data = 2221（深度 0、無 mvar／param）
+def kLvlZero : OV := OV.ctor 0 OVL.nil (kSc 2221)
+
+partial def kLvlsH (n : Nat) (h : UInt64) : UInt64 := if n == 0 then h else kLvlsH (n - 1) (olMix h 2221)
+
+partial def kLvlsOV (n : Nat) : List OV := if n == 0 then [] else kLvlZero :: kLvlsOV (n - 1)
+
+-- const n [zero, …]（nl 個 universe 參數一律填 0：lean0 的型別都在 Type）
+def kConstL (nm : String) (nl : Nat) : KE :=
+  (let n := olName nm;
+   let d := kPack (olMix 5 (olMix n.nh (kLvlsH nl 7))) 0 0 0;
+   KE.mk (OV.ctor 4 (olList [n.nv, kListOV (kLvlsOV nl)]) (kSc d)) d)
+
+def kConst (nm : String) : KE := kConstL nm 0
+
+def kApp (f a : KE) : KE :=
+  (let d := kPack (olMix f.kd a.kd) (kMax (kRng f.kd) (kRng a.kd)) (kMax (kDep f.kd) (kDep a.kd) + 1) (kFlg (f.kd ||| a.kd));
+   KE.mk (OV.ctor 5 (olList [f.kv, a.kv]) (kSc d)) d)
+
+def kApps (f : KE) (as : List KE) : KE := as.foldl kApp f
+
+def kBVar (i : Nat) : KE :=
+  (let d := kPack (olMix 7 i.toUInt64) (i.toUInt64 + 1) 0 0;
+   KE.mk (OV.ctor 0 (olList [OV.sc i]) (kSc d)) d)
+
+-- lam（tag 6）／forallE（tag 7）：name、type、body，data 之後一個位元組 binderInfo（0 = default）
+def kBind (tag : Nat) (x : String) (t b : KE) : KE :=
+  (let dep := kMax (kDep t.kd) (kDep b.kd) + 1;
+   let rb := kRng b.kd;
+   let d := kPack (olMix dep (olMix (kH32 t.kd) (kH32 b.kd))) (kMax (kRng t.kd) (if rb == 0 then 0 else rb - 1)) dep (kFlg (t.kd ||| b.kd));
+   KE.mk (OV.ctor tag (olList [(olName x).nv, t.kv, b.kv]) ((kSc d).push 0)) d)
+
+def kPi (x : String) (t b : KE) : KE := kBind 7 x t b
+
+def kLam (x : String) (t b : KE) : KE := kBind 6 x t b
+
+def kArrow (a b : KE) : KE := kPi "a" a b
+
+def kNatLit (n : Nat) : KE :=
+  (let d := kPack (olMix 3 n.toUInt64) 0 0 0;
+   KE.mk (OV.ctor 9 (olList [OV.ctor 0 (olList [OV.sc n]) ByteArray.empty]) (kSc d)) d)
+
+-- ConstantInfo.opaqueInfo（tag 3）{ toConstantVal := {name, levelParams := [], type}, value, all := [name], isUnsafe := false }
+def kOpaque (nm : String) (ty v : KE) : OV :=
+  (let n := (olName nm).nv;
+   OV.ctor 3 (olList [OV.ctor 0 (olList [OV.ctor 0 (olList [n, OV.sc 0, ty.kv]) ByteArray.empty, v.kv, kListOV [n]]) (olBytes [0])]) ByteArray.empty)
+
+-- IO α 的值 fun (w : Void IO.RealWorld) => @EST.Out.ok IO.Error IO.RealWorld α v w（IO α 展開後就是這個函式型別）
+def kIOVal (a v : KE) : KE :=
+  kLam "w" (kApp (kConst "Void") (kConst "IO.RealWorld"))
+    (kApps (kConst "EST.Out.ok") [kConst "IO.Error", kConst "IO.RealWorld", a, v, kBVar 0])
+
+-- main 的常數：IR 的 main 一個參數（世界）是 IO Unit，兩個參數（args、世界）是 List String → IO UInt32
+def kMainConst (np : Nat) : OV :=
+  if np == 1 then
+    kOpaque "main" (kApp (kConst "IO") (kConst "Unit")) (kIOVal (kConst "Unit") (kConst "Unit.unit"))
+  else
+    (let ls := kApp (kConstL "List" 1) (kConst "String");
+     let u32 := kConst "UInt32";
+     kOpaque "main" (kArrow ls (kApp (kConst "IO") u32)) (kLam "args" ls (kIOVal u32 (kApp (kConst "UInt32.ofNat") (kNatLit 0)))))
+
+def kStrLit (str : String) : KE :=
+  (let d := kPack (olMix 3 (olMurmur str.toUTF8 11)) 0 0 0;
+   KE.mk (OV.ctor 9 (olList [OV.ctor 1 (olList [OV.str str]) ByteArray.empty]) (kSc d)) d)
+
+-- v3.3 可匯出的型別：Nat、String、Bool、Char 與它們的 List／Option／Array（一階、單型）
+partial def kTyLLen (as : TyL) : Nat :=
+  match as with
+  | TyL.nil => 0
+  | TyL.cons _ r => 1 + kTyLLen r
+
+partial def kTyArg (as : TyL) : Ty :=
+  match as with
+  | TyL.cons h _ => h
+  | TyL.nil => Ty.gen "?"
+
+partial def kTyOk (t : Ty) : Bool :=
+  match t with
+  | Ty.con n as =>
+    if strEq n "Nat" || strEq n "String" || strEq n "Bool" || strEq n "Char" then kTyLLen as == 0
+    else if strEq n "List" || strEq n "Option" || strEq n "Array" then kTyLLen as == 1 && kTyOk (kTyArg as)
+    else false
+  | _ => false
+
+partial def kTyLOk (as : TyL) : Bool :=
+  match as with
+  | TyL.nil => true
+  | TyL.cons h r => kTyOk h && kTyLOk r
+
+partial def kTyE (t : Ty) : KE :=
+  match t with
+  | Ty.con n as => if kTyLLen as == 0 then kConst n else kApp (kConstL n 1) (kTyE (kTyArg as))
+  | _ => kConst "Nat"
+
+partial def kValE (t : Ty) : KE :=
+  match t with
+  | Ty.con n as =>
+    if strEq n "Nat" then kNatLit 0
+    else if strEq n "String" then kStrLit ""
+    else if strEq n "Bool" then kConst "Bool.false"
+    else if strEq n "Char" then kApp (kConst "Char.ofNat") (kNatLit 0)
+    else if strEq n "List" then kApp (kConstL "List.nil" 1) (kTyE (kTyArg as))
+    else if strEq n "Option" then kApp (kConstL "Option.none" 1) (kTyE (kTyArg as))
+    else kApps (kConstL "Array.mk" 1) [kTyE (kTyArg as), kApp (kConstL "List.nil" 1) (kTyE (kTyArg as))]
+  | _ => kNatLit 0
+
+partial def kSLHd (ns : SL) : String :=
+  match ns with
+  | SL.cons h _ => h
+  | SL.nil => "x"
+
+partial def kSLTl (ns : SL) : SL :=
+  match ns with
+  | SL.cons _ r => r
+  | SL.nil => SL.nil
+
+-- 參數名稱用原始碼裡的名稱（#check 顯示 (n : Nat)）
+partial def kFnTy (ns : SL) (ps : TyL) (r : Ty) : KE :=
+  match ps with
+  | TyL.nil => kTyE r
+  | TyL.cons h rest => kPi (kSLHd ns) (kTyE h) (kFnTy (kSLTl ns) rest r)
+
+partial def kFnVal (ns : SL) (ps : TyL) (r : Ty) : KE :=
+  match ps with
+  | TyL.nil => kValE r
+  | TyL.cons h rest => kLam (kSLHd ns) (kTyE h) (kFnVal (kSLTl ns) rest r)
+
+-- 匯出的使用者函式（哨兵 __preludeEnd 之後、至少一個參數、參數與回傳型別都可匯出）
+structure KX where
+  xn : String
+  xns : SL
+  xps : TyL
+  xr : Ty
+  deriving Inhabited
+
+partial def kExports (ds : DL) (after : Bool) : List KX :=
+  match ds with
+  | DL.nil => []
+  | DL.cons d r => (match d with
+    | Decl.funcD n ps ptys ret _ =>
+      if after && !(strEq n "main") && kTyLLen ptys > 0 && kTyLOk ptys && kTyOk ret then KX.mk n ps ptys ret :: kExports r after
+      else kExports r (after || strEq n "__preludeEnd")
+    | _ => kExports r after)
+
+def olModuleDataK (cnames : List OV) (consts : List OV) (extraNames : List OV) (extra : List OV) : OV :=
+  OV.ctor 0 (olList [
+      OV.arr (olList [olImport "Init" false, olImport "Init" true]),
+      OV.arr (olList cnames), OV.arr (olList consts), OV.arr (olList extraNames),
+      OV.arr (olList (extra ++ [
+        olEntry "_private.Lean.Compiler.ModPkgExt.0.Lean.modPkgExt" [OV.sc 0],
+        olEntry "Lean.deprecatedModuleExt" [OV.sc 0]]))])
+    (olBytes [0])
 
 -- ============ 12. v3.1 Lean IR 後端（寫進 .olean 的 Lean.IR.declMapExt，交給 ruolean 執行） ============
 -- 值的表示：全部是 tobj（Nat 用 Lean 的 Nat、Bool 是 box 0/1、String 是 Lean 字串、Char 是 Nat、
@@ -9389,20 +9569,97 @@ partial def irUnKey (xs : List (Nat × IRD)) : List IRD :=
 
 def irSortDecls (ds : List IRD) : List IRD := irUnKey (irSortK (irKeyD ds))
 
+-- v3.3 IR 宣告的名稱放進 ModuleData.extraConstNames：真 Lean 靠 const2ModIdx 找宣告所在的模組，
+-- 沒有常數（ConstantInfo）的輔助宣告就是放在這裡（和 Lean 自己的 _boxed、_lam 等相同）
+partial def irDeclNamesOV (ds : List IRD) : List OV :=
+  match ds with
+  | [] => []
+  | d :: r => irNmOV d.dn :: irDeclNamesOV r
+
 -- 整個程式（已 lift 的 DL）→ .olean 位元組；錯誤時回傳 "#error ..." 文字的位元組
 partial def irRCDs (bt : Array (List (String × List Bool))) (ds : List IRD) : List IRD :=
   match ds with
   | [] => []
   | d :: r => irRCD bt d :: irRCDs bt r
 
-def irOlean (modName : String) (prog : DL) : ByteArray :=
+-- v3.3 LCNF 的 impure 簽名（Lean.Compiler.LCNF.impureSigExt）：真 Lean 的 #eval 編譯呼叫端時要查被呼叫者的
+-- 參數型別與借用旗標。Signature { name, levelParams, type（回傳的 IR 型別）, params, safe }，
+-- Param { fvarId, binderName, type, borrow }；IR 型別寫成常數 obj／tobj／tagged／lcVoid。
+def kIRTyE (t : Nat) : KE :=
+  if t == 7 then kConst "obj" else if t == 8 then kConst "tobj" else if t == 13 then kConst "lcVoid"
+  else if t == 1 then kConst "UInt8" else kConst "tagged"
+
+partial def kSigParams (ps : List (Nat × Nat)) (bs : List Bool) (i : Nat) : List OV :=
+  match ps with
+  | [] => []
+  | (_, t) :: r => OV.ctor 0 (olList [(olNameNum (olNameStr olNameAnon "_uniq") i).nv, (olNameNum (olNameStr olNameAnon "x") i).nv, (kIRTyE t).kv])
+      (olBytes [if irNth bs 0 then 1 else 0]) :: kSigParams r (List.drop 1 bs) (i + 1)
+
+-- 回傳型別：main 回傳 EST.Out 物件（obj），匯出的函式可能回傳 box 過的純量（tobj）
+def kSigOV (bt : Array (List (String × List Bool))) (d : IRD) : OV :=
+  OV.ctor 0 (olList [irNmOV d.dn, OV.sc 0, (kConst (if strEq d.dn "main" then "obj" else "tobj")).kv,
+    OV.arr (olList (kSigParams d.dps (irBorrows bt d.dn) 1))]) (olBytes [1])
+
+partial def kIn (xs : List String) (x : String) : Bool :=
+  match xs with
+  | [] => false
+  | y :: r => strEq x y || kIn r x
+
+partial def kSigsOV (bt : Array (List (String × List Bool))) (ds : List IRD) (keep : List String) : List OV :=
+  match ds with
+  | [] => []
+  | d :: r => if kIn keep d.dn then kSigOV bt d :: kSigsOV bt r keep else kSigsOV bt r keep
+
+-- v3.3 IR 的 main 包裝有幾個參數（0 表示沒有 main）
+partial def irMainParams (ds : List IRD) : Nat :=
+  match ds with
+  | [] => 0
+  | d :: r => if strEq d.dn "main" then d.dps.length else irMainParams r
+
+-- v3.3 匯出函式的別名宣告：foo x1 … xn := _lean0.foo x1 … xn（常數名稱就是使用者寫的名稱）
+partial def kAliasPs (i n : Nat) : List (Nat × Nat) := if i > n then [] else (i, 8) :: kAliasPs (i + 1) n
+
+partial def kRange1 (i n : Nat) : List Nat := if i > n then [] else i :: kRange1 (i + 1) n
+
+def kAliasD (x : KX) : IRD :=
+  (let n := kTyLLen x.xps;
+   IRD.mk x.xn (kAliasPs 1 n) (IB.vdecl (n + 1) 8 (IX.fap (irNmL x.xn) (kRange1 1 n)) (IB.ret (n + 1))) (n + 1))
+
+partial def kHasD (ds : List IRD) (nm : String) (n : Nat) : Bool :=
+  match ds with
+  | [] => false
+  | d :: r => (strEq d.dn nm && d.dps.length == n) || kHasD r nm n
+
+-- 只匯出確實產生了 IR、參數個數相符的函式
+partial def kXsHave (ds : List IRD) (xs : List KX) : List KX :=
+  match xs with
+  | [] => []
+  | x :: r => if kHasD ds (irNmL x.xn) (kTyLLen x.xps) then x :: kXsHave ds r else kXsHave ds r
+
+def kXNames (xs : List KX) : List String := xs.map (fun x => x.xn)
+
+def kXConst (x : KX) : OV := kOpaque x.xn (kFnTy x.xns x.xps x.xr) (kFnVal x.xns x.xps x.xr)
+
+partial def irDropNames (ds : List IRD) (ns : List String) : List IRD :=
+  match ds with
+  | [] => []
+  | d :: r => if kIn ns d.dn then irDropNames r ns else d :: irDropNames r ns
+
+def irOlean (modName : String) (prog : DL) (xs0 : List KX) : ByteArray :=
   (let all := appendDL prog (parseSrc (lexFrom irPreludeSrc 0));
    let c := IRC.mk (withIdx all);
-   let ds0 := irReachGo (irDecls c all ++ irHandDecls ++ irMainD c) ["main"] [] [];
+   let base := irDecls c all ++ irHandDecls ++ irMainD c;
+   let xs := kXsHave base xs0;
+   let ds0 := irReachGo (base ++ xs.map kAliasD) ("main" :: kXNames xs) [] [];
    let bt := irBorrowTable ds0;
    let ds := irRCDs bt ds0;
    let err := irDeclsErr ds;
-   if strEq err "" then olFile modName (olModuleDataE [olEntry "Lean.IR.declMapExt" (irDeclsOV bt (irSortDecls ds))])
+   if strEq err "" then (let sds := irSortDecls ds;
+      let mp := irMainParams sds;
+      let cnl := (if mp == 0 then [] else ["main"]) ++ kXNames xs;
+      let cs := (if mp == 0 then [] else [kMainConst mp]) ++ xs.map kXConst;
+      olFile modName (olModuleDataK (cnl.map irNmOV) cs (irDeclNamesOV (irDropNames sds cnl))
+        [olEntry "Lean.IR.declMapExt" (irDeclsOV bt sds), olEntry "Lean.Compiler.LCNF.impureSigExt" (kSigsOV bt sds cnl)]))
    else ("#error " ++ err ++ "\n").toUTF8)
 
 
@@ -9412,7 +9669,7 @@ def compileExpIR (modName : String) (ds0 : DL) : ByteArray :=
   (let ds := pruneProg ds0;
    match elabProgram ds with
    | SD.mk st out => (match st with
-     | TSt.mk _ _ e _ => if strEq e "" then irOlean modName (liftProg (balProg out)) else irErrBytes e))
+     | TSt.mk _ _ e _ => if strEq e "" then irOlean modName (liftProg (balProg out)) (kExports ds0 false) else irErrBytes e))
 
 -- v3.1 LEAN0_OPTS=--olean-ir=<Mod>：與 compileDL 相同的前段，最後輸出含 IR 的 .olean
 def compileIR (modName : String) (ds0 : DL) : ByteArray :=
@@ -9507,7 +9764,7 @@ def usageMsg : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v3.2"
+    IO.println "lean0 v3.3"
     return 0
   if args.contains "--help" then
     IO.println usageMsg
