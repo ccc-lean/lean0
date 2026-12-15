@@ -2474,6 +2474,37 @@ partial def projDecls (sn : String) (st : Ty) (fs : SL) (tys : TyL) : DL :=
     | TyL.cons t tr => DL.cons (Decl.funcD (sn ++ "." ++ f) (SL.cons "_projself" SL.nil) (TyL.cons st TyL.nil) t (Expr.var ("_projself." ++ f))) (projDecls sn st fr tr)
     | TyL.nil => DL.nil)
 
+-- v3.6 def 標頭的隱式參數群組 {α β : Type}：記成 "α=0,β=0,"（Type → 0、Type u → t、Sort u → s、沒寫型別 → 空），
+-- 放在 funcD 後面的 localD "#imp:…" 標記裡，匯出時決定 universe（{α : Type} 是 Type 0，其餘照真 Lean 的自動繫結）
+partial def impNames (ts : TL) (acc : List String) : List String × TL :=
+  if isEof (tokOf ts) || isSym (tokOf ts) ":" || isSym (tokOf ts) "}" then (acc, ts)
+  else impNames (restOf ts) (acc ++ [idText (tokOf ts)])
+
+partial def impSkipClose (ts : TL) : TL :=
+  if isEof (tokOf ts) then ts else if isSym (tokOf ts) "}" then restOf ts else impSkipClose (restOf ts)
+
+partial def impScan (ts : TL) (depth : Nat) (acc : String) : String :=
+  if isEof (tokOf ts) then acc
+  else if natEq depth 0 && (isSym (tokOf ts) ":=" || isSym (tokOf ts) "|" || isKw (tokOf ts) "where") then acc
+  else if natEq depth 0 && isSym (tokOf ts) "{" then
+    (match impNames (restOf ts) [] with
+    | (ns, r) =>
+      (let k := if isSym (tokOf r) ":" then
+          (if isKw (tokOf (restOf r)) "Type" then (if isSym (tokOf (restOf (restOf r))) "}" then "0" else "t")
+           else if isKw (tokOf (restOf r)) "Sort" then "s" else "")
+         else "";
+       impScan (impSkipClose r) 0 (ns.foldl (fun a n => a ++ n ++ "=" ++ k ++ ",") acc)))
+  else if isSym (tokOf ts) "(" || isSym (tokOf ts) "[" then impScan (restOf ts) (depth + 1) acc
+  else if isSym (tokOf ts) ")" || isSym (tokOf ts) "]" then impScan (restOf ts) (if natEq depth 0 then 0 else depth - 1) acc
+  else impScan (restOf ts) depth acc
+
+partial def impAttach (n : String) (m : String) (dl : DL) : DL :=
+  match dl with
+  | DL.nil => DL.nil
+  | DL.cons d r => (match d with
+    | Decl.funcD n2 _ _ _ _ => if strEq n n2 then DL.cons d (DL.cons (Decl.localD m) r) else DL.cons d (impAttach n m r)
+    | _ => DL.cons d (impAttach n m r))
+
 mutual
 partial def parseProgram (ts : TL) : DL :=
   match ts with
@@ -2485,6 +2516,8 @@ partial def parseProgram (ts : TL) : DL :=
       | DR.mk d r =>
         (match d with
         | Decl.errD => DL.cons (Decl.localD ("#err:" ++ natToStr (posLine ts))) DL.nil
+        | Decl.funcD n _ _ _ _ => (let im := impScan ts 0 "";
+            if strEq im "" then parseProgramDR (DR.mk d r) else impAttach n ("#imp:" ++ im) (parseProgramDR (DR.mk d r)))
         | _ => parseProgramDR (DR.mk d r)))
 
 partial def parseProgramDR (p : DR) : DL :=
@@ -9396,42 +9429,138 @@ partial def kGensL (ts : List Ty) (acc : List String) : List String :=
   | t :: r => kGensL r (kGensT t acc)
 end
 
-def kValT (env : List String) (t : Ty) : Option KE :=
+-- v3.6 universe：型別變數的層級環境（Type u 的 u；Type 0 是 zero）
+def kLZ : KL := KL.mk kLvlZero 2221
+
+def kLParam (u : String) : KL :=
+  KL.mk (OV.ctor 4 (olList [(olName u).nv]) (kSc (kH32 (olMix 2239 (olName u).nh) ||| ((1 : UInt64) <<< 33)))) (kH32 (olMix 2239 (olName u).nh) ||| ((1 : UInt64) <<< 33))
+
+-- max：去掉 zero、相同的只留一個（與真 Lean 的 #check 結果相同）
+def kLMaxN (a b : KL) : KL :=
+  if a.ld == 2221 then b else if b.ld == 2221 then a else if a.ld == b.ld then a else kLMax a b
+
+partial def kLLook (lv : List (String × KL)) (g : String) : KL :=
+  match lv with
+  | [] => kLZ
+  | (k, l) :: r => if strEq k g then l else kLLook r g
+
+-- 型別在 Type u 的 u（Prod α β 是 max u_β u_α，與真 Lean 的單一化結果同順序）
+partial def kLvOfT (lv : List (String × KL)) (t : Ty) : KL :=
+  match t with
+  | Ty.gen g => kLLook lv g
+  | Ty.con n as =>
+    if kInitLv n == 1 then kLvOfT lv (kTyArg as)
+    else if kInitLv n == 2 then
+      (match kTyList as with
+       | [x, y] => kLMaxN (kLvOfT lv y) (kLvOfT lv x)
+       | _ => kLZ)
+    else kLZ
+  | _ => kLZ
+
+mutual
+partial def kTyTU (lv : List (String × KL)) (env : List String) (t : Ty) : KE :=
+  match t with
+  | Ty.gen g => kVar env ("p:" ++ g)
+  | Ty.con n as =>
+    if kInitLv n == 1 || kInitLv n == 2 then kApps (kConstLs n ((kTyList as).map (kLvOfT lv))) (kTyLTU lv env as)
+    else kApps (kConstL n 0) (kTyLTU lv env as)
+  | Ty.fn a b => kPi "a" (kTyTU lv env a) (kTyTU lv ("#" :: env) b)
+  | _ => kConst "Nat"
+
+partial def kTyLTU (lv : List (String × KL)) (env : List String) (as : TyL) : List KE :=
+  match as with
+  | TyL.nil => []
+  | TyL.cons h r => kTyTU lv env h :: kTyLTU lv env r
+end
+
+-- 型別變數的 universe 種類：0 = Type（0 層）、1 = Type u、2 = Sort u、3 = 不支援（函式型別放在容器裡）
+-- 出現在使用者型別的引數裡 → Type（使用者型別都在 Type）；在 List／Option／Array／Prod／Except 裡 → Type u；其餘 Sort u
+mutual
+partial def kUCls (g : String) (t : Ty) (inUser : Bool) (inCon : Bool) (inFnCon : Bool) (c : Nat) : Nat :=
+  match t with
+  | Ty.gen h => if !(strEq g h) then c
+    else if inFnCon then 3 else if inUser then (if c == 3 then 3 else 0) else if inCon then (if c == 2 then 1 else c) else c
+  | Ty.con n as =>
+    (let isU := kInitLv n == 99;
+     let isC := kInitLv n == 1 || kInitLv n == 2;
+     kUClsL g (kTyList as) (inUser || isU) (inCon || isC) inFnCon c)
+  | Ty.fn a b => kUCls g b inUser inCon (inFnCon || inCon || inUser) (kUCls g a inUser inCon (inFnCon || inCon || inUser) c)
+  | _ => c
+
+partial def kUClsL (g : String) (ts : List Ty) (inUser : Bool) (inCon : Bool) (inFnCon : Bool) (c : Nat) : Nat :=
+  match ts with
+  | [] => c
+  | t :: r => kUClsL g r inUser inCon inFnCon (kUCls g t inUser inCon inFnCon c)
+end
+
+-- "#imp:α=0,β=t," 裡 g 的種類（"" 表示沒寫）
+partial def kImpKind (es : List String) (g : String) : String :=
+  match es with
+  | [] => "?"
+  | e :: r => if startsWith e (g ++ "=") then strSub e (strLen g + 1) (strLen e) else kImpKind r g
+
+def kGenCls (imp : List String) (ts : List Ty) (g : String) : Nat :=
+  (let k := kImpKind imp g;
+   if strEq k "0" then 0
+   else (let c := kUClsL g ts false false false 2;
+     if strEq k "t" then (if c == 2 then 1 else c) else if strEq k "s" then (if c == 3 then 3 else 2) else c))
+
+-- 依序取名 u_1、u_2…（Type 0 的不佔名稱）
+partial def kUNames (gs : List String) (cs : List Nat) (i : Nat) : List (String × String) :=
+  match gs with
+  | [] => []
+  | g :: r => (match cs with
+    | c :: cr => if c == 1 || c == 2 then (g, "u_" ++ toString i) :: kUNames r cr (i + 1) else kUNames r cr i
+    | [] => [])
+
+partial def kULook (us : List (String × String)) (g : String) : String :=
+  match us with
+  | [] => ""
+  | (k, u) :: r => if strEq k g then u else kULook r g
+
+-- {α : Sort u}／{α : Type u}／{α : Type}
+partial def kPiParamsU (env : List String) (ps : List (String × KE)) (bi : Nat) (tag : Nat) (k : List String → KE) : KE :=
+  match ps with
+  | [] => k env
+  | (p, t) :: r => kBindI tag p t (kPiParamsU (("p:" ++ p) :: env) r bi tag k) bi
+
+def kValT (lv : List (String × KL)) (env : List String) (t : Ty) : Option KE :=
   match t with
   | Ty.con n as =>
     if strEq n "Nat" then some (kNatLit 0)
     else if strEq n "String" then some (kStrLit "")
     else if strEq n "Bool" then some (kConst "Bool.false")
     else if strEq n "Char" then some (kApp (kConst "Char.ofNat") (kNatLit 0))
-    else if strEq n "List" then some (kApp (kConstL "List.nil" 1) (kTyT env (kTyArg as)))
-    else if strEq n "Option" then some (kApp (kConstL "Option.none" 1) (kTyT env (kTyArg as)))
-    else if strEq n "Array" then some (kApps (kConstL "Array.mk" 1) [kTyT env (kTyArg as), kApp (kConstL "List.nil" 1) (kTyT env (kTyArg as))])
+    else if strEq n "List" then some (kApp (kConstLs "List.nil" [kLvOfT lv (kTyArg as)]) (kTyTU lv env (kTyArg as)))
+    else if strEq n "Option" then some (kApp (kConstLs "Option.none" [kLvOfT lv (kTyArg as)]) (kTyTU lv env (kTyArg as)))
+    else if strEq n "Array" then some (kApps (kConstLs "Array.mk" [kLvOfT lv (kTyArg as)])
+      [kTyTU lv env (kTyArg as), kApp (kConstLs "List.nil" [kLvOfT lv (kTyArg as)]) (kTyTU lv env (kTyArg as))])
     else none
   | _ => none
 
 -- 型別的預設值（opaque 常數的值）：依序找欄位都有預設值的建構子；path 上的型別不再展開（避免無窮遞迴）
 mutual
-partial def kDefV (is : List KI) (env : List String) (path : List String) (t : Ty) : Option KE :=
+partial def kDefV (is : List KI) (lv : List (String × KL)) (env : List String) (path : List String) (t : Ty) : Option KE :=
   match t with
   | Ty.con n as =>
-    if kInitLv n != 99 then kValT env t
+    if kInitLv n != 99 then kValT lv env t
     else if kIn path n then none
     else (let i := kFindI is n;
-      kDefCtor is env (n :: path) i (kTyList as) i.ics)
+      kDefCtor is lv env (n :: path) i (kTyList as) i.ics)
   | _ => none
 
-partial def kDefCtor (is : List KI) (env : List String) (path : List String) (i : KI) (as : List Ty) (cs : List KC) : Option KE :=
+partial def kDefCtor (is : List KI) (lv : List (String × KL)) (env : List String) (path : List String) (i : KI) (as : List Ty) (cs : List KC) : Option KE :=
   match cs with
   | [] => none
-  | c :: r => (match kDefFields is env path (c.cty.map (kSubstT i.ips as)) with
-    | some vs => some (kApps (kConst c.cn) (as.map (kTyT env) ++ vs))
-    | none => kDefCtor is env path i as r)
+  | c :: r => (match kDefFields is lv env path (c.cty.map (kSubstT i.ips as)) with
+    | some vs => some (kApps (kConst c.cn) (as.map (kTyTU lv env) ++ vs))
+    | none => kDefCtor is lv env path i as r)
 
-partial def kDefFields (is : List KI) (env : List String) (path : List String) (ts : List Ty) : Option (List KE) :=
+partial def kDefFields (is : List KI) (lv : List (String × KL)) (env : List String) (path : List String) (ts : List Ty) : Option (List KE) :=
   match ts with
   | [] => some []
-  | t :: r => (match kDefV is env path t with
-    | some v => (match kDefFields is env path r with
+  | t :: r => (match kDefV is lv env path t with
+    | some v => (match kDefFields is lv env path r with
       | some vs => some (v :: vs)
       | none => none)
     | none => none)
@@ -9443,36 +9572,111 @@ partial def kSameParam (ts : List Ty) (r : Ty) (i : Nat) (n : Nat) : Option Nat 
   | [] => none
   | t :: rest => if strEq (showTy t) (showTy r) then some (n - 1 - i) else kSameParam rest r (i + 1) n
 
--- 回傳值：型別的預設值、同型別的參數，都沒有時用 sorryAx（opaque 的值只給核心檢查，執行時用 IR）
-def kRetVal (is : List KI) (env : List String) (ts : List Ty) (r : Ty) : KE :=
-  match kDefV is env [] r with
-  | some v => v
+-- 回傳型別所在的 Sort（sorryAx 的 universe）：Sort u 的變數是 u，Type u 的是 u+1，其餘 (型別層級)+1
+def kSortOfT (sv : List (String × KL)) (lv : List (String × KL)) (t : Ty) : KL :=
+  match t with
+  | Ty.gen g => (match sv.find? (fun e => (match e with | (k, _) => strEq k g)) with
+    | some (_, l) => l
+    | none => kLSucc (kLLook lv g))
+  | _ => kLSucc (kLvOfT lv t)
+
+-- 函式型別的引數與最後的回傳型別
+partial def kFnArgs (t : Ty) : List Ty :=
+  match t with
+  | Ty.fn a b => a :: kFnArgs b
+  | _ => []
+
+partial def kFnCod (t : Ty) : Ty :=
+  match t with
+  | Ty.fn _ b => kFnCod b
+  | _ => t
+
+-- v3.6 造出型別 r 的值（不用 sorry）：預設值、同型別的參數、或把函式參數套用到造得出來的引數上（深度有限）
+mutual
+partial def kMkVal (is : List KI) (lv : List (String × KL)) (env : List String) (ts : List Ty) (r : Ty) (dep : Nat) : Option KE :=
+  match kDefV is lv env [] r with
+  | some v => some v
   | none => (match kSameParam ts r 0 ts.length with
-    | some j => kBVar j
-    | none => kApps (kConstLs "sorryAx" [kL1]) [kTyT env r, kConst "Bool.false"])
+    | some j => some (kBVar j)
+    | none => if dep == 0 then none else kMkApp is lv env ts ts r dep 0)
 
-partial def kFnTyX (env : List String) (ns : SL) (ps : TyL) (r : Ty) : KE :=
-  match ps with
-  | TyL.nil => kTyT env r
-  | TyL.cons h rest => kPi (kSLHd ns) (kTyT env h) (kFnTyX ("#" :: env) (kSLTl ns) rest r)
+partial def kMkApp (is : List KI) (lv : List (String × KL)) (env : List String) (ts : List Ty) (rest : List Ty) (r : Ty) (dep : Nat) (i : Nat) : Option KE :=
+  match rest with
+  | [] => none
+  | t :: more =>
+    (let alt := kMkApp is lv env ts more r dep (i + 1);
+     match t with
+     | Ty.fn _ _ => if strEq (showTy (kFnCod t)) (showTy r) then
+         (match kMkArgs is lv env ts (kFnArgs t) (dep - 1) with
+          | some as => some (kApps (kBVar (ts.length - 1 - i)) as)
+          | none => alt)
+       else alt
+     | _ => alt)
 
-partial def kFnValX (is : List KI) (env : List String) (ns : SL) (ps : TyL) (ts : List Ty) (r : Ty) : KE :=
+partial def kMkArgs (is : List KI) (lv : List (String × KL)) (env : List String) (ts : List Ty) (as : List Ty) (dep : Nat) : Option (List KE) :=
+  match as with
+  | [] => some []
+  | a :: r => (match kMkVal is lv env ts a dep with
+    | some v => (match kMkArgs is lv env ts r dep with
+      | some vs => some (v :: vs)
+      | none => none)
+    | none => none)
+end
+
+-- 回傳值：造得出的值（見 kMkVal），都沒有時用 sorryAx（opaque 的值只給核心檢查，執行時用 IR）
+def kRetVal (is : List KI) (sv : List (String × KL)) (lv : List (String × KL)) (env : List String) (ts : List Ty) (r : Ty) : KE :=
+  match kMkVal is lv env ts r 2 with
+  | some v => v
+  | none => kApps (kConstLs "sorryAx" [kSortOfT sv lv r]) [kTyTU lv env r, kConst "Bool.false"]
+
+partial def kFnTyX (lv : List (String × KL)) (env : List String) (ns : SL) (ps : TyL) (r : Ty) : KE :=
   match ps with
-  | TyL.nil => kRetVal is env ts r
-  | TyL.cons h rest => kLam (kSLHd ns) (kTyT env h) (kFnValX is ("#" :: env) (kSLTl ns) rest ts r)
+  | TyL.nil => kTyTU lv env r
+  | TyL.cons h rest => kPi (kSLHd ns) (kTyTU lv env h) (kFnTyX lv ("#" :: env) (kSLTl ns) rest r)
+
+partial def kFnValX (is : List KI) (sv : List (String × KL)) (lv : List (String × KL)) (env : List String) (ns : SL) (ps : TyL) (ts : List Ty) (r : Ty) : KE :=
+  match ps with
+  | TyL.nil => kRetVal is sv lv env ts r
+  | TyL.cons h rest => kLam (kSLHd ns) (kTyTU lv env h) (kFnValX is sv lv ("#" :: env) (kSLTl ns) rest ts r)
+
+-- opaque 常數（有 universe 參數）
+def kOpaqueL (nm : String) (lps : List String) (ty v : KE) : OV :=
+  (let n := (olName nm).nv;
+   OV.ctor 3 (olList [OV.ctor 0 (olList [OV.ctor 0 (olList [n, kListOV (lps.map (fun u => (olName u).nv)), ty.kv]) ByteArray.empty, v.kv, kListOV [n]]) (olBytes [0])]) ByteArray.empty)
+
+-- 緊接在 funcD 之後的 "#imp:" 標記
+def kImpOf (r : DL) : List String :=
+  match r with
+  | DL.cons (Decl.localD v) _ => if isMk v "#imp:" then (mkArg v "#imp:").splitOn "," else []
+  | _ => []
+
+-- 一個匯出函式的常數：型別變數依 universe 種類綁定（自動繫結的與真 Lean 一樣是 u_1、u_2…）
+def kExportOne (is : List KI) (n : String) (ps : SL) (ptys : TyL) (ret : Ty) (imp : List String) : Option KX :=
+  (let ts := kTyList ptys ++ [ret];
+   let gs := kGensL ts [];
+   let cs := gs.map (kGenCls imp ts);
+   if cs.any (fun c => c == 3) then none
+   else
+    (let us := kUNames gs cs 1;
+     let lv := (gs.zip cs).map (fun e => (match e with | (g, c) => (g, if c == 1 then kLParam (kULook us g) else kLZ)));
+     let sv := ((gs.zip cs).filter (fun e => (match e with | (_, c) => c == 2))).map (fun e => (match e with | (g, _) => (g, kLParam (kULook us g))));
+     let bts := (gs.zip cs).map (fun e => (match e with
+       | (g, c) => (g, if c == 0 then kType else if c == 1 then kSortK (kLSucc (kLParam (kULook us g))) else kSortK (kLParam (kULook us g)))));
+     let ty := kPiParamsU [] bts 1 7 (fun e => kFnTyX lv e ps ptys ret);
+     let v := kPiParamsU [] bts 1 6 (fun e => kFnValX is sv lv e ps ptys (kTyList ptys) ret);
+     some (KX.mk n ps ptys ret gs.length (kOpaqueL n (us.map (fun e => (match e with | (_, u) => u))) ty v))))
 
 -- 匯出的使用者函式（哨兵 __preludeEnd 之後、至少一個參數、參數與回傳型別都可匯出）
--- v3.5 型別變數成為隱式參數 {α : Type}，IR 的別名宣告前面多出同樣個數的 ◾ 參數
+-- v3.5 型別變數成為隱式參數，IR 的別名宣告前面多出同樣個數的 ◾ 參數；v3.6 加上 universe 參數
 partial def kExportsX (is : List KI) (ok : List String) (taken : List String) (ds : DL) (after : Bool) : List KX :=
   match ds with
   | DL.nil => []
   | DL.cons d r => (match d with
     | Decl.funcD n ps ptys ret _ =>
       if after && !(strEq n "main") && !(kIn taken n) && kTyLLen ptys > 0 && (kTyList ptys).all (kTyXP is ok) && kTyX is ok ret then
-        (let gs := kGensL (kTyList ptys ++ [ret]) [];
-         let ty := kPiParams [] gs 1 7 (fun e => kFnTyX e ps ptys ret);
-         let v := kPiParams [] gs 1 6 (fun e => kFnValX is e ps ptys (kTyList ptys) ret);
-         KX.mk n ps ptys ret gs.length (kOpaque n ty v) :: kExportsX is ok taken r after)
+        (match kExportOne is n ps ptys ret (kImpOf r) with
+         | some x => x :: kExportsX is ok taken r after
+         | none => kExportsX is ok taken r after)
       else kExportsX is ok taken r (after || strEq n "__preludeEnd")
     | _ => kExportsX is ok taken r after)
 

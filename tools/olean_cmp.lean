@@ -1,6 +1,7 @@
 -- v3.4 比較 lean0 寫出的 .olean 與真 Lean 編同一個檔案寫出的 .olean：
 --   lean --run tools/olean_cmp.lean 真Lean的.olean lean0的.olean
--- 1. lean0 寫出的每個常數（main 與匯出函式的 opaque 常數除外）都要在真 Lean 的 .olean 裡，型別與值相同（Expr 相等，不看 binder 名稱）
+-- 1. lean0 寫出的每個常數（main 除外）都要在真 Lean 的 .olean 裡，型別與值相同（Expr 相等，不看 binder 名稱）；
+--    匯出函式的 opaque 常數（v3.6）只比型別與 universe 參數
 -- 2. 編譯器快取（trivialStructureInfoExt、monoTypeExt、impureTypeExt、ctorLayoutExt、structureExt、
 --    projectionFnInfoExt、auxRecExt）中 lean0 寫出的項目，與真 Lean 的對應項目相同
 -- 全部相同時印出 "olean_cmp ok" 並以 0 結束。
@@ -52,8 +53,17 @@ unsafe def main (args : List String) : IO UInt32 := do
   for c in ref.constants do m := m.insert c.name c
   let mut bad := 0
   let mut same := 0
+  let mut xs := 0
   for c in l0.constants do
-    if c.name == `main || c matches .opaqueInfo _ then continue
+    if c.name == `main then continue
+    -- v3.6 匯出函式（opaque）：型別與 universe 參數必須與真 Lean 的定義相同
+    if c matches .opaqueInfo _ then
+      match m.get? c.name with
+      | some r =>
+        if r.levelParams == c.levelParams && r.type == c.type then xs := xs + 1
+        else bad := bad + 1; IO.println s!"匯出型別不同 {c.name}\n  真 Lean：{r.levelParams} {r.type}\n  lean0：{c.levelParams} {c.type}"
+      | none => bad := bad + 1; IO.println s!"多出的匯出 {c.name}"
+      continue
     match m.get? c.name with
     | none => bad := bad + 1; IO.println s!"多出的常數 {c.name}"
     | some r =>
@@ -68,5 +78,5 @@ unsafe def main (args : List String) : IO UInt32 := do
   let rs : Std.HashSet String := rl.foldl (·.insert ·) {}
   for x in ll do
     unless rs.contains x do bad := bad + 1; IO.println s!"快取不同 {x}"
-  IO.println s!"olean_cmp：{same} 個常數相同，{ll.size} 個快取項目比對，{bad} 個不同"
+  IO.println s!"olean_cmp：{same} 個常數相同，{xs} 個匯出函式型別相同，{ll.size} 個快取項目比對，{bad} 個不同"
   if bad == 0 then IO.println "olean_cmp ok"; return 0 else return 1
