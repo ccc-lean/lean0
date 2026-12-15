@@ -9917,7 +9917,7 @@ def ofModules (lib : String) (root : String) : List String :=
 
 -- IR 宣告的簽名字串（與 irSig 同格式）：參數 i ◾、b 借用物件、o 擁有物件、8 u8、6 u16、3 u32、L u64、z usize、f float、g float32；
 -- > 之後是回傳（物件 o）
-def ofIRTyCh (fs : List OF) (t : Nat) (borrow : Bool) : String :=
+def ofIRTyCh (_fs : List OF) (t : Nat) (borrow : Bool) : String :=
   if t % 2 == 1 then
     (let k := t / 2;
      if k == 6 then "i" else if k == 1 then "8" else if k == 2 then "6" else if k == 3 then "3" else if k == 4 then "L"
