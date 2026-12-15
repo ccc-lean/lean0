@@ -1193,6 +1193,16 @@ partial def pushGrpsN (g : NGL) (dsrc : NRL) (dv : SL) (s : Expr) : NGL :=
         NGL.cons (NGrp.mk k nv nss (appendNRL ns (pushRowsN dsrc dv (slLen nv) s)))
           (pushGrpsN rest dsrc dv s)))
 
+-- 字面值組也要有回退：把「_」組的列接到每個字面值組後面
+-- （否則 (0, true) | _ 在 (0, false) 時會錯配到第一個分支）
+partial def pushLitN (g : NGL) (dsrc : NRL) (dv : SL) (s : Expr) : NGL :=
+  match g with
+  | NGL.nil => NGL.nil
+  | NGL.cons grp rest => (match grp with
+    | NGrp.mk k nv nss ns =>
+      (if strEq k "_" then NGL.cons grp (pushLitN rest dsrc dv s)
+       else NGL.cons (NGrp.mk k nv nss (appendNRL ns (pushRowsN dsrc dv 0 s))) (pushLitN rest dsrc dv s)))
+
 mutual
 partial def wildN (s : Expr) (g : NGL) : Expr :=
   match g with
@@ -1233,7 +1243,7 @@ partial def compileP (ss : EL) (rows : NRL) : Expr :=
     | _ =>
       (let g := groupN (fieldPfx s) rows rest NGL.nil;
        if allWildN g then wildN s g
-       else if allWildLitN g then litN s g
+       else if allWildLitN g then litN s (pushLitN g (defRowsN g) (defVarsN g) s)
        else Expr.mat s (alN (pushGrpsN g (defRowsN g) (defVarsN g) s))))
 end
 
@@ -11810,8 +11820,24 @@ partial def qCtxName (xs : List QD) (n : String) : Option QD :=
 def qErr (s : QS) (m : String) : QS := if strEq s.err "" then { s with err := m } else s
 
 -- 加一個區域變數，回傳新狀態（變數編號是舊的 nx）
+-- 上標數字（x✝¹、x✝²…）
+partial def qSup (k : Nat) : String :=
+  (let ds := ["⁰", "¹", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹"];
+   if k < 10 then String.join (ds.drop k |>.take 1) else qSup (k / 10) ++ qSup (k % 10))
+
+partial def qCountPre (xs : List QD) (pre : String) (k : Nat) : Nat :=
+  match xs with
+  | [] => k
+  | d :: r => qCountPre r pre (if startsWith d.dn pre then k + 1 else k)
+
+-- 有巨集範圍的名稱（x._@.M._hyg.N）顯示成 x✝、x✝¹…（依加入的順序，跟 Lean 的 sanitizeNames 一樣）
 def qAddLocal (s : QS) (n : String) (bi : Nat) (t : QE) : QS :=
-  { s with ctx := QD.mk s.nx n bi t :: s.ctx, nx := s.nx + 1 }
+  (let dn := (match n.splitOn "._@." with
+     | a :: _ :: _ =>
+       (let mk := if endsWithS n "⁂" then "⁂" else "";
+        a ++ "✝" ++ (if qCountPre s.ctx (a ++ "✝") 0 == 0 then "" else qSup (qCountPre s.ctx (a ++ "✝") 0)) ++ mk)
+     | _ => n);
+   { s with ctx := QD.mk s.nx dn bi t :: s.ctx, nx := s.nx + 1 })
 
 def qNewMv (s : QS) (t : QE) : QS := { s with mty := (s.nx, t) :: s.mty, nx := s.nx + 1 }
 
@@ -12458,12 +12484,139 @@ def qDispName (n0 : String) : String :=
   | a :: _ :: _ => a ++ "✝"
   | _ => n)
 
-def qInacc (n : String) : Bool := (n.splitOn "._@.").length > 1 || strEq n "" || endsWithS n "✝"
+def qInacc (n : String) : Bool := (n.splitOn "._@.").length > 1 || strEq n "" || (n.splitOn "✝").length > 1
 
 -- export 別名裡最短的那個（例如 Option.some → some）
 partial def qShortName (env : QEnv) (n : String) : String :=
   (env.als.filter (fun p => (match p with | (_, t) => strEq t n))).foldl
     (fun acc p => (match p with | (a, _) => if strLen a < strLen acc then a else acc)) n
+
+-- ---- 排版器：Lean 的 Std.Format（Wadler 風格，group 有 allOrNone 與 fill 兩種） ----
+inductive QF where
+  | nil
+  | line
+  | text (s : String)
+  | nest (n : Nat) (f : QF)
+  | dedent (n : Nat) (f : QF)
+  | cat (a : QF) (b : QF)
+  | group (f : QF) (fill : Bool)
+  | opn (f : QF)
+  deriving Inhabited
+
+structure QSp where
+  fl : Bool
+  fh : Bool
+  sp : Nat
+  deriving Inhabited
+
+def qfMerge (w : Nat) (r1 : QSp) (r2 : QSp) : QSp :=
+  if r1.sp > w || r1.fl then r1 else QSp.mk r2.fl r2.fh (r1.sp + r2.sp)
+
+-- 字串到第一個換行為止的字元數；有沒有換行
+partial def qfTextLen (cs : List Char) (n : Nat) : QSp :=
+  match cs with
+  | [] => QSp.mk false false n
+  | c :: r => if c == '\n' then QSp.mk true true n else qfTextLen r (n + 1)
+
+partial def qfSpace (f : QF) (flat : Bool) (w : Nat) : QSp :=
+  match f with
+  | QF.nil => QSp.mk false false 0
+  | QF.line => if flat then QSp.mk false false 1 else QSp.mk true false 0
+  | QF.text s => (let r := qfTextLen s.toList 0; QSp.mk r.fl (flat && r.fh) r.sp)
+  | QF.cat a b =>
+    (let r1 := qfSpace a flat w;
+     if r1.sp > w || r1.fl then r1 else (let r2 := qfSpace b flat (w - r1.sp); QSp.mk r2.fl r2.fh (r1.sp + r2.sp)))
+  | QF.nest _ g => qfSpace g flat w
+  | QF.dedent _ g => qfSpace g flat w
+  | QF.opn g => qfSpace g flat w
+  | QF.group g _ => qfSpace g true w
+
+structure QWI where
+  wf : QF
+  wind : Nat
+  deriving Inhabited
+
+-- fla：0 不可攤平、1 可但放不下、2 攤平
+structure QWG where
+  fla : Nat
+  fill : Bool
+  items : List QWI
+  deriving Inhabited
+
+partial def qfSpaceG (gs : List QWG) (w : Nat) : QSp :=
+  match gs with
+  | [] => QSp.mk false false 0
+  | g :: rest => (match g.items with
+    | [] => qfSpaceG rest w
+    | i :: is =>
+      (let r1 := qfSpace i.wf (g.fla == 2) w;
+       if r1.sp > w || r1.fl then r1
+       else (let r2 := qfSpaceG (QWG.mk g.fla g.fill is :: rest) (w - r1.sp); QSp.mk r2.fl r2.fh (r1.sp + r2.sp))))
+
+-- 輸出狀態：已輸出的片段（反序）與目前欄位
+structure QFO where
+  out : List String
+  col : Nat
+  deriving Inhabited
+
+def qfPush (o : QFO) (s : String) : QFO := QFO.mk (s :: o.out) (o.col + s.length)
+
+def qfNewline (o : QFO) (ind : Nat) : QFO := QFO.mk ("".pushn ' ' ind :: "\n" :: o.out) ind
+
+def qfPushGroup (fill : Bool) (items : List QWI) (gs : List QWG) (w : Nat) (o : QFO) : List QWG :=
+  (let k := o.col;
+   let g := QWG.mk (if fill then 1 else 2) fill items;
+   let r := qfSpaceG [g] (w - k);
+   let r2 := (if r.sp > w - k || r.fl then r else (let x := qfSpaceG gs (w - k - r.sp); QSp.mk x.fl x.fh (r.sp + x.sp)));
+   QWG.mk (if !r.fh && r2.sp <= w - k then 2 else 1) fill items :: gs)
+
+mutual
+-- fill 裡的換行：換行後剩下的項目重新成為一個 fill 群
+partial def qfBrk (w : Nat) (is : List QWI) (rest : List QWG) (ind : Nat) (o : QFO) : QFO :=
+  (let o2 := qfNewline o ind; qfBe w (qfPushGroup true is rest w o2) o2)
+
+partial def qfBe (w : Nat) (gs : List QWG) (o : QFO) : QFO :=
+  match gs with
+  | [] => o
+  | g :: rest => (match g.items with
+    | [] => qfBe w rest o
+    | i :: is =>
+      (let up := fun (xs : List QWI) => QWG.mk g.fla g.fill xs :: rest;
+       match i.wf with
+       | QF.nil => qfBe w (up is) o
+       | QF.cat a b => qfBe w (up (QWI.mk a i.wind :: QWI.mk b i.wind :: is)) o
+       | QF.nest n f => qfBe w (up (QWI.mk f (i.wind + n) :: is)) o
+       | QF.opn f => qfBe w (up (QWI.mk f i.wind :: is)) o
+       | QF.dedent n f => qfBe w (up (QWI.mk f (i.wind - n) :: is)) o
+       | QF.text s =>
+         (match s.splitOn "\n" with
+          | [_] => qfBe w (up is) (qfPush o s)
+          | a :: more =>
+            (let o2 := qfNewline (qfPush o a) i.wind;
+             let is2 := QWI.mk (QF.text (String.intercalate "\n" more)) i.wind :: is;
+             if g.fla == 0 then qfBe w (up is2) o2 else qfBe w (qfPushGroup g.fill is2 rest w o2) o2)
+          | [] => qfBe w (up is) o)
+       | QF.line =>
+         if !g.fill then
+           (if g.fla == 2 then qfBe w (up is) (qfPush o " ") else qfBe w (up is) (qfNewline o i.wind))
+         else
+           (if g.fla == 2 then
+              (let gs2 := qfPushGroup true is rest (w - 1) o;
+               match gs2 with
+               | g2 :: _ => if g2.fla == 2 then qfBe w gs2 (qfPush o " ") else qfBrk w is rest i.wind o
+               | [] => qfBrk w is rest i.wind o)
+            else qfBrk w is rest i.wind o)
+       | QF.group f fl =>
+         if g.fla == 2 then qfBe w (up (QWI.mk f i.wind :: is)) o
+         else qfBe w (qfPushGroup fl [QWI.mk f i.wind] (up is) w o) o))
+
+end
+
+def qfPretty (f : QF) (w : Nat) : String :=
+  String.join (qfBe w [QWG.mk 0 false [QWI.mk f 0]] (QFO.mk [] 0)).out.reverse
+
+def qfCat (xs : List QF) : QF := xs.foldr (fun a b => QF.cat a b) QF.nil
+
 
 def qParen (b : Bool) (s : String) : String := if b then "(" ++ s ++ ")" else s
 
@@ -12565,6 +12718,35 @@ partial def qBisGo (s : QS) (t : QE) (ags : List QE) (acc : List Nat) : List Nat
     | QE.pi _ bi _ b => qBisGo s (qeInst b 0 a) r (bi :: acc)
     | _ => qBisGo s t r (0 :: acc))
 
+-- optParam T d 的預設值 d
+def qOptDef (t : QE) : Option QE :=
+  match t with
+  | QE.app (QE.app (QE.cn c _) _) d => if strEq c "optParam" then some d else none
+  | _ => none
+
+-- 每個引數是不是等於它的 optParam 預設值
+partial def qOptMask (s : QS) (t : QE) (ags : List QE) : List Bool :=
+  match ags with
+  | [] => []
+  | a :: r => (match qWhnf s t with
+    | QE.pi _ _ d b => (match qOptDef d with
+      | some v => qeEqS v a
+      | none => false) :: qOptMask s (qeInst b 0 a) r
+    | _ => false :: qOptMask s t r)
+
+-- 去掉結尾那些等於預設值的明確引數（Lean 印出時省略 optParam 的預設值）
+partial def qDropOpt (xs : List (QE × (Nat × Bool))) : List (QE × (Nat × Bool)) :=
+  match xs with
+  | (_, (bi, m)) :: r => if bi == 0 && m then qDropOpt r else xs
+  | [] => xs
+
+-- 在第一個明確綁定子之前（含）有沒有叫 motive 的參數（Lean 不對這種函數用欄位記法）
+partial def qMotiveFirst (s : QS) (t : QE) (k : Nat) : Bool :=
+  if k == 0 then false
+  else (match qWhnf s t with
+    | QE.pi n bi _ b => strEq (qDispName n) "motive" || (bi != 0 && qMotiveFirst s b (k - 1))
+    | _ => false)
+
 partial def qLast (xs : List Nat) : Nat :=
   match xs with
   | [] => 0
@@ -12587,75 +12769,184 @@ def qLastComp (n : String) : String :=
   | x :: _ => x
   | [] => n
 
-def qStrOf (e : QE) : String :=
+-- 綁定子群的結果：排版、剩下的本體、狀態
+structure QGR where
+  gf : QF
+  ge : QE
+  gs : QS
+  deriving Inhabited
+
+def qfT (s : String) : QF := QF.text s
+
+-- 一個 term 語法節點：Lean 的 categoryParser.formatter 把每個節點包成 fill (nest 2 …)
+def qfN (f : QF) : QF := QF.group (QF.nest 2 f) true
+
+def qfIsNode (f : QF) : Bool :=
+  match f with
+  | QF.group _ b => b
+  | _ => false
+
+-- 右邊開放的項（fun、∀、∃、let…的本體延伸到最後）：後面還有東西時要加括號
+partial def qfIsOpen (f : QF) : Bool :=
+  match f with
+  | QF.opn _ => true
+  | QF.cat _ b => (match b with
+    | QF.nil => false
+    | _ => qfIsOpen b)
+  | QF.group g _ => qfIsOpen g
+  | QF.nest _ g => qfIsOpen g
+  | QF.dedent _ g => qfIsOpen g
+  | _ => false
+
+-- 優先序的編碼：p ≥ 10000 表示在最右邊（後面沒有東西），實際優先序是 p - 10000
+def qPr (p : Nat) : Nat := if p >= 10000 then p - 10000 else p
+def qRm (p : Nat) : Bool := p >= 10000
+
+-- 括號：ppDedentIfGrouped，內層是節點時往回縮 2
+def qfParen (b : Bool) (f : QF) : QF :=
+  if b then qfN (qfCat [qfT "(", (if qfIsNode f then QF.dedent 2 f else f), qfT ")"]) else f
+
+-- a line b line c
+partial def qfLines (xs : List QF) : QF :=
+  match xs with
+  | [] => QF.nil
+  | [x] => x
+  | x :: r => qfCat [x, QF.line, qfLines r]
+
+-- a, b, c（逗號後可換行）
+partial def qfCommas (xs : List QF) : QF :=
+  match xs with
+  | [] => QF.nil
+  | [x] => x
+  | x :: r => qfCat [x, qfT ",", QF.line, qfCommas r]
+
+-- 中綴：a op⏎b
+def qfInfix (a : QF) (op : String) (b : QF) : QF := qfN (qfCat [a, qfT (" " ++ op), QF.line, b])
+
+-- 本體是否用到顯示名稱為 nm 的區域變數
+partial def qeUsesName (s : QS) (e : QE) (nm : String) : Bool :=
   match e with
-  | QE.lstr x => x
-  | _ => ""
+  | QE.fv i => strEq (qDispName (qCtxLook s.ctx i).dn) nm
+  | QE.app f a => qeUsesName s f nm || qeUsesName s a nm
+  | QE.lam _ _ t b => qeUsesName s t nm || qeUsesName s b nm
+  | QE.pi _ _ t b => qeUsesName s t nm || qeUsesName s b nm
+  | QE.lete _ t v b => qeUsesName s t nm || qeUsesName s v nm || qeUsesName s b nm
+  | QE.proj _ _ x => qeUsesName s x nm
+  | _ => false
+
+partial def qCtxUses (xs : List QD) (nm : String) : Bool :=
+  match xs with
+  | [] => false
+  | d :: r => strEq (qDispName d.dn) nm || qCtxUses r nm
+
+partial def qFreshIdx (s : QS) (base : String) (i : Nat) : String :=
+  (let c := base ++ "_" ++ toString i;
+   if qCtxUses s.ctx c then qFreshIdx s base (i + 1) else c)
+
+-- fun／∀ 的綁定子名稱（Lean 的 getUnusedName）：去掉巨集範圍；跟現有的名稱衝突而且本體用到它時改成 x_1…
+def qBinderName (s : QS) (n0 : String) (body : QE) : String :=
+  (let mk := if qMd n0 then "⁂" else "";
+   let n := qDispName n0;
+   let b0 := (match n.splitOn "✝" with
+     | a :: _ => a
+     | [] => n);
+   let base := if strEq b0 "" then "a" else b0;
+   (if !(qCtxUses s.ctx base) || !(qeUsesName s body base) then base else qFreshIdx s base 1) ++ mk)
+
+-- 加入綁定子：簽名模式保留原名（不可存取的顯示成 x✝），其他改用 qBinderName
+def qAddB (s : QS) (n : String) (bi : Nat) (t : QE) (body : QE) (sig : Bool) : QS :=
+  if sig then qAddLocal s n bi t else qAddLocal s (qBinderName s n body) bi t
+
+def qLastDn (s : QS) : String :=
+  match s.ctx with
+  | d :: _ => d.dn
+  | [] => ""
 
 mutual
 -- tuple 的其餘部分：(a, b, c) 是 Prod.mk a (Prod.mk b c)
-partial def qPPTup (s : QS) (e : QE) : String :=
+partial def qPPTup (s : QS) (e : QE) : List QF :=
   (let ags := qeArgs e;
    match qeHead e with
-   | QE.cn n _ => if strEq n "Prod.mk" && ags.length == 4 then qPP s (qNth ags 2) 0 ++ ", " ++ qPPTup s (qNth ags 3) else qPP s e 0
-   | _ => qPP s e 0)
+   | QE.cn n _ => if strEq n "Prod.mk" && ags.length == 4 then qPP s (qNth ags 2) 10000 :: qPPTup s (qNth ags 3) else [qPP s e 10000]
+   | _ => [qPP s e 10000])
 
-partial def qPP (s : QS) (e : QE) (p : Nat) : String :=
+partial def qPP (s : QS) (e : QE) (p : Nat) : QF :=
+  (let f := qPP0 s e p;
+   if !(qRm p) && qfIsOpen f then qfParen true f else f)
+
+partial def qPP0 (s : QS) (e : QE) (p0 : Nat) : QF :=
+  (let p := qPr p0;
   match e with
-  | QE.bv i => "#" ++ toString i
-  | QE.fv i => qDispName (qCtxLook s.ctx i).dn
-  | QE.mv i => "?m." ++ toString i
-  | QE.sort l => qPPSort (qlSimp l) p
+  | QE.bv i => qfT ("#" ++ toString i)
+  | QE.fv i => qfT (qDispName (qCtxLook s.ctx i).dn)
+  | QE.mv i => qfT ("?m." ++ toString i)
+  | QE.sort l => qfT (qPPSort (qlSimp l) p)
   | QE.cn n _ =>
     (match qWhnf s (qInfer s e) with
-     | QE.pi _ bi _ _ => if bi != 0 then "@" ++ qShortName s.env n else qShortName s.env n
-     | _ => qShortName s.env n)
+     | QE.pi _ bi _ _ => if bi != 0 then qfN (qfT ("@" ++ qShortName s.env n)) else qfT (qShortName s.env n)
+     | _ => qfT (qShortName s.env n))
   | QE.app _ _ => qPPApp s e p
-  | QE.lam _ _ _ _ => qParen (p > 0) ("fun" ++ qPPLams s e)
+  | QE.lam _ _ _ _ => QF.opn (qfCat [qfT "fun", qfN (qPPLamBs s e), QF.line, qPPLamBody s e])
   | QE.pi _ _ _ _ => qPPPi s e p
-  | QE.lit n => toString n
-  | QE.lstr t => "\"" ++ t ++ "\""
+  | QE.lit n => qfT (toString n)
+  | QE.lstr t => qfT ("\"" ++ t ++ "\"")
   | QE.lete n t v b =>
     (let x := s.nx; let s2 := qAddLocal s n 0 t;
-     qParen (p > 0) ("let " ++ qDispName n ++ " := " ++ qPP s v 0 ++ "; " ++ qPP s2 (qeInst b 0 (QE.fv x)) 0))
-  | QE.proj _ i x => qPP s x 1025 ++ "." ++ toString (i + 1)
+     qfParen (p > 1022) (QF.opn (qfN (qfCat [qfT ("let " ++ qDispName n ++ " :="), QF.line, qPP s v 10000, qfT ";", QF.line, qPP s2 (qeInst b 0 (QE.fv x)) 10000]))))
+  | QE.proj _ i x => qfN (qfCat [qPP s x 1025, qfT ("." ++ toString (i + 1))]))
 
-partial def qPPLams (s : QS) (e : QE) : String :=
+-- fun 的綁定子：⏎x⏎y =>
+partial def qPPLamBs (s : QS) (e : QE) : QF :=
   match e with
   | QE.lam n bi t b =>
-    (let x := s.nx; let s2 := qAddLocal s n bi t;
-     let nm := qDispName n;
+    (let x := s.nx; let s2 := qAddB s n bi t b false;
+     let nm := qDispName (qLastDn s2);
      let bd := if bi == 1 then "{" ++ nm ++ "}" else if bi == 2 then "⦃" ++ nm ++ "⦄" else if bi == 3 then "[" ++ nm ++ "]" else nm;
-     " " ++ bd ++ qPPLams s2 (qeInst b 0 (QE.fv x)))
-  | _ => " => " ++ qPP s e 0
+     qfCat [QF.line, qfT bd, qPPLamBs s2 (qeInst b 0 (QE.fv x))])
+  | _ => qfT " =>"
 
-partial def qPPArgs (s : QS) (ags : List QE) : String :=
-  String.join (ags.map (fun a => " " ++ qPP s a 1025))
+partial def qPPLamBody (s : QS) (e : QE) : QF :=
+  match e with
+  | QE.lam n bi t b => (let x := s.nx; qPPLamBody (qAddB s n bi t b false) (qeInst b 0 (QE.fv x)))
+  | _ => qPP s e 10000
 
-partial def qPPApp (s : QS) (e : QE) (p : Nat) : String :=
+-- 引數：最後一個在最右邊
+partial def qPPArgs (s : QS) (ags : List QE) : List QF :=
+  match ags with
+  | [] => []
+  | [a] => [qPP s a 11025]
+  | a :: r => qPP s a 1025 :: qPPArgs s r
+
+partial def qPPApp (s : QS) (e : QE) (p : Nat) : QF :=
   (let h := qeHead e;
    let ags := qeArgs e;
    match qNumLit e with
-   | some n => toString n
+   | some n => qfT (toString n)
    | none => (match qListLit e with
-     | some xs => "[" ++ String.intercalate ", " (xs.map (fun x => qPP s x 0)) ++ "]"
+     | some xs => qfN (qfCat [qfT "[", qfCommas (xs.map (fun x => qPP s x 10000)), qfT "]"])
      | none => (match h with
        | QE.cn n _ =>
          (match qFindNt qNotations n ags.length with
-          | some nt => qParen (p > nt.np) (qPP s (qNth ags nt.ni) nt.nl ++ " " ++ nt.nsym ++ " " ++ qPP s (qNth ags nt.nj) nt.nr)
+          | some nt => qfParen (qPr p > nt.np) (qfInfix (qPP s (qNth ags nt.ni) nt.nl) nt.nsym (qPP s (qNth ags nt.nj) (nt.nr + 10000)))
           | none =>
-            if strEq n "Not" && ags.length == 1 then qParen (p > 1024) ("¬" ++ qPP s (qNth ags 0) 40)
-            else if strEq n "Prod.mk" && ags.length == 4 then "(" ++ qPP s (qNth ags 2) 0 ++ ", " ++ qPPTup s (qNth ags 3) ++ ")"
+            if strEq n "Not" && ags.length == 1 then qfParen (qPr p > 1024) (qfN (qfCat [qfT "¬", qPP s (qNth ags 0) 10040]))
+            else if strEq n "Prod.mk" && ags.length == 4 then qfN (qfCat [qfT "(", qfCommas (qPP s (qNth ags 2) 10000 :: qPPTup s (qNth ags 3)), qfT ")"])
             else qPPConstApp s n h ags p)
-       | _ => qParen (p > 1024) (qPP s h 1024 ++ qPPArgs s ags))))
+       | _ => qfParen (qPr p > 1024) (qfN (qfLines (qPP s h 1024 :: qPPArgs s ags))))))
 
-partial def qPPConstApp (s : QS) (n : String) (h : QE) (ags : List QE) (p : Nat) : String :=
-  (let bis := qBisGo s (qInfer s h) ags [];
-   if qLast bis != 0 then qParen (p > 1024) ("@" ++ qShortName s.env n ++ qPPArgs s ags)
+partial def qPPConstApp (s : QS) (n : String) (h : QE) (ags : List QE) (p : Nat) : QF :=
+  (let bis0 := qBisGo s (qInfer s h) ags [];
+   let msk := qOptMask s (qInfer s h) ags;
+   let kept := (qDropOpt (ags.zip (bis0.zip msk)).reverse).reverse;
+   let ags := kept.map (fun q => (match q with
+     | (a, _) => a));
+   let bis := qBisGo s (qInfer s h) ags [];
+   let fieldOk := !(qMotiveFirst s (qInfer s h) (ags.length + 1)) && qCKind (qFind s.env n) != 2;
+   if qLast bis != 0 then qfParen (p > 1024) (qfN (qfLines (qfN (qfT ("@" ++ qShortName s.env n)) :: qPPArgs s ags)))
    else
      (let xs := qExplArgs ags bis;
       match xs with
-      | [] => qShortName s.env n
+      | [] => qfT (qShortName s.env n)
       | x :: rest =>
         (let tn := (match qeHead (qWhnfCore s (qeIM s (qInfer s x))) with
            | QE.cn m _ => m
@@ -12663,43 +12954,46 @@ partial def qPPConstApp (s : QS) (n : String) (h : QE) (ags : List QE) (p : Nat)
          let isNum := (match qNumLit x with
            | some _ => true
            | none => false);
-         if !(strEq (qPrefix n) "") && strEq (qPrefix n) tn && !isNum then
-           qParen (p > 1024 && !rest.isEmpty) (qPP s x 1025 ++ "." ++ qLastComp n ++ qPPArgs s rest)
-         else qParen (p > 1024) (qShortName s.env n ++ qPPArgs s xs))))
+         if fieldOk && !(strEq (qPrefix n) "") && strEq (qPrefix n) tn && !isNum then
+           (let fld := qfN (qfCat [qPP s x 1025, qfT ("." ++ qLastComp n)]);
+            if rest.isEmpty then fld else qfParen (p > 1024) (qfN (qfLines (fld :: qPPArgs s rest))))
+         else qfParen (p > 1024) (qfN (qfLines (qfT (qShortName s.env n) :: qPPArgs s xs))))))
 
--- 綁定子群的顯示
-partial def qBdStr (bi : Nat) (ns : List String) (ty : String) : String :=
-  if bi == 1 then "{" ++ String.intercalate " " ns ++ " : " ++ ty ++ "}"
-  else if bi == 2 then "⦃" ++ String.intercalate " " ns ++ " : " ++ ty ++ "⦄"
-  else if bi == 3 then (match ns with
-    | [x] => if endsWithS x "✝" then "[" ++ ty ++ "]" else "[" ++ x ++ " : " ++ ty ++ "]"
-    | _ => "[" ++ ty ++ "]")
-  else "(" ++ String.intercalate " " ns ++ " : " ++ ty ++ ")"
+-- 綁定子群：(x y : A)、{x : A}、[A]；ppGroup 是 fill (nest 2 …)
+partial def qBdF (bi : Nat) (ns : List String) (ty : QF) : QF :=
+  (let names := qfLines (ns.map qfT);
+   if bi == 3 then (match ns with
+     | [x] => if qInacc x then qfN (qfCat [qfT "[", ty, qfT "]"]) else qfN (qfCat [qfT ("[" ++ x ++ " :"), QF.line, ty, qfT "]"])
+     | _ => qfN (qfCat [qfT "[", ty, qfT "]"]))
+   else
+     (let op := if bi == 1 then "{" else if bi == 2 then "⦃" else "(";
+      let cl := if bi == 1 then "}" else if bi == 2 then "⦄" else ")";
+      qfN (qfCat [qfT op, names, qfT " :", QF.line, ty, qfT cl])))
 
--- 同 binderInfo、同型別、都是依值（或非明確）的連續綁定子併成一群；回傳 (群的字串, 剩下的本體, 狀態)
-partial def qGroup (s : QS) (e : QE) (bi : Nat) (t : QE) (ns : List String) (sig : Bool) : QER :=
+-- 同 binderInfo、同型別、都是依值（或非明確）的連續綁定子併成一群
+partial def qGroup (s : QS) (e : QE) (bi : Nat) (t : QE) (ns : List String) (sig : Bool) : QGR :=
   match e with
   | QE.pi n bj u b =>
     if bj == bi && qeEqS u t && qMd n == (match ns with
         | m :: _ => qMd m
         | [] => false) && bj != 3 && (qeHasBv b 0 || bj != 0 || sig) && !(sig && qInacc n && !(qeHasBv b 0)) then
-      (let x := s.nx; let s2 := qAddLocal s n bj u;
-       qGroup s2 (qeInst b 0 (QE.fv x)) bi t (n :: ns) sig)
-    else QER.mk e (QE.lstr (qBdStr bi (ns.reverse.map qDispName) (qPP s t 0))) s
-  | _ => QER.mk e (QE.lstr (qBdStr bi (ns.reverse.map qDispName) (qPP s t 0))) s
+      (let x := s.nx; let s2 := qAddB s n bj u b sig;
+       qGroup s2 (qeInst b 0 (QE.fv x)) bi t (qLastDn s2 :: ns) sig)
+    else QGR.mk (qBdF bi (ns.reverse.map qDispName) (qPP s t 10000)) e s
+  | _ => QGR.mk (qBdF bi (ns.reverse.map qDispName) (qPP s t 10000)) e s
 
 -- ∀ 的綁定子：連續的依值或非明確綁定子
-partial def qForallBs (s : QS) (e : QE) (acc : List String) : QER :=
+partial def qForallBs (s : QS) (e : QE) (acc : List QF) : QGR :=
   match e with
   | QE.pi n bi t b =>
     if qeHasBv b 0 || bi != 0 then
-      (let x := s.nx; let s2 := qAddLocal s n bi t;
-       let g := qGroup s2 (qeInst b 0 (QE.fv x)) bi t [n] false;
-       qForallBs g.es g.ee (qStrOf g.et :: acc))
-    else QER.mk e (QE.lstr (String.intercalate " " acc.reverse)) s
-  | _ => QER.mk e (QE.lstr (String.intercalate " " acc.reverse)) s
+      (let x := s.nx; let s2 := qAddB s n bi t b false;
+       let g := qGroup s2 (qeInst b 0 (QE.fv x)) bi t [qLastDn s2] false;
+       qForallBs g.gs g.ge (g.gf :: acc))
+    else QGR.mk (qfLines acc.reverse) e s
+  | _ => QGR.mk (qfLines acc.reverse) e s
 
-partial def qPPPi (s : QS) (e : QE) (p : Nat) : String :=
+partial def qPPPi (s : QS) (e : QE) (p : Nat) : QF :=
   match e with
   | QE.pi n bi t b =>
     (let isProp := (match qWhnf s (qInfer s e) with
@@ -12709,36 +13003,37 @@ partial def qPPPi (s : QS) (e : QE) (p : Nat) : String :=
        | _ => false);
      if !(qeHasBv b 0) && bi == 0 then
        (let x := s.nx; let s2 := qAddLocal s n bi t;
-        qParen (p > 25) (qPP s t 26 ++ " → " ++ qPP s2 (qeInst b 0 (QE.fv x)) 25))
+        qfParen (p > 25) (qfInfix (qPP s t 26) "→" (qPP s2 (qeInst b 0 (QE.fv x)) 10025)))
      else if isProp then
        (let g := qForallBs s e [];
-        qParen (p > 0) ("∀ " ++ qStrOf g.et ++ ", " ++ qPP g.es g.ee 0))
+        qfParen (p > 1022) (QF.opn (qfN (qfCat [qfT "∀", QF.line, g.gf, qfT ",", QF.line, qPP g.gs g.ge 10000]))))
      else
-       (let x := s.nx; let s2 := qAddLocal s n bi t;
-        let g := qGroup s2 (qeInst b 0 (QE.fv x)) bi t [n] false;
-        qParen (p > 25) (qStrOf g.et ++ " → " ++ qPP g.es g.ee 25)))
+       (let x := s.nx; let s2 := qAddB s n bi t b false;
+        let g := qGroup s2 (qeInst b 0 (QE.fv x)) bi t [qLastDn s2] false;
+        qfParen (p > 25) (qfInfix g.gf "→" (qPP g.gs g.ge 10025))))
   | _ => qPP s e p
 end
 
+-- 最外層：categoryFormatter 一定包一層 fill (nest 2 …)
+def qPPTop (s : QS) (e : QE) : QF := (let f := qPP s e 10000; if qfIsNode f then f else qfN f)
+
 -- 簽名：名稱.{u, v} 綁定子 : 型別
-partial def qSigBs (s : QS) (e : QE) (acc : List String) : QER :=
+partial def qSigBs (s : QS) (e : QE) (acc : List QF) : QGR :=
   match e with
   | QE.pi n bi t b =>
-    if qInacc n && bi != 3 && !(qeHasBv b 0) then QER.mk e (QE.lstr (String.join (acc.reverse.map (fun x => " " ++ x)))) s
+    if qInacc n && bi != 3 && !(qeHasBv b 0) then QGR.mk (qfCat (acc.reverse.map (fun x => QF.cat QF.line x))) e s
     else
       (let x := s.nx; let s2 := qAddLocal s n bi t;
-       let g := qGroup s2 (qeInst b 0 (QE.fv x)) bi t [n] true;
-       qSigBs g.es g.ee (qStrOf g.et :: acc))
-  | _ => QER.mk e (QE.lstr (String.join (acc.reverse.map (fun x => " " ++ x)))) s
+       let g := qGroup s2 (qeInst b 0 (QE.fv x)) bi t [qLastDn s2] true;
+       qSigBs g.gs g.ge (g.gf :: acc))
+  | _ => QGR.mk (qfCat (acc.reverse.map (fun x => QF.cat QF.line x))) e s
 
 def qPPSig (s : QS) (n : String) : String :=
   (let c := qFind s.env n;
    let lps := qCLps c;
    let g := qSigBs s (qCType c) [];
-   let hd := n ++ (if lps.isEmpty then "" else ".{" ++ String.intercalate ", " lps ++ "}") ++ qStrOf g.et ++ " :";
-   let ty := qPP g.es g.ee 0;
-   -- 跟 Lean 的排版一樣：超過 120 字時型別換到下一行並縮排 2
-   if hd.length + 1 + ty.length > 120 then hd ++ "\n  " ++ ty else hd ++ " " ++ ty)
+   let nm := if lps.isEmpty then qfT n else qfN (qfCat [qfT (n ++ ".{"), qfCommas (lps.map qfT), qfT "}"]);
+   qfPretty (qfN (qfCat [nm, g.gf, qfT " :", QF.line, qPPTop g.gs g.ge])) 120)
 
 -- ---- #check ----
 partial def qLMvs (l : QL) (acc : List Nat) : List Nat :=
@@ -12790,7 +13085,7 @@ def qCheckOne (s0 : QS) (src : String) : String :=
          let s2 := qGenLvls r.es (qEMvs t1 (qEMvs e1 [])) 1;
          let e := qeIM s2 e1;
          let t := qeIM s2 t1;
-         qPP s2 e 0 ++ " : " ++ qPP s2 t 0)))
+         qfPretty (qfCat [qPPTop s2 e, qfT " : ", qPPTop s2 t]) 120)))
 
 partial def qCheckLines (s0 : QS) (ls : List String) : String :=
   match ls with
