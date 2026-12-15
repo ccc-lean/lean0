@@ -302,6 +302,14 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   - 語法：`if c then a else b`、`if h : c then a else b`、`let x := v; b`、`have h : T := v; b`、`show T from e`、`⟨a, b⟩`、`#[a, b]`、
     `xs[i]`（證明取區域假設）、`xs[i]!`、`xs[i]?`、`s!"x{e}"`、`∃ x : T, p`、`1e3`、`<$>`、`>>=`、`<<<`、`>>>`、`&&&`、`|||`、`^^^`。
   - 測試：`tests/check/elab.lean` 與真 Lean 逐字相同。
+- v3.10：
+  - 宣告（`--check=LIB` 之下）：`def`／`theorem`／`abbrev`／`example`、`@[reducible]`、`noncomputable`／`private`／`protected` 修飾、
+    universe 參數（`Sort u`、`Type _`、`max u v`、`u+1`）、`namespace`／`section`／`end`／`open`／`universe`／`variable`。
+    `--elab-olean=M` 把結果寫成 `M.olean`（`defnInfo`／`thmInfo`）。
+  - `match d1, d2 with | p1, p2 => e | …` 與等式風格 `def f : A → B | p => e | …`：pattern 可以是變數、`_`、建構子（含
+    `none`／`some p`、`true`／`false`、`[]`、`x :: xs`、`[x]`、`(a, b)`）、自然數字面值與 `n+k`；編成真 Lean 形狀的 matcher
+    （`f.match_N`），分支的期望型別依 pattern 代換。還不支援：結構遞迴（遞迴呼叫）、`instance`／`structure`／`inductive` 宣告、`do`。
+  - 測試：`tests/decl/*.lean` 與 `.out`，`tools/decl_test.sh`。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean

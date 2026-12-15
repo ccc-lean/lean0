@@ -41,11 +41,12 @@
 | v3.7 ✅ | Elab I | 依值型別 `Expr`（直接用真 `Init` 的常數）、universe 與 level metavariable、一階 unification（δ／β／ζ／η、結構相等）、隱式參數插入、`--check=LIB`：`#check` 的 elaborate 與照 Lean 預設選項的 delaborator（記法、欄位記號、list／tuple 字面值、綁定子分組、簽名模式、120 字換行） | 114 條手寫 `#check` 與真 Lean 逐字相同；`Init` 抽樣 1810 個常數中 889 條（49%）逐字相同，列為不可退步的門檻 |
 | v3.8 ✅ | 印出 | 真正的排版器（Lean 的 `Format`：group／nest／fill、寬度 120）、更多記法與 unexpander（`∃`、`{ x // p }`、`xs[i]`、`#[…]`、`if then else`、`↑` coercion、位元運算、結構實例 `{ x := … }`、`⟨…⟩`）、`pp.proofs` 的 `⋯`、optParam 預設值省略、未用綁定子的命名 | `Init` 抽樣 1810 條中 1738 條（96%）與真 Lean 逐字相同；另有 96 條記法 `#check` 逐字相同 |
 | v3.9 ✅ | Elab II | 型別類別合成（從 `Init` 讀 instance、預設 instance、reducible；深度優先回溯、outParam、外層 metavariable 唯讀、卡住重試）、`binop%`／`binrel%`／`unop%`、數字字面值（`OfNat`／`OfScientific`）、coercion（`CoeT` 合成＋`expandCoe`，型別未知時延後）、區域 instance、optParam、`if`／`let`／`have`／`show`／`⟨…⟩`／`#[…]`／`xs[i]`／`s!`／`∃` | 新增 186 條 `#check`（型別類別、運算子、coercion…）與真 Lean 逐字相同；前兩版的 210 條與 `Init` 抽樣 1738 條不退步 |
-| v3.10 | Elab III | 宣告的 elaborate：`def`／`theorem`／`instance`／`structure`／`inductive`，`match` 編譯成 matcher、結構遞迴、`do` 記法；結果寫成 kernel 常數 | 一組使用者檔案由 lean0 elaborate 並產出 olean，真 Lean kernel（`leanchecker`）接受 |
-| v3.11 | 巨集與語法擴充 | `syntax`／`macro_rules`／`notation`、可擴充 parser（Pratt＋token table） | `Init/Prelude.lean`、`Init/Core.lean` 剖析與展開結果與真 Lean 一致 |
-| v3.12 | Tactic I | `intro`/`exact`/`apply`/`rfl`/`rw`/`cases`/`induction`，證明由 kernel 驗證 | `Init` 中簡單引理（`Nat.add_comm` 量級）可證 |
-| v3.13 | Tactic II | `simp`（含 simp set、`@[simp]` 屬性）、`omega`、`decide` | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用） |
-| v3.14 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
+| v3.10 ✅ | Elab III | 宣告的 elaborate：`def`／`theorem`／`abbrev`／`example`、universe 參數與 level 語法、`namespace`／`section`／`open`／`universe`／`variable`；`match` 與等式風格的 `def` 編譯成 matcher（`f.match_N`：`casesOn`、自然數值用 `dite`、多型、定理、重用）；遞迴子的 iota 化簡；結果寫成 kernel 常數（`--elab-olean`） | 三個使用者檔案（`tests/decl/`）由 lean0 elaborate 並產出 olean，`leanchecker` 接受，46 個常數的型別與值與真 Lean 編同一檔案的結果逐項相同 |
+| v3.11 | Elab IV | `instance`（名稱、`instanceExtension`）、`structure`／`inductive` 的 elaborate（用 v3.4 的 kernel 常數產生器）、結構遞迴（`brecOn`）、`do` 記法 | 含這些宣告的使用者檔案產出的 olean 被 `leanchecker` 接受，常數與真 Lean 相同；真 Lean `import` 後可用 |
+| v3.12 | 巨集與語法擴充 | `syntax`／`macro_rules`／`notation`、可擴充 parser（Pratt＋token table） | `Init/Prelude.lean`、`Init/Core.lean` 剖析與展開結果與真 Lean 一致 |
+| v3.13 | Tactic I | `intro`/`exact`/`apply`/`rfl`/`rw`/`cases`/`induction`，證明由 kernel 驗證 | `Init` 中簡單引理（`Nat.add_comm` 量級）可證 |
+| v3.14 | Tactic II | `simp`（含 simp set、`@[simp]` 屬性）、`omega`、`decide` | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用） |
+| v3.15 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
 | v4.x | Mathlib | 補齊 Mathlib 用到的 tactic 與 elaborator 功能；平行建置 | Mathlib 全部建置；時間與真 Lean 比較 |
 
 ## 3. 速度目標
@@ -53,7 +54,7 @@
 - v3.1 起每版記錄三個數字：lean0 自舉時間、`ruolean run` 執行 lean0 產物的
   時間、與真 Lean 編譯同一份程式的時間。
 - v3.10 起 elaboration 速度與真 Lean 比較（同一檔案、同一台機器）；目標是
-  v3.14 時在 `Init` 建置上不慢於真 Lean 的 1.5 倍，v4.x 追平或更快。
+  v3.15 時在 `Init` 建置上不慢於真 Lean 的 1.5 倍，v4.x 追平或更快。
 - 加速手段：平行 elaborate（每個宣告獨立）、olean 以 mmap 載入、符號表
   雜湊化（v2.8 進行）、ruolean 的 JIT 機器碼快取。
 
@@ -160,3 +161,16 @@
   `xs[i]!`／`xs[i]?`、`s!"…{x}"`、`∃ x : T,`、`1e3`／`1.5e-3`、`<$>`／`>>=`／`<<<`／`>>>`／`&&&`／`|||`／`^^^`、字元字面值、
   連續欄位記號 `xs.reverse.head!`。新的 `tests/check/elab.lean`（186 條，與真 Lean 逐字相同）。
   計畫調整：原 v3.9 的「`Init` 非 tactic 檔案產出 olean」需要宣告層級的 elaborate，獨立成 v3.10（Elab III），之後各版順延一號。
+- 2026-12-16（v3.10）：Elab III，宣告。`def`／`theorem`／`abbrev`／`example` 的標頭與值一起 elaborate（期望型別往引數傳、
+  instance 依 DiscrTree 鍵排序、`[inst : C α]` 用 macro scope 名稱），level metavariable 換成 `u_1`…，寫成 `defnInfo`／`thmInfo`
+  （高度照 Lean 的 `getMaxHeight`，`abbrev` 是 `@[reducible]`），`LEAN0_OPTS="--check=LIB --elab-olean=M"` 寫出 `.olean`。
+  `namespace`／`section`／`end`／`open`／`universe`／`variable`（只納入用到的 variable 與相關的 instance 參數），名稱依目前的
+  namespace 解析與縮寫。`match`（多個判別式）與等式風格的 `def f : T | pats => rhs` 照 Lean 的 `Match.mkMatcher` 產生 matcher：
+  pattern 先當成項 elaborate（變數與 `_` 是區域變數），正規化（`n+1` → `Nat.succ n`、`_` 依欄位命名），決策樹依序處理
+  變數、自然數值展開、值（`dite`＋`Eq.ndrec_symm`）與建構子（`casesOn`，motive 照目前判別式的值）；判別式的型別裡的區域變數
+  成為 matcher 的參數，universe 改名 `u_1`…，motive 是 `Prop` 時不加 universe（定理的 matcher 叫 `f.match_N_1`），相同的 matcher
+  重用。分支右邊的期望型別是把判別式換成 pattern 的期望型別（`theorem zz (n : Nat) : n + 0 = n` 的分支是 `0 + 0 = 0`）。
+  elaborator 補上遞迴子的 iota 化簡（`n + 0 =?= n` 經 `Nat.brecOn` 算得出來）與型別推導時的 β 化簡（`motive x` 的 motive 是 λ）。
+  `∀ (a : Unit), p` 這種「定義域不是命題、本體是命題」的非依值 pi 照 Lean 印成 `∀`。新的 `tests/decl/`（basic、scope、match）
+  與 `tools/decl_test.sh`：`#check` 與真 Lean 逐字相同，寫出的 olean 通過 `leanchecker`，用 `olean_cmp --all` 比對真 Lean 的每個常數。
+  計畫調整：`instance`／`structure`／`inductive`／結構遞迴／`do` 移到新的 v3.11（Elab IV），之後各版順延一號。

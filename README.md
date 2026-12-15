@@ -99,6 +99,17 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.10 变更（Elab III：声明）
+
+- `LEAN0_OPTS=--check=LIB` 现在也处理声明：`def`／`theorem`／`abbrev`／`example`（含 universe 参数与 `Sort u`／`Type _` 等 level 语法）、
+  `namespace`／`section`／`end`／`open`／`universe`／`variable`。加上 `--elab-olean=M` 把 elaborate 出来的常数写成 `M.olean`，
+  `leanchecker` 接受，而且与真 Lean 编同一个文件的常数逐项相同。
+- `match`（多个判别式）与等式风格的 `def f : T | pats => rhs` 编译成与真 Lean 相同的 matcher `f.match_N`：建构子用 `casesOn`，
+  自然数值用 `dite`，`n+1` 是 `Nat.succ n`，多型函数、定理（`f.match_N_1`）与相同 matcher 的重用都照 Lean。
+- elaborator 补上递归子的 iota 化简（`theorem (n : Nat) : n + 0 = n := rfl` 可以证）与型别推导时的 β 化简。
+- 测试：`tests/decl/`（basic、scope、match）与 `tools/decl_test.sh`（`#check` 与真 Lean 逐字相同、olean 过 `leanchecker`、
+  `olean_cmp --all` 比对每个常数）。
+
 ## v3.9 变更（Elab II：型别类别）
 
 - `#check` 现在做型别类别合成：从 `Init` 读 instance、预设 instance 与 `@[reducible]`，依优先序回溯搜寻（outParam、区域 instance、

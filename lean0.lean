@@ -11829,32 +11829,6 @@ partial def qeInst (e : QE) (k : Nat) (v : QE) : QE :=
   | QE.proj s i x => QE.proj s i (qeInst x k v)
   | _ => e
 
--- (fun x => b) a … → b[a] …
-partial def qeBetaHead (e : QE) : QE :=
-  match qeHead e with
-  | QE.lam _ _ _ _ =>
-    (match e with
-     | QE.app f a => (match qeBetaHead f with
-       | QE.lam _ _ _ b => qeBetaHead (qeInst b 0 a)
-       | g => QE.app g a)
-     | _ => e)
-  | _ => e
-
--- 跟 qeInst 一樣，但被代換的 bv 是函式套用的頭時順便 β 化簡（Lean 的 instantiate 也這樣）
-partial def qeInstB (e : QE) (k : Nat) (v : QE) : QE :=
-  match e with
-  | QE.bv i => if i == k then v else if i > k then QE.bv (i - 1) else e
-  | QE.app f a =>
-    (let r := QE.app (qeInstB f k v) (qeInstB a k v);
-     match qeHead e with
-     | QE.bv i => if i == k then qeBetaHead r else r
-     | _ => r)
-  | QE.lam n bi t b => QE.lam n bi (qeInstB t k v) (qeInstB b (k + 1) v)
-  | QE.pi n bi t b => QE.pi n bi (qeInstB t k v) (qeInstB b (k + 1) v)
-  | QE.lete n t x b => QE.lete n (qeInstB t k v) (qeInstB x k v) (qeInstB b (k + 1) v)
-  | QE.proj s i x => QE.proj s i (qeInstB x k v)
-  | _ => e
-
 -- fv i 換成 bv k
 partial def qeAbst (e : QE) (i : Nat) (k : Nat) : QE :=
   match e with
@@ -11919,6 +11893,32 @@ partial def qeArgsGo (e : QE) (acc : List QE) : List QE :=
   | _ => acc
 
 def qeArgs (e : QE) : List QE := qeArgsGo e []
+
+-- (fun x => b) a … → b[a] …
+partial def qeBetaHead (e : QE) : QE :=
+  match qeHead e with
+  | QE.lam _ _ _ _ =>
+    (match e with
+     | QE.app f a => (match qeBetaHead f with
+       | QE.lam _ _ _ b => qeBetaHead (qeInst b 0 a)
+       | g => QE.app g a)
+     | _ => e)
+  | _ => e
+
+-- 跟 qeInst 一樣，但被代換的 bv 是函式套用的頭時順便 β 化簡（Lean 的 instantiate 也這樣）
+partial def qeInstB (e : QE) (k : Nat) (v : QE) : QE :=
+  match e with
+  | QE.bv i => if i == k then v else if i > k then QE.bv (i - 1) else e
+  | QE.app f a =>
+    (let r := QE.app (qeInstB f k v) (qeInstB a k v);
+     match qeHead e with
+     | QE.bv i => if i == k then qeBetaHead r else r
+     | _ => r)
+  | QE.lam n bi t b => QE.lam n bi (qeInstB t k v) (qeInstB b (k + 1) v)
+  | QE.pi n bi t b => QE.pi n bi (qeInstB t k v) (qeInstB b (k + 1) v)
+  | QE.lete n t x b => QE.lete n (qeInstB t k v) (qeInstB x k v) (qeInstB b (k + 1) v)
+  | QE.proj s i x => QE.proj s i (qeInstB x k v)
+  | _ => e
 
 partial def qPiBody (t : QE) : QE :=
   match t with
@@ -14169,8 +14169,7 @@ def qMkMatcher (s : QS) (ds : List QE) (dts : List QE) (pats : List (List QE)) (
         | [] => (if strEq s.dnm "" then "_example" else s.dnm) ++ ".match_" ++ toString s.mcnt ++ (if s.dthm then "_1" else ""));
       let s3 := (if old.isEmpty then
          (let h := (olName nm).nh.toNat;
-          { s2 with env := { env with locs := QLD.mk nm 1 lps ty val :: env.locs, reds := env.reds.set! (h % 4096) (h :: qRedGet env.reds (h % 4096)),
-              mats := (nm, ([pds.length, nd] ++ avd.map (fun vds => if vds.isEmpty then 1 else vds.length), ds.map (fun _ => ""))) :: env.mats }, mcnt := s2.mcnt + 1 })
+          { s2 with env := { env with locs := QLD.mk nm 1 lps ty val :: env.locs, reds := env.reds.set! (h % 4096) (h :: qRedGet env.reds (h % 4096)), mats := (nm, ([pds.length, nd] ++ avd.map (fun vds => if vds.isEmpty then 1 else vds.length), ds.map (fun _ => ""))) :: env.mats }, mcnt := s2.mcnt + 1 })
         else s2);
       let lvls := olds.map (fun n => QL.param n) ++ (if prop then [] else [rl]);
       let motT := qLamFv xds (qReplAll ret ds xes);
@@ -16006,7 +16005,7 @@ def usageMsg : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v3.9"
+    IO.println "lean0 v3.10"
     return 0
   if args.contains "--help" then
     IO.println usageMsg
