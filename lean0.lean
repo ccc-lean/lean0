@@ -11574,6 +11574,7 @@ structure QEnv where
   mods : Array (List OF)
   idx : Array (List QIx)
   als : List (String × String)
+  coes : List (String × List Nat)
   deriving Inhabited
 
 def qBk (h : Nat) : Nat := h % 65536
@@ -11594,18 +11595,25 @@ partial def qIdxMod (fs : List OF) (mi : Nat) (nms : Nat) (cst : Nat) (i : Nat) 
 def qAliases (fs : List OF) : List (String × String) :=
   (ofExt fs "Lean.aliasExtension").map (fun p => (ofName fs (ofFld fs p 0), ofName fs (ofFld fs p 1)))
 
-partial def qLoad (lib : String) (ms : List String) (mi : Nat) (mods : Array (List OF)) (t : Array (List QIx)) (als : List (String × String)) : QEnv :=
+-- @[coe] 函數（Lean.Meta.coeExt 的 global 項目：(名稱, {numArgs, coercee, type})）
+def qCoes (fs : List OF) : List (String × List Nat) :=
+  ((ofExt fs "Lean.Meta.coeExt").filter (fun e => ofTag fs e == 0)).map (fun e =>
+    (let pr := ofFld fs e 0;
+     let info := ofFld fs pr 1;
+     (ofName fs (ofFld fs pr 0), [ofNat (ofFld fs info 0), ofNat (ofFld fs info 1), ofScB fs info 0])))
+
+partial def qLoad (lib : String) (ms : List String) (mi : Nat) (mods : Array (List OF)) (t : Array (List QIx)) (als : List (String × String)) (cs : List (String × List Nat)) : QEnv :=
   match ms with
-  | [] => QEnv.mk mods t als
+  | [] => QEnv.mk mods t als cs
   | m :: r =>
     (let fs := ofOpen (ofModPath lib m ".olean");
      let root := ofRoot fs;
      let nms := ofFld fs root 1;
      let t2 := qIdxMod fs mi nms (ofFld fs root 2) 0 (ofArrN fs nms) t;
-     qLoad lib r (mi + 1) (mods.push fs) t2 (qAliases fs ++ als))
+     qLoad lib r (mi + 1) (mods.push fs) t2 (qAliases fs ++ als) (qCoes fs ++ cs))
 
 def qEnvLoad (lib : String) : QEnv :=
-  qLoad lib (ofModules lib "Init") 0 Array.empty (Array.replicate 65536 []) []
+  qLoad lib (ofModules lib "Init") 0 Array.empty (Array.replicate 65536 []) [] []
 
 -- 找到的常數：所在檔案與 ConstantInfo 的位址
 structure QC where
@@ -12907,6 +12915,19 @@ def qIsProof (s : QS) (e : QE) : Bool :=
        | _ => false)
      | _ => false))
 
+partial def qCoeLook (cs : List (String × List Nat)) (n : String) : List Nat :=
+  match cs with
+  | [] => []
+  | (m, v) :: r => if strEq m n then v else qCoeLook r n
+
+-- 會印成 ↑x 的套用（當欄位記法或 [i] 的左邊時要加括號）
+def qIsCoeApp (s : QS) (e : QE) : Bool :=
+  match qeHead e with
+  | QE.cn n _ => (match qCoeLook s.env.coes n with
+    | [na, _, _] => (qeArgs e).length == na
+    | _ => false)
+  | _ => false
+
 mutual
 -- tuple 的其餘部分：(a, b, c) 是 Prod.mk a (Prod.mk b c)
 partial def qPPTup (s : QS) (e : QE) : List QF :=
@@ -12974,6 +12995,16 @@ partial def qPPApp (s : QS) (e : QE) (p : Nat) : QF :=
      | some xs => qfN (qfCat [qfT "[", qfCommas (xs.map (fun x => qPP s x 10000)), qfT "]"])
      | none => (match h with
        | QE.cn n _ =>
+         (match qCoeLook s.env.coes n with
+          | [na, ci, ty] =>
+            if ags.length >= na then
+              (let f := qfN (qfCat [qfT (if ty == 0 then "↑" else if ty == 1 then "⇑" else "↥"), qPP s (qNth ags ci) 1025]);
+               if ags.length == na then f else qfParen (qPr p > 1024) (qfN (qfLines (f :: qPPArgs s (ags.drop na)))))
+            else qPPApp1 s n h ags p
+          | _ => qPPApp1 s n h ags p)
+       | _ => qfParen (qPr p > 1024) (qfN (qfLines (qPP s h 1024 :: qPPArgs s ags))))))
+
+partial def qPPApp1 (s : QS) (n : String) (h : QE) (ags : List QE) (p : Nat) : QF :=
          (match qFindNt qNotations n ags.length with
           | some nt => qfParen (qPr p > nt.np) (qfInfix (qPP s (qNth ags nt.ni) nt.nl) nt.nsym (qPP s (qNth ags nt.nj) (nt.nr + 10000)))
           | none =>
@@ -12982,7 +13013,10 @@ partial def qPPApp (s : QS) (e : QE) (p : Nat) : QF :=
              | none =>
             if strEq n "Prod.mk" && ags.length == 4 then qfN (qfCat [qfT "(", qfCommas (qPP s (qNth ags 2) 10000 :: qPPTup s (qNth ags 3)), qfT ")"])
             else qPPConstApp s n h ags p))
-       | _ => qfParen (qPr p > 1024) (qfN (qfLines (qPP s h 1024 :: qPPArgs s ags))))))
+
+-- 欄位記法／[i] 的左邊：↑x 要加括號
+partial def qPPLhs (s : QS) (x : QE) : QF :=
+  if qIsCoeApp s x then qfParen true (qPP s x 1025) else qPP s x 1025
 
 partial def qPPConstApp (s : QS) (n : String) (h : QE) (ags : List QE) (p : Nat) : QF :=
   (let bis0 := qBisGo s (qInfer s h) ags [];
@@ -13008,7 +13042,7 @@ partial def qPPConstApp (s : QS) (n : String) (h : QE) (ags : List QE) (p : Nat)
            | some _ => true
            | none => false);
          if fieldOk && !(strEq (qPrefix n) "") && strEq (qPrefix n) tn && !isNum then
-           (let fld := qfN (qfCat [qPP s x 1025, qfT ("." ++ qLastComp n)]);
+           (let fld := qfN (qfCat [qPPLhs s x, qfT ("." ++ qLastComp n)]);
             if rest.isEmpty then fld else qfParen (p > 1024) (qfN (qfLines (fld :: qPPArgs s rest))))
          else qfParen (p > 1024) (qfN (qfLines (qfT (qShortName s.env n) :: qPPArgs s xs))))))
 
@@ -13052,11 +13086,11 @@ partial def qPPUnexp (s : QS) (n : String) (xs : List QE) (p : Nat) : Option QF 
         | _ => none)
       | _ => none)
    else if strEq n "GetElem.getElem" && k == 3 then
-     some (qfN (qfCat [qPP s (qNth xs 0) 1025, qfT "[", qPP s (qNth xs 1) 10000, qfT "]"]))
+     some (qfN (qfCat [qPPLhs s (qNth xs 0), qfT "[", qPP s (qNth xs 1) 10000, qfT "]"]))
    else if strEq n "GetElem?.getElem?" && k == 2 then
-     some (qfN (qfCat [qPP s (qNth xs 0) 1025, qfT "[", qPP s (qNth xs 1) 10000, qfT "]?"]))
+     some (qfN (qfCat [qPPLhs s (qNth xs 0), qfT "[", qPP s (qNth xs 1) 10000, qfT "]?"]))
    else if strEq n "GetElem?.getElem!" && k == 2 then
-     some (qfN (qfCat [qPP s (qNth xs 0) 1025, qfT "[", qPP s (qNth xs 1) 10000, qfT "]!"]))
+     some (qfN (qfCat [qPPLhs s (qNth xs 0), qfT "[", qPP s (qNth xs 1) 10000, qfT "]!"]))
    else if strEq n "Exists" && k == 1 then
      (match qNth xs 0 with
       | QE.lam _ _ _ _ => some (qPPExists s (QE.app (QE.cn "Exists" QLs.nil) (qNth xs 0)) [] p)
