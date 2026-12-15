@@ -99,6 +99,15 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.17 变更（structure 与 class）
+
+- `structure … extends`（父结构的子物件栏位、`toParent` 投影、预设值与 `_inherited_default`），产生的常数与真 Lean 相同。
+- 具名引数、明确 universe `f.{u}`、宣告的 universe 参数、`<|`／`|>`／`|>.`、implicit lambda。
+- `outParam`／`semiOutParam`：期待类型去掉注记、class 投影照 `inferImplicit`、`classExtension` 的 `outLevelParams`。
+- `syntax (name := …)`、同一行的 `instance … where`、auto-bound 隐式引数的类型是 `_`。
+- 测试：新增 `tests/decl/outp.lean`、`tests/decl/syn.lean`，`tests/decl/macro.lean` 加上 `syntax (name := …)`。
+- 真 `Init/Coe.lean` 的 155 个常数与真 Lean 相同；真 `Init` 逐档没有错误的档案 173 → 181。模组系统与其余错误类别移到 v3.18，自举顺延为 v3.19。
+
 ## v3.16 变更（依值 inductive）
 
 - `inductive`／`structure`／`class` 改走依值 elaborator：参数与 index 可以是任意类型，universe 多型、`Prop`，结果 universe 自动推断。

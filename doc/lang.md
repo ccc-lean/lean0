@@ -352,6 +352,12 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
     `below`／`brecOn`、投影、`_flat_ctor`）與真 Lean 相同。
   - 還不支援：`structure … extends`；有 index 的型別只有 `rec`／`casesOn`／`recOn`；`Prop` 遞迴型別的 `below`。
   - `match`：「_」或變數列寫在建構子列之前時保持由上到下的順序（v3.16 之前 C 後端在這種情形會配錯列）。
+- v3.17：
+  - `structure … extends A, B`、欄位預設值（可覆寫父結構的預設值）、`{ s with … }` 與 `{ x := …, … }` 填父結構的欄位。
+  - 具名引數 `f (x := e)`、明確 universe `f.{u}`、`def f.{u} …`、`<|`、`|>`、`x |>.f`、implicit lambda。
+  - `class C (α : Type) (β : outParam Type)`、`semiOutParam`；`instance … where f a := …` 寫在同一行。
+  - `syntax (name := n) …`。
+  - 還不支援：模組系統的公開 olean（`@[expose]`）、有 index 的型別的 `noConfusion`／`inj`／`sizeOf`。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean
