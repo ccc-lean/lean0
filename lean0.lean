@@ -9555,6 +9555,14 @@ structure IRD where
   dmax : Nat
   deriving Inhabited
 
+-- v3.5 extern 宣告的 C 名稱（不是 extern 時為空字串）
+def irExtSym (d : IRD) : String :=
+  match d.dbody with
+  | IB.vdecl _ _ e IB.unreach => (match e with
+    | IX.lstr f => if startsWith f "#ext:" then strSub f 5 (strLen f) else ""
+    | _ => "")
+  | _ => ""
+
 -- 外部函式（Init 的 extern／def）的呼叫慣例：參數種類 > 回傳種類
 -- 參數：b 借用物件、o 擁有物件、i ◾（自動補上）、w 世界（自動補上 ◾）、8 u8、3 u32（由 box 值 unbox）
 -- 回傳：o 物件、8 u8、3 u32（box 回去）、e EST.Out（取 proj[0]）
@@ -10154,14 +10162,6 @@ end
 
 -- IB／IX → OV（Lean.Compiler.IR.Basic 的建構子編號）
 def irTy (t : Nat) : OV := OV.sc t
-
--- v3.5 extern 宣告的 C 名稱（不是 extern 時為空字串）
-def irExtSym (d : IRD) : String :=
-  match d.dbody with
-  | IB.vdecl _ _ e IB.unreach => (match e with
-    | IX.lstr f => if startsWith f "#ext:" then strSub f 5 (strLen f) else ""
-    | _ => "")
-  | _ => ""
 
 def irArgOV (x : Nat) : OV := if natEq x 0 then OV.sc 1 else OV.ctor 0 (olList [OV.sc x]) ByteArray.empty
 
