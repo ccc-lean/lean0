@@ -8460,6 +8460,7 @@ structure KX where
   xns : SL
   xps : TyL
   xr : Ty
+  xg : Nat
   xk : OV
   deriving Inhabited
 
@@ -9325,70 +9326,109 @@ partial def kNoGen (t : Ty) : Bool :=
   | Ty.fn a b => kNoGen a && kNoGen b
   | _ => false
 
--- 匯出函式的參數／回傳型別：原本可匯出的，或 ABI 安全的使用者型別（不能有型別變數）
-def kTyX (is : List KI) (ok : List String) (t : Ty) : Bool := kTyOk t || (kNoGen t && kArgAbi is ok [] t)
+-- v3.5 匯出函式的參數／回傳型別：原本可匯出的、ABI 安全的使用者型別、型別變數（真 Lean 一律 box 傳遞）
+def kTyX (is : List KI) (ok : List String) (t : Ty) : Bool := kTyOk t || kArgAbi is ok [] t
 
-def kValT (t : Ty) : Option KE :=
+-- v3.5 函式型別的參數：真 Lean 傳進來的是閉包，lean0 用 lean_apply 呼叫，引數與結果都是 box 過的
+partial def kFnAbi (is : List KI) (ok : List String) (t : Ty) : Bool :=
+  match t with
+  | Ty.fn a b => (kTyX is ok a || kFnAbi is ok a) && (kTyX is ok b || kFnAbi is ok b)
+  | _ => false
+
+def kTyXP (is : List KI) (ok : List String) (t : Ty) : Bool := kTyX is ok t || kFnAbi is ok t
+
+-- v3.5 型別變數（依出現順序），匯出時變成隱式參數 {α : Type}
+mutual
+partial def kGensT (t : Ty) (acc : List String) : List String :=
+  match t with
+  | Ty.gen g => if kIn acc g then acc else acc ++ [g]
+  | Ty.con _ as => kGensL (kTyList as) acc
+  | Ty.fn a b => kGensT b (kGensT a acc)
+  | _ => acc
+
+partial def kGensL (ts : List Ty) (acc : List String) : List String :=
+  match ts with
+  | [] => acc
+  | t :: r => kGensL r (kGensT t acc)
+end
+
+def kValT (env : List String) (t : Ty) : Option KE :=
   match t with
   | Ty.con n as =>
     if strEq n "Nat" then some (kNatLit 0)
     else if strEq n "String" then some (kStrLit "")
     else if strEq n "Bool" then some (kConst "Bool.false")
     else if strEq n "Char" then some (kApp (kConst "Char.ofNat") (kNatLit 0))
-    else if strEq n "List" then some (kApp (kConstL "List.nil" 1) (kTyT [] (kTyArg as)))
-    else if strEq n "Option" then some (kApp (kConstL "Option.none" 1) (kTyT [] (kTyArg as)))
-    else if strEq n "Array" then some (kApps (kConstL "Array.mk" 1) [kTyT [] (kTyArg as), kApp (kConstL "List.nil" 1) (kTyT [] (kTyArg as))])
+    else if strEq n "List" then some (kApp (kConstL "List.nil" 1) (kTyT env (kTyArg as)))
+    else if strEq n "Option" then some (kApp (kConstL "Option.none" 1) (kTyT env (kTyArg as)))
+    else if strEq n "Array" then some (kApps (kConstL "Array.mk" 1) [kTyT env (kTyArg as), kApp (kConstL "List.nil" 1) (kTyT env (kTyArg as))])
     else none
   | _ => none
 
 -- 型別的預設值（opaque 常數的值）：依序找欄位都有預設值的建構子；path 上的型別不再展開（避免無窮遞迴）
 mutual
-partial def kDefV (is : List KI) (path : List String) (t : Ty) : Option KE :=
+partial def kDefV (is : List KI) (env : List String) (path : List String) (t : Ty) : Option KE :=
   match t with
   | Ty.con n as =>
-    if kInitLv n != 99 then kValT t
+    if kInitLv n != 99 then kValT env t
     else if kIn path n then none
     else (let i := kFindI is n;
-      kDefCtor is (n :: path) i (kTyList as) i.ics)
+      kDefCtor is env (n :: path) i (kTyList as) i.ics)
   | _ => none
 
-partial def kDefCtor (is : List KI) (path : List String) (i : KI) (as : List Ty) (cs : List KC) : Option KE :=
+partial def kDefCtor (is : List KI) (env : List String) (path : List String) (i : KI) (as : List Ty) (cs : List KC) : Option KE :=
   match cs with
   | [] => none
-  | c :: r => (match kDefFields is path (c.cty.map (kSubstT i.ips as)) with
-    | some vs => some (kApps (kConst c.cn) (as.map (kTyT []) ++ vs))
-    | none => kDefCtor is path i as r)
+  | c :: r => (match kDefFields is env path (c.cty.map (kSubstT i.ips as)) with
+    | some vs => some (kApps (kConst c.cn) (as.map (kTyT env) ++ vs))
+    | none => kDefCtor is env path i as r)
 
-partial def kDefFields (is : List KI) (path : List String) (ts : List Ty) : Option (List KE) :=
+partial def kDefFields (is : List KI) (env : List String) (path : List String) (ts : List Ty) : Option (List KE) :=
   match ts with
   | [] => some []
-  | t :: r => (match kDefV is path t with
-    | some v => (match kDefFields is path r with
+  | t :: r => (match kDefV is env path t with
+    | some v => (match kDefFields is env path r with
       | some vs => some (v :: vs)
       | none => none)
     | none => none)
 end
 
-partial def kFnTyX (ns : SL) (ps : TyL) (r : Ty) : KE :=
-  match ps with
-  | TyL.nil => kTyT [] r
-  | TyL.cons h rest => kPi (kSLHd ns) (kTyT [] h) (kFnTyX (kSLTl ns) rest r)
+-- 型別與回傳型別相同的參數（由後往前數的 de Bruijn 編號）
+partial def kSameParam (ts : List Ty) (r : Ty) (i : Nat) (n : Nat) : Option Nat :=
+  match ts with
+  | [] => none
+  | t :: rest => if strEq (showTy t) (showTy r) then some (n - 1 - i) else kSameParam rest r (i + 1) n
 
-partial def kFnValX (ns : SL) (ps : TyL) (v : KE) : KE :=
-  match ps with
-  | TyL.nil => v
-  | TyL.cons h rest => kLam (kSLHd ns) (kTyT [] h) (kFnValX (kSLTl ns) rest v)
+-- 回傳值：型別的預設值、同型別的參數，都沒有時用 sorryAx（opaque 的值只給核心檢查，執行時用 IR）
+def kRetVal (is : List KI) (env : List String) (ts : List Ty) (r : Ty) : KE :=
+  match kDefV is env [] r with
+  | some v => v
+  | none => (match kSameParam ts r 0 ts.length with
+    | some j => kBVar j
+    | none => kApps (kConstLs "sorryAx" [kL1]) [kTyT env r, kConst "Bool.false"])
 
--- 匯出的使用者函式（哨兵 __preludeEnd 之後、至少一個參數、參數與回傳型別都可匯出、回傳型別有預設值）
+partial def kFnTyX (env : List String) (ns : SL) (ps : TyL) (r : Ty) : KE :=
+  match ps with
+  | TyL.nil => kTyT env r
+  | TyL.cons h rest => kPi (kSLHd ns) (kTyT env h) (kFnTyX ("#" :: env) (kSLTl ns) rest r)
+
+partial def kFnValX (is : List KI) (env : List String) (ns : SL) (ps : TyL) (ts : List Ty) (r : Ty) : KE :=
+  match ps with
+  | TyL.nil => kRetVal is env ts r
+  | TyL.cons h rest => kLam (kSLHd ns) (kTyT env h) (kFnValX is ("#" :: env) (kSLTl ns) rest ts r)
+
+-- 匯出的使用者函式（哨兵 __preludeEnd 之後、至少一個參數、參數與回傳型別都可匯出）
+-- v3.5 型別變數成為隱式參數 {α : Type}，IR 的別名宣告前面多出同樣個數的 ◾ 參數
 partial def kExportsX (is : List KI) (ok : List String) (taken : List String) (ds : DL) (after : Bool) : List KX :=
   match ds with
   | DL.nil => []
   | DL.cons d r => (match d with
     | Decl.funcD n ps ptys ret _ =>
-      if after && !(strEq n "main") && !(kIn taken n) && kTyLLen ptys > 0 && (kTyList ptys).all (kTyX is ok) && kTyX is ok ret then
-        (match kDefV is [] ret with
-         | some v => KX.mk n ps ptys ret (kOpaque n (kFnTyX ps ptys ret) (kFnValX ps ptys v)) :: kExportsX is ok taken r after
-         | none => kExportsX is ok taken r after)
+      if after && !(strEq n "main") && !(kIn taken n) && kTyLLen ptys > 0 && (kTyList ptys).all (kTyXP is ok) && kTyX is ok ret then
+        (let gs := kGensL (kTyList ptys ++ [ret]) [];
+         let ty := kPiParams [] gs 1 7 (fun e => kFnTyX e ps ptys ret);
+         let v := kPiParams [] gs 1 6 (fun e => kFnValX is e ps ptys (kTyList ptys) ret);
+         KX.mk n ps ptys ret gs.length (kOpaque n ty v) :: kExportsX is ok taken r after)
       else kExportsX is ok taken r (after || strEq n "__preludeEnd")
     | _ => kExportsX is ok taken r after)
 
@@ -10495,7 +10535,7 @@ partial def irRCDs (bt : Array (List (String × List Bool))) (ds : List IRD) : L
 -- 參數型別與借用旗標。Signature { name, levelParams, type（回傳的 IR 型別）, params, safe }，
 -- Param { fvarId, binderName, type, borrow }；IR 型別寫成常數 obj／tobj／tagged／lcVoid。
 def kIRTyE (t : Nat) : KE :=
-  if t == 7 then kConst "obj" else if t == 8 then kConst "tobj" else if t == 13 then kConst "lcVoid"
+  if t == 7 then kConst "obj" else if t == 8 then kConst "tobj" else if t == 13 then kConst "lcVoid" else if t == 6 then kConst "lcErased"
   else if t == 1 then kConst "UInt8" else kConst "tagged"
 
 partial def kSigParams (ps : List (Nat × Nat)) (bs : List Bool) (i : Nat) : List OV :=
@@ -10525,9 +10565,13 @@ partial def kAliasPs (i n : Nat) : List (Nat × Nat) := if i > n then [] else (i
 
 partial def kRange1 (i n : Nat) : List Nat := if i > n then [] else i :: kRange1 (i + 1) n
 
+partial def kErasedPs (i n : Nat) : List (Nat × Nat) := if i > n then [] else (i, 6) :: kErasedPs (i + 1) n
+
+-- v3.5 型別參數在前面（◾，不傳給 lean0 的函式）
 def kAliasD (x : KX) : IRD :=
-  (let n := kTyLLen x.xps;
-   IRD.mk x.xn (kAliasPs 1 n) (IB.vdecl (n + 1) 8 (IX.fap (irNmL x.xn) (kRange1 1 n)) (IB.ret (n + 1))) (n + 1))
+  (let g := x.xg;
+   let n := kTyLLen x.xps;
+   IRD.mk x.xn (kErasedPs 1 g ++ kAliasPs (g + 1) (g + n)) (IB.vdecl (g + n + 1) 8 (IX.fap (irNmL x.xn) (kRange1 (g + 1) (g + n))) (IB.ret (g + n + 1))) (g + n + 1))
 
 partial def kHasD (ds : List IRD) (nm : String) (n : Nat) : Bool :=
   match ds with

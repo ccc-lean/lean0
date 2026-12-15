@@ -1,0 +1,24 @@
+@keepIf : {α : Type} → (α → Bool) → List α → List α
+@swapL : {α β : Type} → List α → List β → List β
+@myLen : {α : Type} → List α → Nat
+@myId : {α : Type} → α → α
+@myMap : {α β : Type} → (α → β) → List α → List β
+applyN : (Nat → Nat) → Nat → Nat → Nat
+@Tree.insertL : {α : Type} → Tree α → α → Tree α
+@firstOr : {α : Type} → List α → α → α
+4
+2
+"hello"
+3.500000
+["x", "y"]
+1024
+[10, 20, 30]
+[2, 3]
+[false, true, true]
+[2, 4, 6]
+['B', 'D']
+[2, 1]
+2
+2.500000
+1
+10
