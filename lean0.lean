@@ -12710,6 +12710,47 @@ def qNotations : List QNt :=
    QNt.mk "Bool.and" 2 0 1 "&&" 35 35 36, QNt.mk "Bool.or" 2 0 1 "||" 30 30 31, QNt.mk "Bool.xor" 2 0 1 "^^" 33 33 34,
    QNt.mk "Functor.map" 6 4 5 "<$>" 100 101 100, QNt.mk "HSMul.hSMul" 6 4 5 "•" 73 74 73]
 
+-- 只看明確引數的二元中綴記法（名稱, (符號, [優先序, 左, 右])）
+def qInfixG : List (String × (String × List Nat)) :=
+  [("bne", ("!=", [50, 51, 51])),
+   ("HasEquiv.Equiv", ("≈", [50, 51, 51])),
+   ("HasSSubset.SSubset", ("⊂", [50, 51, 51])),
+   ("HasSubset.Subset", ("⊆", [50, 51, 51])),
+   ("Superset", ("⊇", [50, 51, 51])),
+   ("SSuperset", ("⊃", [50, 51, 51])),
+   ("SDiff.sdiff", ("\\", [70, 71, 71])),
+   ("List.IsPrefix", ("<+:", [50, 50, 51])),
+   ("List.IsSuffix", ("<:+", [50, 50, 51])),
+   ("List.IsInfix", ("<:+:", [50, 50, 51])),
+   ("Union.union", ("∪", [65, 65, 66])),
+   ("Inter.inter", ("∩", [70, 70, 71])),
+   ("Functor.mapRev", ("<&>", [100, 101, 100])),
+   ("orM", ("<||>", [30, 31, 30])),
+   ("Sum", ("⊕", [30, 31, 30])),
+   ("PSum", ("⊕'", [30, 31, 30])),
+   ("andM", ("<&&>", [35, 36, 35])),
+   ("PProd", ("×'", [35, 36, 35])),
+   ("Bind.kleisliLeft", ("<=<", [55, 56, 55])),
+   ("Bind.bindLeft", ("=<<", [55, 56, 55])),
+   ("Bind.kleisliRight", (">=>", [55, 56, 55])),
+   ("Seq.seq", ("<*>", [60, 60, 61])),
+   ("SeqLeft.seqLeft", ("<*", [60, 60, 61])),
+   ("SeqRight.seqRight", ("*>", [60, 60, 61])),
+   ("Bind.bind", (">>=", [55, 55, 56])),
+   ("HOrElse.hOrElse", ("<|>", [20, 20, 21])),
+   ("HAndThen.hAndThen", (">>", [60, 60, 61]))]
+
+partial def qInfixLook (xs : List (String × (String × List Nat))) (n : String) : Option (String × List Nat) :=
+  match xs with
+  | [] => none
+  | (m, v) :: r => if strEq m n then some v else qInfixLook r n
+
+-- 常數型別的 pi 個數
+partial def qPiCount (s : QS) (t : QE) (k : Nat) : Nat :=
+  match qWhnf s t with
+  | QE.pi _ _ _ b => qPiCount s b (k + 1)
+  | _ => k
+
 -- 前綴記法：名稱、引數個數、運算元位置、符號、優先序、運算元優先序
 structure QPre where
   pn : String
@@ -12852,6 +12893,25 @@ partial def qfIsOpen (f : QF) : Bool :=
   | QF.nest _ g => qfIsOpen g
   | QF.dedent _ g => qfIsOpen g
   | _ => false
+
+-- 字元字面值（Char.quote）
+def qHexD (d : Nat) : String := String.singleton (Char.ofNat (if d < 10 then 48 + d else 87 + d))
+
+def qCharQuote (n : Nat) : String :=
+  "'" ++ (if n == 10 then "\\n" else if n == 9 then "\\t" else if n == 92 then "\\\\" else if n == 34 then "\\\""
+    else if n == 39 then "\\'" else if n <= 31 || n == 127 then "\\x" ++ qHexD (n / 16) ++ qHexD (n % 16)
+    else utf8Str n) ++ "'"
+
+-- 排版結果的第一段文字
+partial def qfFirst (f : QF) : String :=
+  match f with
+  | QF.text t => t
+  | QF.cat a b => (let x := qfFirst a; if strEq x "" then qfFirst b else x)
+  | QF.group g _ => qfFirst g
+  | QF.nest _ g => qfFirst g
+  | QF.dedent _ g => qfFirst g
+  | QF.opn g => qfFirst g
+  | _ => ""
 
 -- 優先序的編碼：p ≥ 10000 表示在最右邊（後面沒有東西），實際優先序是 p - 10000
 def qPr (p : Nat) : Nat := if p >= 10000 then p - 10000 else p
@@ -13052,8 +13112,19 @@ partial def qPPApp1 (s : QS) (n : String) (h : QE) (ags : List QE) (p : Nat) : Q
           | some nt => qfParen (qPr p > nt.np) (qfInfix (qPP s (qNth ags nt.ni) nt.nl) nt.nsym (qPP s (qNth ags nt.nj) (nt.nr + 10000)))
           | none =>
             (match qFindPre qPrefixes n ags.length with
-             | some pr => qfParen (qPr p > pr.pp) (qfN (qfCat [qfT pr.psym, qPP s (qNth ags pr.pi) (pr.parg + 10000)]))
+             | some pr =>
+               (let af := qPP s (qNth ags pr.pi) (pr.parg + 10000);
+                let sym := if strEq pr.psym "-" && startsWith (qfFirst af) "-" then "- " else pr.psym;
+                qfParen (qPr p > pr.pp || (!(qRm p) && qPr p > pr.parg)) (qfN (qfCat [qfT sym, af])))
              | none =>
+            match (match qInfixLook qInfixG n with
+              | some v => if ags.length == qPiCount s (qInfer s h) 0 then
+                  (let xs := qExplArgs ags (qBisGo s (qInfer s h) ags []);
+                   if xs.length == 2 then some (v, xs) else none)
+                else none
+              | none => none) with
+            | some ((sym, [pr, lp, rp]), [a, b]) => qfParen (qPr p > pr) (qfInfix (qPP s a lp) sym (qPP s b (rp + 10000)))
+            | _ =>
             if strEq n "Prod.mk" && ags.length == 4 then qfN (qfCat [qfT "(", qfCommas (qPP s (qNth ags 2) 10000 :: qPPTup s (qNth ags 3)), qfT ")"])
             else qPPConstApp s n h ags p))
 
@@ -13180,6 +13251,15 @@ partial def qPPUnexp (s : QS) (n : String) (xs : List QE) (p : Nat) : Option QF 
          some (qfN (qfCat [qfT "{ ", qfT (qDispName (qLastDn s2)), qfT " //", QF.line, qPP s2 (qeInst bb 0 (QE.fv x)) 10000, qfT " }"])))
       | _ => none)
    else if strEq n "Unit.unit" && k == 0 then some (qfT "()")
+   else if strEq n "Char.ofNat" && k == 1 then
+     (match qNumLit (qNth xs 0) with
+      | some c => some (qfT (qCharQuote c))
+      | none => none)
+   else if strEq n "BitVec.ofNat" && k == 2 then
+     (match qNumLit (qNth xs 1) with
+      | some c => some (qfN (qfCat [qfT (toString c ++ "#"), qPP s (qNth xs 0) 1025]))
+      | none => none)
+   else if strEq n "Inv.inv" && k == 1 then some (qfN (qfCat [qPP s (qNth xs 0) 1025, qfT "⁻¹"]))
    else if strEq n "Array.empty" && k == 0 then some (qfT "#[]")
    else if strEq n "List.toArray" && k == 1 then
      (match qListLit (qNth xs 0) with
