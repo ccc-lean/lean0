@@ -45,7 +45,7 @@
 | v3.11 ✅ | Elab IV：型別宣告 | `inductive`／`structure`／`class`／`instance` 的 elaborate：kernel 常數用 v3.4 的產生器，另照真 Lean 產生全部輔助常數（`recOn`、`ctorIdx`、`noConfusionType`／`noConfusion`、`ctorElim`、`C.elim`、`_sizeOf_1`／`_sizeOf_inst`／`sizeOf_spec`、`inj`／`injEq`、`brecOn.eq`）與環境擴充項目（reducible、protected、`noConfusionExt`、instance、simp、matcher、class、inline）；`.c` 前綴的建構子 | 含這些宣告的使用者檔案產出的 olean 被 `leanchecker` 接受，常數與擴充項目和真 Lean 逐項相同；真 Lean `import` 後 `simp`／`cases`／`induction`／`injection` 可用 |
 | v3.12 ✓ | Elab V：遞迴與 `do` | 結構遞迴（`brecOn`，含巢狀 match）、`termination_by` 前的簡單情形、`do` 記法（`←`、`let mut`、`for`、`if`、`return`、`unless`）、`deriving`（`Repr`、`BEq`、`Hashable`、`Inhabited`；`DecidableEq`／`Ord` 移到 v3.14）、結構預設值與結構實例 | 使用者檔案的遞迴函式與 `do` 程式產出的 olean 與真 Lean 相同，`leanchecker` 接受 |
 | v3.13 ✓ | 巨集與語法擴充 | `infixl`／`infixr`／`infix`／`prefix`／`postfix`／`notation`、`syntax`＋`macro_rules`、`macro`（樣板形式：右手邊是 `` `(…) ``），可擴充的 Pratt parser（詞法前把使用者符號換成佔位記號，前置／後置節點帶優先序）、照 Lean 產生 `ParserDescr` 常數與 app unexpander（`#check` 印出記法）；quotation 編譯出的 `_aux_…_macroRules_…`／`_unexpand_…` 常數與一般的 macro 程式移到 v4.1 | 記法、`syntax`／`macro_rules`／`macro` 的展開結果與 `ParserDescr` 常數與真 Lean 相同，`#check` 印出相同 |
-| v3.14 | Tactic I | `intro`/`exact`/`apply`/`rfl`/`rw`/`cases`/`induction`，證明由 kernel 驗證 | `Init` 中簡單引理（`Nat.add_comm` 量級）可證 |
+| v3.14 ✓ | Tactic I | `intro`/`exact`/`apply`/`rfl`/`rw`/`cases`/`induction`（加上 `constructor`、`have`、`show`、`exfalso`、`trivial`、`assumption`、`<;>`），證明項照 Lean 的形狀產生、由 kernel 驗證 | `Init` 中簡單引理（`Nat.add_comm` 量級）可證，證明項與真 Lean 相同 |
 | v3.15 | Tactic II | `simp`（含 simp set、`@[simp]` 屬性）、`omega`、`decide` | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用） |
 | v3.16 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
 | v4.x | Mathlib 與速度 | 見 [roadmap4.x.md](roadmap4.x.md)：平行建置、`Std`／`Lean` 套件、Batteries／Aesop、Mathlib 的 tactic、全量建置與速度追平 | Mathlib 全部建置；時間與真 Lean 比較 |
@@ -215,3 +215,15 @@
   擴充項目（`tools/olean_cmp.lean` 另外計數，不算不同）、`$x` 以外的 antiquotation（`$[…]*`、`$x:ident`）、`term` 以外的語法類別、
   一個 `syntax` 對多個樣式。這些要執行 Lean 寫的 macro 程式，移到 v4.1。驗收標準原本寫的「`Init/Prelude.lean`、`Init/Core.lean`
   剖析與展開一致」也併入 v4.1（`Init/Core.lean` 的 macro 大多不是樣板形式）。新測試 `tests/decl/notation.lean`、`macro.lean`。
+- 2026-12-15（v3.14）：Tactic I。`by` 剖析成 tactic 記號串（照欄位切出每個 tactic，`| …` 分支、`·` 區塊、`;`、`<;>`），目標是
+  metavariable，`intro`／`have`／`rw … at h` 用延後指派（lambda、`have`、代換），全部做完再由內到外解開。證明項照 Lean：`rfl` 是
+  `Eq.refl`／`Iff.rfl`／`HEq.refl`；`apply` 從參數個數差開始試，非相依的新目標在前；`constructor` 依序試建構子；`rw` 照
+  `Lean.MVarId.rewrite`：規則的參數換成 metavariable，`kabstract`（前序、頭與引數個數相同、在 reducible 透明度下 defeq）、
+  motive `fun _a => …`、`congrArg`，目標用 `Eq.mpr`（外面包 `id`），假設用 `Eq.mp` 換成新的區域變數，之後試 `with_reducible rfl`
+  （語法相同、Nat 位移、同頭逐一比較引數、只有字面量的 Nat 算術）；`induction` 用 `Nat.recAux`／`T.rec`，`cases` 照 Lean 先一般化成
+  `x = t → G` 再用 `T.casesOn`（Nat 是 `Nat.casesAuxOn`），每個分支 `Eq.ndrec` 把 `x` 代換回去（Prop 的主引數直接清掉）。
+  defeq 補強：lazy delta 照 `ReducibilityHints` 的高度只展開較高的一邊、`proj` 的結構比較、`a + k =?= b + k`、卡住的遞迴子先把
+  主引數化簡（`brecOn` 對齊）、欄位記號的型別是 metavariable 時先合成 instance；詞首的 `have`／`let` 照 `checkColGt` 切出值。
+  新測試 `tests/decl/tactic.lean`：43 個定理（`add_comm`、`add_assoc`、`zero_mul`、`List.length_append`、`and_swap`…），
+  與真 Lean 的證明項相同，`leanchecker` 通過。還沒做：`rw … at *`、`induction`／`cases` 的相依假設（revert）、有 index 的型別、
+  `case`、`(xs ++ []).length` 這種 `binop%` 葉子型別含 metavariable 的情形。

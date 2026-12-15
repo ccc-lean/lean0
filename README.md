@@ -99,6 +99,17 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.14 变更（Tactic I）
+
+- `by` 区块：`rfl`、`exact`、`intro`／`intros`、`apply`、`constructor`、`·`、`rw`／`rewrite`（`←`、多条规则、`at h`）、
+  `induction x with | c xs => …`、`cases x with …`、`have`、`show`、`exfalso`、`trivial`、`assumption`、`t1 <;> t2`。
+- 证明项照 Lean 的形状产生，与真 Lean 相同：`rw` 用 `kabstract`＋`congrArg`＋`Eq.mpr`（假设用 `Eq.mp`），之后试 reducible `rfl`；
+  `induction` 用 `Nat.recAux`／`T.rec`，`cases` 用 `Nat.casesAuxOn`／`T.casesOn` 加等式一般化与 `Eq.ndrec` 代换。
+- 目标是 metavariable；`intro`、`have`、`rw … at h` 用延后指派（delayed assignment），最后由内到外解开。
+- defeq 补强：lazy delta 照定义高度展开、投影的结构比较、Nat 位移（`a + k =?= b + k`）、卡住的递归子先化简主引数。
+- 词首的 `have`／`let` 照 Lean 的 `checkColGt`：值不会吃到下一行同栏的本体。
+- 测试：新增 `tests/decl/tactic.lean`（43 个定理，含 `Nat.add_comm`／`add_assoc`／`List.length_append` 量级的归纳证明）。
+
 ## v3.13 变更（巨集与语法扩充）
 
 - `infixl`／`infixr`／`infix`／`prefix`／`postfix`／`notation`（含优先序、namespace 里宣告）：展开成一般的套用，产生的
