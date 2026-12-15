@@ -11,6 +11,11 @@
 # 環境變數：LEAN_BIN=lean 執行檔（預設 PATH 上的 lean），LEANCHECKER=leanchecker（預設 PATH 上的，或 lean 安裝目錄的 bin/）。
 set -u
 cd "$(dirname "$0")/.."
+# macOS 沒有 timeout（coreutils 裝的是 gtimeout）；兩個都沒有就不限時直接執行
+if ! command -v timeout > /dev/null 2>&1; then
+  if command -v gtimeout > /dev/null 2>&1; then timeout() { gtimeout "$@"; }
+  else timeout() { shift; "$@"; }; fi
+fi
 L0=${L0:-build/stage2}
 LEAN=${LEAN_BIN:-$(command -v lean || true)}
 # elan 的 lean／leanchecker 是代理程式，會依目前目錄的 lean-toolchain 選版本；之後會在暫存目錄執行，
@@ -28,6 +33,8 @@ fi
 if [ -z "$LEAN" ] || [ -z "$LC" ] || ! "$LEAN" --version 2>/dev/null | grep -q "4\.36\."; then
   echo "  import：沒有 Lean 4.36 的 lean／leanchecker，跳過"; exit 0
 fi
+# leanchecker 用 PATH 上的 lean --print-prefix 找 Init；在暫存目錄裡 elan 代理會選預設工具鏈，所以固定 sysroot
+export LEAN_SYSROOT=$("$LEAN" --print-prefix)
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 export LEAN_PATH="$T"
