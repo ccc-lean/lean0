@@ -8543,12 +8543,15 @@ def kBindI (tag : Nat) (x : String) (t b : KE) (bi : Nat) : KE :=
 structure KC where
   cn : String
   cty : List Ty
+  cfs : List String
   deriving Inhabited
 
 structure KI where
   iname : String
   ips : List String
   ics : List KC
+  ist : Bool
+  ifs : List String
   deriving Inhabited
 
 partial def kTyList (ts : TyL) : List Ty :=
@@ -8564,7 +8567,7 @@ partial def kSLList (xs : SL) : List String :=
 partial def kCtors (tn : String) (cl : CL) : List KC :=
   match cl with
   | CL.nil => []
-  | CL.cons cn _ tys rest => KC.mk (tn ++ "." ++ cn) (kTyList tys) :: kCtors tn rest
+  | CL.cons cn _ tys rest => KC.mk (tn ++ "." ++ cn) (kTyList tys) [] :: kCtors tn rest
 
 -- 哨兵 __preludeEnd 之後的 inductive／structure
 partial def kIndsOf (ds : DL) (after : Bool) : List KI :=
@@ -8572,8 +8575,8 @@ partial def kIndsOf (ds : DL) (after : Bool) : List KI :=
   | DL.nil => []
   | DL.cons d r => (match d with
     | Decl.funcD n _ _ _ _ => kIndsOf r (after || strEq n "__preludeEnd")
-    | Decl.inductiveD tn ps cl => if after then KI.mk tn (kSLList ps) (kCtors tn cl) :: kIndsOf r after else kIndsOf r after
-    | Decl.structD sn _ tys ps => if after then KI.mk sn (kSLList ps) [KC.mk (sn ++ ".mk") (kTyList tys)] :: kIndsOf r after else kIndsOf r after
+    | Decl.inductiveD tn ps cl => if after then KI.mk tn (kSLList ps) (kCtors tn cl) false [] :: kIndsOf r after else kIndsOf r after
+    | Decl.structD sn fs tys ps => if after then KI.mk sn (kSLList ps) [KC.mk (sn ++ ".mk") (kTyList tys) (kSLList fs)] true (kSLList fs) :: kIndsOf r after else kIndsOf r after
     | Decl.instD c _ body => if after && strEq c "#sdef" then kIndsOf (appendDL body r) after else kIndsOf r after
     | _ => kIndsOf r after)
 
@@ -8617,7 +8620,7 @@ partial def kIUsers (cs : List KC) (acc : List String) : List String :=
 
 partial def kFindI (is : List KI) (n : String) : KI :=
   match is with
-  | [] => KI.mk "" [] []
+  | [] => KI.mk "" [] [] false []
   | i :: r => if strEq i.iname n then i else kFindI r n
 
 -- 傳遞閉包：從 n 出發可達的使用者型別
@@ -8711,17 +8714,22 @@ partial def kPiParams (env : List String) (ps : List String) (bi : Nat) (tag : N
 def kIndType (ps : List String) : KE := kPiParams [] ps 0 7 (fun _ => kType)
 
 -- 欄位依序綁定（名稱 f:0、f:1 …），最後呼叫 k
-partial def kPiFields (env : List String) (ts : List Ty) (i : Nat) (tag : Nat) (k : List String → KE) : KE :=
+def kFName (ns : List String) (i : Nat) : String :=
+  match ns.drop i with
+  | n :: _ => n
+  | [] => "x" ++ toString i
+
+partial def kPiFieldsN (ns : List String) (env : List String) (ts : List Ty) (i : Nat) (tag : Nat) (k : List String → KE) : KE :=
   match ts with
   | [] => k env
-  | t :: r => kBindI tag ("x" ++ toString i) (kTyT env t) (kPiFields (("f:" ++ toString i) :: env) r (i + 1) tag k) 0
+  | t :: r => kBindI tag (kFName ns i) (kTyT env t) (kPiFieldsN ns (("f:" ++ toString i) :: env) r (i + 1) tag k) 0
 
 partial def kFVars (env : List String) (n : Nat) (i : Nat) : List KE :=
   if i >= n then [] else kVar env ("f:" ++ toString i) :: kFVars env n (i + 1)
 
 -- 建構子型別：∀ {參數}, ∀ (欄位), I 參數
 def kCtorType (i : KI) (c : KC) : KE :=
-  kPiParams [] i.ips 1 7 (fun e => kPiFields e c.cty 0 7 (fun e2 => kIApp e2 i.ips i.iname))
+  kPiParams [] i.ips 1 7 (fun e => kPiFieldsN c.cfs e c.cty 0 7 (fun e2 => kIApp e2 i.ips i.iname))
 
 -- 遞迴欄位（型別是區塊內的型別）：(欄位編號, 型別名)
 partial def kRecFields (blk : List String) (ts : List Ty) (i : Nat) : List (Nat × String) :=
@@ -8741,7 +8749,7 @@ partial def kIHs (env : List String) (rs : List (Nat × String)) (k : List Strin
   | (fi, rn) :: r => kPi "ih" (kApp (kVar env ("m:" ++ rn)) (kVar env ("f:" ++ toString fi))) (kIHs ("#" :: env) r k)
 
 def kMinorTy (env : List String) (blk : List String) (i : KI) (c : KC) : KE :=
-  kPiFields env c.cty 0 7 (fun e => kIHs e (kRecFields blk c.cty 0)
+  kPiFieldsN c.cfs env c.cty 0 7 (fun e => kIHs e (kRecFields blk c.cty 0)
     (fun e2 => kApp (kVar e2 ("m:" ++ i.iname)) (kApps (kConst c.cn) (kPVars e2 i.ips ++ kFVars e2 c.cty.length 0))))
 
 def kShort (n : String) : String :=
@@ -8785,7 +8793,7 @@ partial def kIHApps (env : List String) (pre : List KE) (rs : List (Nat × Strin
 
 -- 規則的右邊：λ 參數 motive minor 欄位, minor_c 欄位 (R.rec 參數 motive minor f_i)…
 def kRuleRhs (ps : List String) (mem : List KI) (blk : List String) (c : KC) : KE :=
-  kRecPrefix ps mem blk 6 (fun e => kPiFields e c.cty 0 6 (fun e2 =>
+  kRecPrefix ps mem blk 6 (fun e => kPiFieldsN c.cfs e c.cty 0 6 (fun e2 =>
     (let pre := kPVars e2 ps ++ mem.map (fun m => kVar e2 ("m:" ++ m.iname)) ++ kMinorVars e2 (kAllCtors mem);
      kApps (kVar e2 ("c:" ++ c.cn)) (kFVars e2 c.cty.length 0 ++ kIHApps e2 pre (kRecFields blk c.cty 0)))))
 
@@ -8815,7 +8823,7 @@ def kRecInfo (ps : List String) (mem : List KI) (blk : List String) (i : KI) : O
 --   I.casesOn.{u} : ∀ {參數} {motive : I 參數 → Sort u} (t : I 參數), (∀ 欄位, motive (c 參數 欄位))… → motive t
 --   := λ 參數 motive t minor…, I.rec 參數 (motive 或 fun _ => PUnit) (λ 欄位 ih…, minor 欄位 或 PUnit.unit)… t
 def kCaseMinorTy (env : List String) (i : KI) (c : KC) : KE :=
-  kPiFields env c.cty 0 7 (fun e => kApp (kVar e ("m:" ++ i.iname)) (kApps (kConst c.cn) (kPVars e i.ips ++ kFVars e c.cty.length 0)))
+  kPiFieldsN c.cfs env c.cty 0 7 (fun e => kApp (kVar e ("m:" ++ i.iname)) (kApps (kConst c.cn) (kPVars e i.ips ++ kFVars e c.cty.length 0)))
 
 partial def kCaseMinors (env : List String) (i : KI) (cs : List KC) (tag : Nat) (k : List String → KE) : KE :=
   match cs with
@@ -8835,7 +8843,7 @@ partial def kLamIHs (env : List String) (i : KI) (rs : List (Nat × String)) (k 
       (kLamIHs ("#" :: env) i r k)
 
 def kCaseArg (env : List String) (blk : List String) (i : KI) (j : KI) (c : KC) : KE :=
-  kPiFields env c.cty 0 6 (fun e => kLamIHs e i (kRecFields blk c.cty 0) (fun e2 =>
+  kPiFieldsN c.cfs env c.cty 0 6 (fun e => kLamIHs e i (kRecFields blk c.cty 0) (fun e2 =>
     if strEq j.iname i.iname then kApps (kVar e2 ("c:" ++ c.cn)) (kFVars e2 c.cty.length 0) else kConstU "PUnit.unit"))
 
 def kCasesVal (mem : List KI) (blk : List String) (i : KI) : KE :=
@@ -8852,6 +8860,36 @@ def kCasesVal (mem : List KI) (blk : List String) (i : KI) : KE :=
 def kCasesInfo (mem : List KI) (blk : List String) (i : KI) : OV :=
   (let nm := i.iname ++ ".casesOn";
    OV.ctor 1 (olList [OV.ctor 0 (olList [kCVal nm ["u"] (kCasesType i), (kCasesVal mem blk i).kv, OV.sc 1, kNames [nm]]) (olBytes [1])]) ByteArray.empty)
+
+-- v3.4 structure 的投影函式：S.f : ∀ {參數}, S 參數 → 欄位型別 := λ {參數} (self : S 參數), self.i（Expr.proj，tag 11）
+def kProj (sn : String) (i : Nat) (e : KE) : KE :=
+  (let dep := kDep e.kd + 1;
+   let d := kPack (olMix dep (olMix (olName sn).nh (olMix i.toUInt64 (kH32 e.kd)))) (kRng e.kd) dep (kFlg e.kd);
+   KE.mk (OV.ctor 11 (olList [(olName sn).nv, OV.sc i, e.kv]) (kSc d)) d)
+
+partial def kProjFns (i : KI) (fs : List String) (ts : List Ty) (j : Nat) : List (String × OV) :=
+  match fs with
+  | [] => []
+  | f :: fr => (match ts with
+    | [] => []
+    | t :: tr =>
+      (let nm := i.iname ++ "." ++ f;
+       let ty := kPiParams [] i.ips 1 7 (fun e => kPi "self" (kIApp e i.ips i.iname) (kTyT ("self" :: e) t));
+       let v := kPiParams [] i.ips 1 6 (fun e => kLam "self" (kIApp e i.ips i.iname) (kProj i.iname j (kBVar 0)));
+       (nm, OV.ctor 1 (olList [OV.ctor 0 (olList [kCVal nm [] ty, v.kv, OV.sc 1, kNames [nm]]) (olBytes [1])]) ByteArray.empty)
+         :: kProjFns i fr tr (j + 1)))
+
+-- S.mk._flat_ctor（結構實例 { x := … } 的展開會用到）：型別同建構子，值 λ 參數 欄位, S.mk 參數 欄位
+def kFlatCtor (i : KI) (c : KC) : (String × OV) :=
+  (let nm := c.cn ++ "._flat_ctor";
+   let v := kPiParams [] i.ips 0 6 (fun e => kPiFieldsN c.cfs e c.cty 0 6 (fun e2 => kApps (kConst c.cn) (kPVars e2 i.ips ++ kFVars e2 c.cty.length 0)));
+   (nm, OV.ctor 1 (olList [OV.ctor 0 (olList [kCVal nm [] (kCtorType i c), v.kv, OV.sc 1, kNames [nm]]) (olBytes [1])]) ByteArray.empty))
+
+def kStructProjs (i : KI) : List (String × OV) :=
+  if i.ist then (match i.ics with
+    | [c] => kFlatCtor i c :: kProjFns i i.ifs c.cty 0
+    | _ => [])
+  else []
 
 partial def kIdxCtors (i : KI) (cs : List KC) (n : Nat) : List (String × OV) :=
   match cs with
@@ -8876,7 +8914,7 @@ partial def kBlockGo (ps : List String) (mem : List KI) (blk : List String) (isR
   match is with
   | [] => []
   | i :: r => ((i.iname, kIndInfo blk i isRec) :: kIdxCtors i i.ics 0) ++ ((i.iname ++ ".rec", kRecInfo ps mem blk i)
-      :: (i.iname ++ ".casesOn", kCasesInfo mem blk i) :: kBlockGo ps mem blk isRec r)
+      :: (i.iname ++ ".casesOn", kCasesInfo mem blk i) :: (kStructProjs i ++ kBlockGo ps mem blk isRec r))
 
 def kBlockConsts (mem : List KI) : List (String × OV) :=
   (let blk := mem.map (fun i => i.iname);
@@ -9124,6 +9162,21 @@ partial def kConcatP (xss : List (List (String × OV))) : List (String × OV) :=
   | [] => []
   | xs :: r => xs ++ kConcatP r
 
+-- structureExt 的 StructureInfo {structName, fieldNames, fieldInfo（依名稱 quickLt 排序）, parentInfo}
+-- StructureFieldInfo {fieldName, projFn, subobject?, autoParam?; binderInfo}；projectionFnInfoExt {ctorName, numParams, i; fromClass}
+def kSFieldOV (sn f : String) : OV :=
+  OV.ctor 0 (olList [(olName f).nv, (olName (sn ++ "." ++ f)).nv, OV.sc 0, OV.sc 0]) (olBytes [0])
+
+def kStructOV (i : KI) : OV :=
+  OV.ctor 0 (olList [(olName i.iname).nv, OV.arr (olList (i.ifs.map (fun f => (olName f).nv))),
+    OV.arr (olList ((kSortE (kToEn (i.ifs.map (fun f => (f, kSFieldOV i.iname f))))).map (fun e => e.ev))), OV.arr (olList [])]) ByteArray.empty
+
+partial def kProjInfos (i : KI) (fs : List String) (j : Nat) : List (String × OV) :=
+  match fs with
+  | [] => []
+  | f :: r => (i.iname ++ "." ++ f, OV.ctor 0 (olList [(olName (kHeadCn i.ics)).nv, OV.sc i.ips.length, OV.sc j]) (olBytes [0]))
+      :: kProjInfos i r (j + 1)
+
 -- 全部可寫出的型別的編譯器快取（ModuleData.entries 的項目）
 def kCacheEntries (is0 : List KI) (ok : List String) : List OV :=
   (let is := is0.filter (fun i => kIn ok i.iname);
@@ -9138,7 +9191,10 @@ def kCacheEntries (is0 : List KI) (ok : List String) : List OV :=
      olEntry "Lean.Compiler.LCNF.monoTypeExt" (kSortedPairs mono),
      olEntry "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.impureTypeExt" (kSortedPairs imp),
      olEntry "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.impureTrivialStructureInfoExt" (kSortedPairs triv),
-     olEntry "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.ctorLayoutExt" (kSortedPairs lay)]))
+     olEntry "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.ctorLayoutExt" (kSortedPairs lay),
+     olEntry "_private.Lean.Structure.0.Lean.structureExt"
+       ((kSortE (kToEn ((is.filter (fun i => i.ist)).map (fun i => (i.iname, kStructOV i))))).map (fun e => e.ev)),
+     olEntry "Lean.projectionFnInfoExt" (kSortedPairs (kConcatP ((is.filter (fun i => i.ist)).map (fun i => kProjInfos i i.ifs 0))))]))
 
 def olModuleDataK (cnames : List OV) (consts : List OV) (extraNames : List OV) (extra : List OV) : OV :=
   OV.ctor 0 (olList [
