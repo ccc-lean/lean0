@@ -1,0 +1,31 @@
+"green"
+1
+3
+6
+2
+6
+("hi", 4)
+10
+"hi3"
+('q', true, 7, 1000, "blue", 5, 42, [1, 2], 'z')
+9
+@T.rec : {motive : T → Sort u_1} →
+  motive T.leaf → ((l : T) → (v : Nat) → (r : T) → motive l → motive r → motive (l.node v r)) → (t : T) → motive t
+tsum : T → Nat
+4
+1
+[1, 3, 3]
+"p21=42"
+12
+"blue"
+10
+106
+"own=1"
+6
+@Ev.brecOn : {motive_1 : Ev → Sort u_1} →
+  {motive_2 : Od → Sort u_1} →
+    (t : Ev) → ((t : Ev) → t.below → motive_1 t) → ((t : Od) → t.below → motive_2 t) → motive_1 t
+@Ev.rec : {motive_1 : Ev → Sort u_1} →
+  {motive_2 : Od → Sort u_1} →
+    motive_1 Ev.z →
+      ((o : Od) → motive_2 o → motive_1 (Ev.s o)) → ((e : Ev) → motive_1 e → motive_2 (Od.s e)) → (t : Ev) → motive_1 t

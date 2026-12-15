@@ -209,7 +209,7 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   `ruolean inspect` 讀得懂。程式裡的定義：IR 見第 10 節（v3.1），常數（kernel `Expr`）在 v3.3。
 
 
-## 10. Lean IR 輸出（v3.1–v3.2）
+## 10. Lean IR 輸出（v3.1–v3.9）
 
 - `LEAN0_OPTS=--olean-ir=<模組名> lean0 X.lean > X.olean`，或 `lean0 X.lean -o X.olean` 搭配同一個 `LEAN0_OPTS`。
   產生的 `.olean` 在 `Lean.IR.declMapExt` 裡放 Lean 4.36 的 `IR.Decl`，可用
@@ -227,7 +227,93 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
 - 閉包只捕捉本體用到的變數（v3.2；C 後端也受惠）。
 - 宣告依 `Name.quickLt` 排序寫出，與 Lean 匯出 `declMapExt` 的順序相同。
 - ruolean 上執行的 lean0 可以用 `-o 檔案` 寫出 `.olean`（ruolean 的 stdout 會把非 UTF-8 位元組換掉，所以二進位輸出要寫檔）。
-- 限制：Lean 字串必須是合法 UTF-8，所以在非字元邊界切開的位元組字串操作結果會不同；`@[extern]`／`#ext:` FFI 尚不支援；
-  `.olean` 還沒有常數（kernel `ConstantInfo`），所以真 Lean `import` 後找不到這些 IR 宣告（v3.3）。
+- 常數（v3.3）：`.olean` 寫出 kernel 常數，真 Lean 可以 `import` 後 `#check`／`#eval`：
+  - `main` 寫成 `opaque main : IO Unit`（或 `List String → IO UInt32`），`#eval main` 執行 lean0 產生的 IR。
+  - 使用者寫的一階純函式（至少一個參數，參數與回傳型別都是 `Nat`、`String`、`Bool`、`Char`，或它們的
+    `List`／`Option`／`Array`）寫成同名的 `opaque` 常數，參數名稱沿用原始碼；IR 端多一個同名別名宣告呼叫 `_lean0.<原名>`。
+    回傳 `IO` 的宣告不匯出；多型與函式型別參數見下面 v3.5，用到使用者型別的見 v3.4。
+  - `opaque` 的值是型別的一個居民（`0`、`""`、`false`、`[]`、`none`、`#[]`，`IO α` 用 `fun w => EST.Out.ok v w`），
+    只給 kernel 檢查用；執行時用的是 IR。
+  - kernel `Expr` 的 `data` 欄位（雜湊、深度、旗標、鬆綁 bvar 範圍）照 Lean 4.36 的計算公式產生，錯了真 Lean 的
+    `Expr` 比較會失敗，所以用 `leanchecker` 重新檢查。
+  - 另外寫出 LCNF 的 impure 簽名（`Lean.Compiler.LCNF.impureSigExt`：參數的 IR 型別與借用旗標），真 Lean 的 `#eval`
+    編譯呼叫端時要用；其餘 IR 宣告名稱列在 `extraConstNames`，IR 直譯器才找得到所在模組。
+  - 匯出的名稱若與 `Init` 相同（例如 lean0 允許、真 Lean 不允許的 `def flip`），真 Lean `import` 會失敗。
+- 使用者型別（v3.4）：哨兵 `__preludeEnd` 之後的 `inductive`／`structure` 也寫成 kernel 常數，真 Lean `import` 後可以
+  `match`、寫結構遞迴、用 `{ x := 1, s := "a" }`、`p.x`、`{ p with x := 2 }`，`#eval` 也能編譯用到它們的程式：
+  - 依相依關係分成 mutual 區塊（互相可達的型別一組）；nested（欄位是 `List T` 之類含區塊型別的型別）、reflexive
+    （函式型別的遞迴欄位）、用到不認識型別的整個區塊跳過。型別的 universe 固定是 `Type`，型別參數都是 `Type`。
+  - 每個型別寫出 `inductInfo`、各建構子的 `ctorInfo`、`T.rec`（`recInfo`，含規則）、`T.casesOn`；遞迴的區塊（v3.5 起含
+    mutual 區塊，motive 叫 `motive_1`…、函式叫 `F_1`…）另有 `T.below`、`T.brecOn.go`、`T.brecOn`；`structure` 另有投影函式 `S.f`（值是 `Expr.proj`）與 `S.mk._flat_ctor`。
+    形狀照 Lean 的產生方式，`tools/olean_cmp.lean` 會與真 Lean 編同一個檔案的結果逐項比對。
+  - 編譯器快取：真 Lean 對匯入的型別不重算，要由定義型別的模組寫好。`monoTypeExt`（型別 := `lcErased`，建構子 :=
+    `∀ {a : lcErased}, 欄位的 mono 型別 → …`，型別參數變成 `lcAny`、`Char` 變 `UInt32`、`Unit` 變 `PUnit`、trivial 結構換成它的欄位）、
+    `trivialStructureInfoExt`／`impureTrivialStructureInfoExt`（非遞迴、單一建構子、恰好一個欄位）、`impureTypeExt`
+    （沒有欄位的建構子全部是 → `tagged`／`UInt8`／`UInt16`；都有欄位 → `obj`；混合 → `tobj`）、`ctorLayoutExt`（物件欄位依序編號，
+    `USize` 接在後面，純量欄位依 8／4／2／1 位元組排位移），以及 `structureExt`、`projectionFnInfoExt`、`auxRecExt`。
+  - 參數或回傳是使用者型別的函式只在 lean0 與真 Lean 的值表示法相同時匯出：型別不是 trivial 結構、IR 型別是
+    `obj`／`tobj`／`tagged`，每個欄位都是物件欄位（型別參數、`Nat`、`String`、`List`／`Option`／`Array`、同樣安全的使用者型別）。
+    列舉型別（每個建構子都沒有欄位）在簽名裡寫成 `tobj`，真 Lean 呼叫端會 box 成 `box(cidx)`，與 lean0 相同。
+    有 `Bool`、`Char`、`UInt*`、`Unit`、函式欄位或列舉欄位的型別，真 Lean 存成純量或拆掉外殼，所以不匯出。
+    `opaque` 的值用第一個欄位都有預設值的建構子組出。
+- v3.5 補齊：
+  - 多型函式：型別變數（依第一次出現的順序）變成隱式參數 `{α : Type}`；IR 的別名宣告前面多出同樣個數的 `◾` 參數，
+    與真 Lean 的呼叫慣例相同。真 Lean 把任何 `α` 的值都 box 起來傳，lean0 不檢查型別變數的值，所以 `α := Float`、
+    `UInt64` 也正確。有型別類別參數（`[BEq α]`）的不匯出（lean0 用字典傳遞，與真 Lean 不同）。
+  - 函式型別的參數（`f : α → β`、`p : Nat → Bool`）：真 Lean 傳進來的閉包經 `lean_apply` 呼叫，引數與結果都是 box 過的，
+    與 lean0 的表示相同。回傳函式的宣告不匯出（真 Lean 會把它 eta 展開成更多參數）。
+  - `opaque` 的值：型別的預設值，沒有時用同型別的參數（`myId x := x`），再沒有用 `sorryAx`（只給 kernel 檢查）。
+  - inductive 建構子的欄位名稱：`| s (o : Od)` 寫成 `o`，簽名裡沒有名稱的箭頭參數與真 Lean 一樣取 `a`、`a_1`…，
+    所以 `#check @T.rec` 的顯示與真 Lean 相同。
+  - UTF-8：`String.length`、`take`／`drop`、`toList`、`map`、比較、`splitOn` 在 C、IR（ruolean）與真 Lean 匯入三種後端一致
+    （`tests/io_utf8.lean`）。Lean 字串必須是合法 UTF-8，lean0 的位元組原語只在字元邊界切開，所以結果相同。
+  - `@[extern "c"]` FFI：寫成 IR 的 `Decl.extern`（參數是自有的 `tobj`，`ExternAttrData` 是 `[standard `all "c"]`）。
+    C 端用同一份 `runtime/lean0_ffi.h`，以 `-DLEAN0_FFI_LEAN_H` 編譯時改成 lean.h 的 ABI（`lean0_obj` 是 `lean_object*`，
+    多出 `lean0_dec`）。ruolean：連進 lean.h 相容層 `leanffi` 後 `ruolean run --native lib.so X.olean main`。
+    真 Lean：直譯器用名稱編碼（`l___lean0_f`）找原生實作，`LEAN0_OPTS=--ffi-glue lean0 X.lean > glue.c` 產生轉接函式，
+    與 C 檔一起編成 `.so`，`lean --load-dynlib=lib.so` 後 `import` 執行（`tests/ffi/`）。
+- v3.6：
+  - 匯出函式的 universe 參數：自動繫結的型別變數依出現順序取 `u_1`、`u_2`…；用在 `List`／`Option`／`Array`／`Prod` 等
+    型別引數裡的是 `{α : Type u_1}`，用在使用者型別引數裡的固定是 `Type`，其餘是 `{α : Sort u_1}`；明寫的 `{α : Type}` 是
+    `Type`，`{α : Type u}` 照真 Lean 也寫成 `u_1`。型別裡的常數帶 level 引數（`List.{u_1}`、`Prod.{u_2, u_1}` 化成 `max`）。
+  - 讀真 `Init`：`LEAN0_OPTS="--olean-ir=M --init=LIB"`（`LIB` 是 Lean 4.36 的 `lib/lean`）讀 `Init` 的 `.olean` 與 `.ir`，
+    prelude 中名稱與 kernel 型別都與 `Init` 相同的函式（`--init-repl=LIB` 列出）在完整套用時改呼叫 `Init` 的 IR，
+    依 IR 簽名補 `◾`、unbox 純量引數、box 純量結果，借用參數不消耗。其他除錯選項：`--olean-info=FILE`、`--init-sigs=LIB`、
+    `--init-diff=LIB:名稱`、`--init-cands`。`LEAN0_OPTS` 可用空白分隔多個選項。
+  - 讀檔：`baRead` 在真 Lean 下由 `unsafe def baReadImpl`（`@[implemented_by]`）實作；lean0 的剖析器略過 `unsafe` 宣告。
+  - 語法修正：`!` 的運算元與 Lean 一樣在優先序 40 解析（含 `==`、`::`、`++`，不含 `&&`、`||`）；list 樣式在不同分支重用
+    變數名稱時改為同時代換並避開捕捉。
+- v3.7：
+  - `#check`：`LEAN0_OPTS=--check=LIB lean0 X.lean` 讀 `Init` 的常數，對每一行 `#check e` elaborate 後印出 `e : T`；
+    `e` 是單一常數名稱時印簽名（`名稱.{universe} 綁定子 : 型別`），跟 Lean 一樣。語法：`fun x => e`、`fun (x : A) => e`、
+    `∀ x, p`、`(x : A) → B`、`A → B`、`A × B`、`a = b`、`@f`、`_`、`(e : T)`、`[a, b]`、`(a, b)`、`e.f`、`Type n`、`Sort n`、`Prop`、
+    數字（`Nat`）與字串字面值。名稱照 `export` 的別名解析（`some` 是 `Option.some`）。
+  - 樣式中的 `true`／`false` 是 `Bool` 的建構子（以前誤當成變數）。
+  - 測試：`tools/check_test.sh`（有 `Init.olean` 才跑）：`tests/check/basic.lean` 與真 Lean 逐字相同；`tests/check/init_sample.lean`
+    （`Init` 抽樣 1810 個常數）相同的條數不能低於 `init_sample.min`。`CHECK_DIFF=檔案` 會寫出不同的條目。
+- v3.8：
+  - `#check` 的印出照 Lean 的 `Format` 排版（寬度 120），支援 coercion `↑x`、結構實例 `{ x := … }`／`⟨…⟩`、`match`、
+    `if then else`、`xs[i]`、`∃`、`{ x // p }`、範圍、`#[…]`、`h ▸ m`、`have`／`let`、位元運算與更多中綴／前綴記法；
+    證明印 `⋯`，等於預設值的 optParam 省略，綁定子命名與 Lean 相同。`tests/check/notation.lean` 與真 Lean 逐字相同。
+  - 樣式比對修正：字面值群組（如 `(0, true)`）沒有吻合時會落到 `_` 分支（以前會誤吻合）。
+- v3.9：
+  - `#check` 的型別類別合成（`Init` 的 instance、預設 instance、區域 instance、outParam）、運算子（`binop%`／`binrel%`／`unop%`）、
+    coercion（`↑`，型別未知時延後）、數字（`OfNat`／`OfScientific`）、optParam 預設值。
+  - 語法：`if c then a else b`、`if h : c then a else b`、`let x := v; b`、`have h : T := v; b`、`show T from e`、`⟨a, b⟩`、`#[a, b]`、
+    `xs[i]`（證明取區域假設）、`xs[i]!`、`xs[i]?`、`s!"x{e}"`、`∃ x : T, p`、`1e3`、`<$>`、`>>=`、`<<<`、`>>>`、`&&&`、`|||`、`^^^`。
+  - 測試：`tests/check/elab.lean` 與真 Lean 逐字相同。
+- v3.10：
+  - 宣告（`--check=LIB` 之下）：`def`／`theorem`／`abbrev`／`example`、`@[reducible]`、`noncomputable`／`private`／`protected` 修飾、
+    universe 參數（`Sort u`、`Type _`、`max u v`、`u+1`）、`namespace`／`section`／`end`／`open`／`universe`／`variable`。
+    `--elab-olean=M` 把結果寫成 `M.olean`（`defnInfo`／`thmInfo`）。
+  - `match d1, d2 with | p1, p2 => e | …` 與等式風格 `def f : A → B | p => e | …`：pattern 可以是變數、`_`、建構子（含
+    `none`／`some p`、`true`／`false`、`[]`、`x :: xs`、`[x]`、`(a, b)`）、自然數字面值與 `n+k`；編成真 Lean 形狀的 matcher
+    （`f.match_N`），分支的期望型別依 pattern 代換。還不支援：結構遞迴（遞迴呼叫）、`instance`／`structure`／`inductive` 宣告、`do`。
+  - 測試：`tests/decl/*.lean` 與 `.out`，`tools/decl_test.sh`。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
+  `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean
+  `import` 後 `#eval main` 輸出必須與黃金檔相同、`leanchecker` 必須通過；`tests/import/*.use.lean` 檢查匯出函式的
+  `#check`／`#eval`；`tests/import/*.cmp`（v3.4）讓同名測試由真 Lean 與 lean0 各編一次，用 `tools/olean_cmp.lean` 比對常數與編譯器快取；
+  `SELF=1` 再 `import` lean0 自己的 IR `.olean` 並呼叫它的函式，也把 lean0 自己的型別與真 Lean 編出的比對。
+  `tests/ffi/*.lean`（v3.5）兩個腳本都會跑：ir_test 用 cargo 建 ruolean 的 `leanffi`，import_test 用 `--ffi-glue` 與 `--load-dynlib`。

@@ -25,6 +25,8 @@ fi
 
 echo "[0] 解释执行 lean0 编译 lean0 自身（种子）-> build/stage1.c"
 $LEAN --run lean0.lean lean0.lean > build/stage1.c 2> build/stage1.err || { cat build/stage1.err; exit 1; }
+# 真 Lean 的警告（例如未使用的變數）會印到 stdout，混進種子的 C 輸出；lean0.lean 必須沒有任何警告
+if grep -q '^lean0.lean:[0-9]*:[0-9]*: warning' build/stage1.c; then grep '^lean0.lean:[0-9]*:[0-9]*: warning' build/stage1.c | head -5; echo "lean0.lean 有 Lean 警告，請先消除"; exit 1; fi
 # Lean 的 PANIC 不會中止程式，但代表種子跟 C runtime 的行為可能不同，視為失敗
 if grep -q PANIC build/stage1.err; then head -5 build/stage1.err; echo "種子編譯出現 PANIC"; exit 1; fi
 if command -v python3 > /dev/null; then

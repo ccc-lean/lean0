@@ -1,0 +1,190 @@
+1 + 2 : Nat
+1 : Int
+1 + 2 : Int
+2 + 3 : Int
+fun x => x + 1 : Int → Int
+fun x => x * 2 + 1 : Nat → Nat
+2 * 3 = 6 : Prop
+"a" ++ "b" : String
+[1, 2] ++ [3] : List Nat
+toString 5 : String
+toString 5 : String
+inferInstance : Add Nat
+inferInstance : Inhabited Nat
+default : Nat
+default : List Nat
+1 < 2 : Prop
+1 ≤ 2 : Prop
+3 ≥ 2 : Prop
+1 = 1 ∧ 2 = 2 : Prop
+1 = 1 ∨ ¬2 = 2 : Prop
+1 ≠ 2 : Prop
+1 == 2 : Bool
+1 != 2 : Bool
+true && false || true : Bool
+!true : Bool
+-1 : Int
+-1 : Int
+5 - 3 * 2 : Int
+10 / 3 % 2 : Nat
+2 ^ 10 : Nat
+2 ^ 3 : Int
+[1, 2, 3] : List Nat
+fun n => n + n = 2 * n : Nat → Prop
+fun a b => a < b → a ≤ b : Nat → Nat → Prop
+fun x => decide (x = 3) : Nat → Bool
+decide (1 = 2) : Bool
+(1, "a") : Nat × String
+1 + 2.0 : Float
+fun s => s.length + 1 : String → Nat
+fun xs => xs.length * 2 : List Nat → Nat
+List.map (fun x => x + 1) [1, 2] : List Nat
+List.map (fun x => x * 2 + 1) [1, 2] : List Nat
+List.foldl (fun x1 x2 => x1 + x2) 0 [1, 2, 3] : Nat
+(fun x => x + 1) 2 : Nat
+Nat.succ 1 + 1 : Nat
+0 : Fin 3
+3 + 4 : UInt8
+max 1 2 : Nat
+min 1 2 : Int
+compare 1 2 : Ordering
+hash 5 : UInt64
+(fun x => x + 1) 2 : Nat
+(fun x => x + 1) ∘ fun x => x * 2 : Nat → Nat
+(fun x => x + 1) ∘ fun x => x * 2 : Nat → Nat
+fun p q => p ∧ q ↔ q ∧ p : Prop → Prop → Prop
+∀ (n : Nat), n + 0 = n : Prop
+∀ (a b : Int), a + b = b + a : Prop
+fun a h => h : ∀ (a : Nat), a > 0 → a > 0
+Nat.add_comm 1 2 : 1 + 2 = 2 + 1
+Nat.lt_irrefl 0 : ¬0 < 0
+instAddNat : Add Nat
+1 + 2 : Nat
+[1, 2, 3] : List Int
+(fun x => x) 1 : Int
+some 1 : Option Nat
+none : Option Nat
+[some 1, none] : List (Option Nat)
+1 + 2 * 3 - 4 : Nat
+1 - (2 - 3) : Nat
+(1 + 2) * 3 : Nat
+fun n i => ↑n + i : Nat → Int → Int
+fun n i => i + ↑n : Nat → Int → Int
+fun n i => ↑n = i : Nat → Int → Prop
+fun n => ↑n : Nat → Int
+#[1, 2] : Array Nat
+#[1] : Array Int
+if 1 < 2 then "a" else "b" : String
+fun x => if x = 0 then 1 else x : Nat → Nat
+fun b => if b = true then 1 else 2 : Bool → Nat
+let x := 1;
+x + 1 : Nat
+(1, 2) : Nat × Nat
+(1, 2).fst : Nat
+(1, 2).fst : Nat
+have this := 1;
+this : Nat
+fun xs => List.foldl (fun x1 x2 => x1 + x2) 0 xs : List Nat → Nat
+fun o => o.getD 0 : Option Nat → Nat
+fun xs => xs.size : Array Nat → Nat
+fun xs i h => xs[i] : (xs : Array Nat) → (i : Nat) → i < xs.size → Nat
+fun xs => xs[0]! : List Nat → Nat
+fun xs => xs[0]? : List Nat → Option Nat
+fun s => toString "x" ++ toString s : String → String
+(fun x => x) 1 : Nat
+id 1 : Nat
+id 1 : Nat
+Nat.add 1 2 : Nat
+fun f => f ∘ f : (Nat → Nat) → Nat → Nat
+fun a b => a ≤ b ∨ b < a : Nat → Nat → Prop
+fun a => -a + 1 : Int → Int
+fun a => a.natAbs : Int → Nat
+fun n => n.succ.succ : Nat → Nat
+Nat.succ 3 : Nat
+'a' : Char
+"abc".length : Nat
+fun c => c.toNat : Char → Nat
+[1, 2, 3].length : Nat
+[1, 2, 3].reverse.head! : Nat
+fun p => p.snd : Nat × String → String
+(Nat.zero, true) : Nat × Bool
+fun x => x.isSome && true : Option Nat → Bool
+fun α [Inhabited α] => default : (α : Type) → [Inhabited α] → α
+fun α [ToString α] a => toString a ++ "!" : (α : Type) → [ToString α] → α → String
+[1, 2, 3].sum : Nat
+List.foldr (fun x1 x2 => x1 + x2) 0 [1, 2, 3] : Nat
+1 * -2 : Int
+2 ∣ 4 : Prop
+1 ∈ [1, 2] : Prop
+(fun x => x) <$> some 1 : Option Nat
+fun n => n - 1 < n : Nat → Prop
+10 <<< 2 : UInt64
+255 : Nat
+1e3 : Float
+1.5 * 2 : Float
+Float.sqrt 2.0 : Float
+2 ^ 3 : Int
+2 ^ 3 : Nat
+fun x => x ^ 2 : Int → Int
+fun n i => i * ↑n - 1 : Nat → Int → Int
+fun n => ↑n + 1 : Nat → Int
+fun x y => ↑x - ↑y : Nat → Nat → Int
+fun b p [Decidable p] => b && decide p : Bool → (p : Prop) → [Decidable p] → Bool
+fun p [Decidable p] => if p then 1 else 0 : (p : Prop) → [Decidable p] → Nat
+fun x => ↑x : Fin 5 → Nat
+fun x => ↑x + 1 : Fin 5 → Nat
+fun xs => List.map (fun x => x * 2) xs : List Nat → List Nat
+fun xs => List.filter (fun x => decide (x > 2)) xs : List Nat → List Nat
+fun xs => List.foldr (fun x1 x2 => x1 + x2) 0 xs : List Nat → Nat
+fun o => Option.map (fun x => x + 1) o : Option Nat → Option Nat
+fun o => o.bind fun x => some (x + 1) : Option Nat → Option Nat
+some 1 : Option Int
+List.map toString [1, 2, 3] : List String
+"a" ++ "b" : String
+"a".append "b" : String
+("a", 1).fst : String
+(1, "a", true) : Nat × String × Bool
+fun p => p.snd.fst : Nat × Nat × Nat → Nat
+fun f => f 1 : (Nat → Nat → Nat) → Nat → Nat
+fun s => s.length + 1 : String → Nat
+fun c => c.isDigit : Char → Bool
+fun n => n.toFloat : Nat → Float
+fun x => x * 2.5 : Float → Float
+2 + 1 : Float
+fun x => x.toUInt64 : Float → UInt64
+5 : UInt8
+fun a => a + 1 : UInt32 → UInt32
+fun a => a / 2 % 3 : Int → Int
+fun a => a.toNat : Int → Nat
+-3 : Int
+-3 : Int
+fun n => -↑n : Nat → Int
+fun xs => xs.push 1 : Array Nat → Array Nat
+#[] : Array Nat
+fun xs => Array.foldl (fun x1 x2 => x1 + x2) 0 xs : Array Nat → Nat
+fun xs => List.map Prod.fst xs : List (Nat × Nat) → List Nat
+let f := fun x => x + 1;
+f 2 : Nat
+have h := rfl;
+h : 1 = 1
+rfl : 1 + 1 = 1 + 1
+fun a b => a == b || decide (a < b) : Nat → Nat → Bool
+fun a b => decide (a = b) : Nat → Nat → Bool
+fun a b => a ≠ b : Nat → Nat → Prop
+fun a b => max a b + min a b : Nat → Nat → Nat
+fun xs => xs.length > 0 ∧ xs.head? = some 1 : List Nat → Prop
+∀ (n : Nat), n + 0 = n : Prop
+∃ n, n > 3 : Prop
+fun f x => (f x).getD 0 : (Nat → Option Nat) → Nat → Nat
+fun x => (x, x) : Nat → Nat × Nat
+fun α x xs => x :: xs : (α : Type) → α → List α → List α
+fun α [BEq α] x y => x == y : (α : Type) → [BEq α] → α → α → Bool
+fun α [Add α] x y => x + y : (α : Type) → [Add α] → α → α → α
+fun α [Add α] [OfNat α 0] x => x + 0 : (α : Type) → [Add α] → [OfNat α 0] → α → α
+fun α [ToString α] xs => List.map toString xs : (α : Type) → [ToString α] → List α → List String
+fun n => n.repr : Nat → String
+fun n => toString n ++ "!" : Nat → String
+1 == 1 : Bool
+fun i n => i == ↑n : Int → Nat → Bool
+fun i n => i < ↑n : Int → Nat → Prop
+fun n i => ↑n ≤ i : Nat → Int → Prop

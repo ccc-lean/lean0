@@ -99,6 +99,100 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.10 变更（Elab III：声明）
+
+- `LEAN0_OPTS=--check=LIB` 现在也处理声明：`def`／`theorem`／`abbrev`／`example`（含 universe 参数与 `Sort u`／`Type _` 等 level 语法）、
+  `namespace`／`section`／`end`／`open`／`universe`／`variable`。加上 `--elab-olean=M` 把 elaborate 出来的常数写成 `M.olean`，
+  `leanchecker` 接受，而且与真 Lean 编同一个文件的常数逐项相同。
+- `match`（多个判别式）与等式风格的 `def f : T | pats => rhs` 编译成与真 Lean 相同的 matcher `f.match_N`：建构子用 `casesOn`，
+  自然数值用 `dite`，`n+1` 是 `Nat.succ n`，多型函数、定理（`f.match_N_1`）与相同 matcher 的重用都照 Lean。
+- elaborator 补上递归子的 iota 化简（`theorem (n : Nat) : n + 0 = n := rfl` 可以证）与型别推导时的 β 化简。
+- 测试：`tests/decl/`（basic、scope、match）与 `tools/decl_test.sh`（`#check` 与真 Lean 逐字相同、olean 过 `leanchecker`、
+  `olean_cmp --all` 比对每个常数）。
+
+## v3.9 变更（Elab II：型别类别）
+
+- `#check` 现在做型别类别合成：从 `Init` 读 instance、预设 instance 与 `@[reducible]`，依优先序回溯搜寻（outParam、区域 instance、
+  卡住的问题之后再试），最后套用预设 instance。数字字面值是 `OfNat ?α n`（预设 `Nat`），小数与 `1e3` 是 `OfScientific`（预设 `Float`）。
+- 运算子照 Lean 的 `binop%`／`binrel%`／`unop%`：`n + i`（`n : Nat`、`i : Int`）印成 `↑n + i`；coercion 用 `CoeT` 合成后展开，
+  型别还不知道时延后（`xs.filter (fun x => x > 2)` 印成 `List.filter (fun x => decide (x > 2)) xs`）。
+- 新语法：`if`／`if h :`、`let`／`have`／`show … from`、`⟨…⟩`、`#[…]`、`xs[i]`／`xs[i]!`／`xs[i]?`、`s!"…"`、`∃ x : T,`、`1e3`、
+  `<$>`、`>>=`、`<<<`、`&&&`… 与字元字面值；引数用完时填入 optParam 的预设值。
+- 测试：新增 `tests/check/elab.lean`（186 条，与真 Lean 逐字相同）。
+
+## v3.8 变更（印出）
+
+- `#check` 的印出改用 Lean 的 `Format` 排版（group／nest／fill，宽度 120），并读 `Init` 的 coercion、结构与 `match` 资讯：
+  `↑x`、`{ x := a, … }`、`⟨…⟩`、`match x with | … => …`。新增记法：位元运算、`&&`／`||`、`¬`／`!`／`-` 前缀、`<$>`、`!=`、`⊆`、
+  `>>=`…、`if then else`、`xs[i]`、`∃`、`{ x // p }`、范围 `a...=b`、`#[…]`、`h ▸ m`、`have`／`let`；证明印成 `⋯`；
+  等于预设值的 optParam 省略；绑定子命名与 Lean 相同（`a✝`、`[T]`）。
+- 测试：`Init` 抽样 1810 条中 1738 条（96%）与真 Lean 逐字相同（门槛）；新增 `tests/check/notation.lean`（96 条逐字相同）。
+- 修正：字面值样式群组缺少 `_` 后备列，`(0, true) | _` 会吻合 `(0, false)`。新测试 `tests/io_lit_tuple_pat.lean`。
+
+## v3.7 变更（Elab I：`#check`）
+
+- `LEAN0_OPTS=--check=LIB lean0 X.lean`：读真 Lean 4.36 的 `Init`（`LIB` 是 `lib/lean`），对 `X.lean` 里每一行 `#check …`
+  做依值型别的 elaboration 并照 Lean 的预设选项印出，例如 `#check List.map` 印出
+  `List.map.{u, v} {α : Type u} {β : Type v} (f : α → β) (l : List α) : List β`，`#check fun (n : Nat) => n.succ` 印出
+  `fun n => n.succ : Nat → Nat`。
+- 内容：`Init` 的 kernel `Expr`／`Level`、universe 与 level metavariable、δ／β／ζ 化简、一阶 unification、型别推导、
+  隐式参数插入、`fun`／`∀`／依值箭头、list 与 tuple 字面值、栏位记号 `e.f`；delaborator 有中缀记法、`@`、栏位记号、
+  binder 分组、签名模式与 120 字换行。数字目前只有 `Nat`（其他型别要型别类别，v3.9）。
+- 测试：`tools/check_test.sh`（有 `Init.olean` 才跑）：`tests/check/basic.lean` 的 114 条与真 Lean 逐字相同；
+  `Init` 抽样 1810 条中 889 条相同，作为不可退步的门槛（v3.8 的目标是 95%）。
+- 修正：样式中的 `true`／`false` 以前被当成变数（`| X.a n false => …` 会吻合任何 Bool），现在是建构子；
+  `!f x` 与 Lean 一样是 `!(f x)`。新测试 `tests/io_bool_pat.lean`。
+
+## v3.6 变更（读真 Init）
+
+- 新的 `.olean` 读取器：读真 Lean 4.36 的 compacted region（`Name`、`Array`、`String`、建构子栏位），
+  算出 `Init` 的 import 闭包，读 kernel 常数与 `.ir` 的 IR 宣告。`LEAN0_OPTS=--olean-info=FILE` 印出摘要，
+  `--init-sigs=LIB` 列出 38568 个 IR 签名。
+- `LEAN0_OPTS="--olean-ir=M --init=LIB"`：型别与真 `Init` 相同的 79 个 prelude 函数（`List.map`、`List.length`、
+  `String.append`、`Array.push`…）改呼叫 `Init` 的 IR，在 ruolean 上执行；`--init-repl=LIB` 列出这些函数，
+  `--init-diff=LIB:名称` 印出两边的型别。92 个黄金测试输出不变；这样编的 lean0 在 ruolean 上读真 `Init` 自我编译，
+  C 与 IR `.olean` 都与原生逐位元相同。
+- 汇出函数带 universe 参数：自动系结的型别变数照真 Lean 取 `u_1`…（`Type u_1` 或 `Sort u_1`），明写 `{α : Type}` 的是 `Type`；
+  `tools/olean_cmp.lean` 也比对汇出函数的型别（`io_univ`、`io_polyexp`、`io_export` 与真 Lean 相同）。
+- 修正：list 样式在不同分支重用变数名称时代换错误；`!` 的运算元优先序与 Lean 相同。
+- 新测试：`tests/io_univ.lean`＋`tests/import/io_univ.use.lean`、`tests/io_match_names.lean`、`tests/io_bang_prec.lean`；
+  `tools/ir_test.sh` 加上 `--init` 的黄金测试与自我编译。
+
+## v3.5 变更（IR 完整性）
+
+- 多型函数汇出：型别变数变成隐式参数 `{α : Type}`，IR 别名宣告前面多出 `◾` 参数（与真 Lean 的呼叫惯例相同）；
+  函数型别的参数（`f : α → β`）也汇出。真 Lean `import` 后可以 `#eval myMap (fun x => x * 10) [1, 2, 3]`，
+  `α := Float`、`UInt64` 也正确。有型别类别参数的不汇出。
+- mutual 区块也写出 `below`／`brecOn.go`／`brecOn`（`motive_1`…、`F_1`…），真 Lean 可以对 lean0 的 mutual 型别写结构递回；
+  `io_inductive` 的 81 个常数与真 Lean 编出的逐项相同。
+- inductive 建构子的栏位名称写进 kernel 常数（没有名称的取 `a`、`a_1`…，与真 Lean 相同）。
+- `@[extern "c"]` FFI 的 IR 版：写成 `Decl.extern`。同一份 C 档以 `-DLEAN0_FFI_LEAN_H` 编译即改用 lean.h 的 ABI；
+  ruolean 用 `--native` 载入，真 Lean 用新的 `LEAN0_OPTS=--ffi-glue` 产生转接函数后 `--load-dynlib`。
+- 新测试：`tests/io_polyexp.lean`＋`tests/import/io_polyexp.use.lean`、`tests/io_utf8.lean`（C、IR、真 Lean 三种后端一致）、
+  `tests/ffi/ffi_ir.lean`（ruolean 与真 Lean 都执行）。
+
+## v3.4 变更（kernel 常数 II：使用者型别）
+
+- 使用者的 `inductive`／`structure` 也写成 kernel 常数（`inductInfo`、`ctorInfo`、`recInfo`、`casesOn`、`below`／`brecOn`、
+  投影函数、`_flat_ctor`），并写出编译器快取（mono／impure 型别、建构子 layout、`structureExt`）。
+  真 Lean `import` 后可以对这些型别 `match`、写结构递回、用 `{ x := … }`／`p.x`／`with`，`#eval` 也能编译。
+- 参数或回传是使用者型别的函数，只要 lean0 与真 Lean 的值表示法相同（没有 `Bool`／`Char` 纯量栏位、不是 trivial 结构；
+  列举可以）也汇出：lean0 自己汇出的函数从 151 个增加到 691 个，真 Lean 可以直接 `#eval compile "…" "" ""`。
+- 新工具 `tools/olean_cmp.lean`：把 lean0 写出的常数与快取和真 Lean 编同一个档案的结果逐项比对；
+  `tests/io_inductive.lean` 与 lean0 自己（625 个常数、930 个快取项目）全部相同。纳入 `tools/import_test.sh`。
+- 新测试：`tests/io_inductive.lean`、`tests/import/io_inductive.use.lean`（`match`、结构递回、结构实例、汇出函数）。
+
+## v3.3 变更（kernel 常数：真 Lean 可以 import）
+
+- IR `.olean` 现在带 kernel 常数：真 Lean `import X` 之后可以 `#check main`、`#eval main`；
+  一阶纯函数（`Nat`、`String`、`Bool`、`Char` 及其 `List`／`Option`／`Array`）也以原名汇出，能直接 `#eval square 12`。
+- kernel `Expr` 的 `data` 栏位依 Lean 4.36 的公式计算；常数写成 `opaque`，再写出 LCNF 的 impure 签名
+  与 `extraConstNames`，让真 Lean 的 `#eval` 编译与 IR 直译器都找得到宣告。
+- 86 个黄金测试在真 Lean `import` 后 `#eval main` 输出全部正确，`leanchecker` 全部通过；
+  真 Lean `import Lean0` 后可以直接呼叫 lean0 自己的函数。
+- 修正（v3.2 引入）：闭包漏掉捕捉 `p.name` 这类点号名称开头的变数。
+- 新测试：`tools/import_test.sh`（纳入 `tools/ci.sh`）、`tests/io_export.lean` 与 `tests/import/io_export.use.lean`、`tests/io_clo_field.lean`。
+
 ## v3.2 变更（IR 品质：真正的引用计数）
 
 - IR 后端的 RC 改成仿 Lean `ExplicitRC` 的活跃度分析：变数最后一次使用后才 `dec`，还会用到时才在消耗前 `inc`；

@@ -1,0 +1,115 @@
+@List.map : {α : Type u_1} → {β : Type u_2} → (α → β) → List α → List β
+@id : {α : Sort u_1} → α → α
+Nat.add : Nat → Nat → Nat
+Nat.add : Nat → Nat → Nat
+fun x => x : Nat → Nat
+fun α x => x : (α : Type) → α → α
+List.cons : Nat → List Nat → List Nat
+List.nil.{u} {α : Type u} : List α
+[] : List Nat
+@Eq.refl : ∀ {α : Sort u_1} (a : α), a = a
+Nat.zero.succ : Nat
+List.length.{u_1} {α : Type u_1} : List α → Nat
+(Nat → Nat) → Prop : Type
+Type : Type 1
+Type 1 : Type 2
+∀ (n : Nat), n = n : Prop
+@Prod.mk : {α : Type u_1} → {β : Type u_2} → α → β → α × β
+List.map Nat.succ : List Nat → List Nat
+@Nat.rec : {motive : Nat → Sort u_1} → motive Nat.zero → ((n : Nat) → motive n → motive n.succ) → (t : Nat) → motive t
+Nat → Nat → Nat : Type
+∀ (a b : Nat), a = b : Prop
+∀ (a : Nat), a = a → True : Prop
+∀ {α : Type} (a : α), a = a : Prop
+(α : Type) → α → α → α : Type 1
+Prod.mk.{u, v} {α : Type u} {β : Type v} (fst : α) (snd : β) : α × β
+Eq.refl.{u_1} {α : Sort u_1} (a : α) : a = a
+@Prod.mk Nat : {β : Type u_1} → Nat → β → Nat × β
+Nat.lt_irrefl (n : Nat) : ¬n < n
+[1] : List Nat
+[1, 2] : List Nat
+[1].length : Nat
+Nat.succ 1 : Nat
+Nat.zero.succ.succ : Nat
+fun x => x : Nat → Nat
+List.map Nat.succ : List Nat → List Nat
+Type 1 → Type : Type 2
+Prop : Type
+Option.some.{u} {α : Type u} (val : α) : Option α
+some 3 : Option Nat
+id.{u} {α : Sort u} (a : α) : α
+Eq : Nat → Nat → Prop
+Eq.{u_1} {α : Sort u_1} : α → α → Prop
+List.{u} (α : Type u) : Type u
+List.append.{u_1} {α : Type u_1} (xs ys : List α) : List α
+Nat × Nat : Type
+(1, 2) : Nat × Nat
+"abc" : String
+"abc".length : Nat
+[1].length : Nat
+"abc".length : Nat
+[1, 2, 3] : List Nat
+[] : List Nat
+(1, 2, 3) : Nat × Nat × Nat
+fun n => n.succ : Nat → Nat
+fun xs => xs.length : List Nat → Nat
+fun xs => List.map Nat.succ xs : List Nat → List Nat
+(Nat.zero.succ, "a") : Nat × String
+Nat.add_comm (n m : Nat) : n + m = m + n
+Nat.add_comm : ∀ (n m : Nat), n + m = m + n
+List.map.{u_1, u_2} {α : Type u_1} {β : Type u_2} (f : α → β) (l : List α) : List β
+Nat.le_refl (n : Nat) : n ≤ n
+Option.map.{u_1, u_2} {α : Type u_1} {β : Type u_2} (f : α → β) : Option α → Option β
+fun α x => x : (α : Type) → α → α
+Nat.succ_le_succ {n m : Nat} : n ≤ m → n.succ ≤ m.succ
+Nat.add : Nat → Nat → Nat
+Nat.add_zero (n : Nat) : n + 0 = n
+Nat.zero_add (n : Nat) : 0 + n = n
+Nat.succ_ne_zero (n : Nat) : n.succ ≠ 0
+List.length_cons.{u} {α : Type u} {a : α} {as : List α} : (a :: as).length = as.length + 1
+List.reverse.{u} {α : Type u} (as : List α) : List α
+List.foldl.{u, v} {α : Type u} {β : Type v} (f : α → β → α) (init : α) : List β → α
+Option.getD.{u_1} {α : Type u_1} (opt : Option α) (dflt : α) : α
+Function.comp.{u, v, w} {α : Sort u} {β : Sort v} {δ : Sort w} (f : β → δ) (g : α → β) : α → δ
+absurd.{v} {a : Prop} {b : Sort v} (h₁ : a) (h₂ : ¬a) : b
+Eq.symm.{u} {α : Sort u} {a b : α} (h : a = b) : b = a
+Eq.trans.{u} {α : Sort u} {a b c : α} (h₁ : a = b) (h₂ : b = c) : a = c
+congrArg.{u, v} {α : Sort u} {β : Sort v} {a₁ a₂ : α} (f : α → β) (h : a₁ = a₂) : f a₁ = f a₂
+And.intro {a b : Prop} (left : a) (right : b) : a ∧ b
+Or.inl {a b : Prop} (h : a) : a ∨ b
+Iff.intro {a b : Prop} (mp : a → b) (mpr : b → a) : a ↔ b
+Exists.intro.{u} {α : Sort u} {p : α → Prop} (w : α) (h : p w) : Exists p
+Nat.lt_trans {n m k : Nat} (h₁ : n < m) : m < k → n < k
+Bool.true : Bool
+Bool.true : Bool
+List.append_nil.{u} {α : Type u} (as : List α) : as ++ [] = as
+Nat.rec.{u} {motive : Nat → Sort u} (zero : motive Nat.zero) (succ : (n : Nat) → motive n → motive n.succ) (t : Nat) :
+  motive t
+Prod.fst.{u, v} {α : Type u} {β : Type v} (self : α × β) : α
+Subtype.val.{u} {α : Sort u} {p : α → Prop} (self : Subtype p) : α
+Decidable (p : Prop) : Type
+ite.{u} {α : Sort u} (c : Prop) [h : Decidable c] (t e : α) : α
+dite.{u} {α : Sort u} (c : Prop) [h : Decidable c] (t : c → α) (e : ¬c → α) : α
+HAdd.hAdd.{u, v, w} {α : Type u} {β : Type v} {γ : outParam (Type w)} [self : HAdd α β γ] : α → β → γ
+Nat.le (n : Nat) : Nat → Prop
+Nat.pred_le (n : Nat) : n.pred ≤ n
+List.mem_cons.{u_1} {α✝ : Type u_1} {b : α✝} {l : List α✝} {a : α✝} : a ∈ b :: l ↔ a = b ∨ a ∈ l
+Array.push.{u} {α : Type u} (a : Array α) (v : α) : Array α
+String.append (s : String) (t : String) : String
+Char.toNat (c : Char) : Nat
+Fin.val {n : Nat} (self : Fin n) : Nat
+Sigma.mk.{u, v} {α : Type u} {β : α → Type v} (fst : α) (snd : β fst) : Sigma β
+PSigma.{u, v} {α : Sort u} (β : α → Sort v) : Sort (max (max 1 u) v)
+Quot.mk.{u} {α : Sort u} (r : α → α → Prop) (a : α) : Quot r
+propext {a b : Prop} : (a ↔ b) → a = b
+funext.{u, v} {α : Sort u} {β : α → Sort v} {f g : (x : α) → β x} (h : ∀ (x : α), f x = g x) : f = g
+Classical.em (p : Prop) : p ∨ ¬p
+Nat.mul_comm (n m : Nat) : n * m = m * n
+List.nil.{u} {α : Type u} : List α
+@List.nil : {α : Type u_1} → List α
+[] : List Nat
+[] : List Nat
+Eq.mp.{u} {α β : Sort u} (h : α = β) (a : α) : β
+cast.{u} {α β : Sort u} (h : α = β) (a : α) : β
+HEq.{u} {α : Sort u} : α → {β : Sort u} → β → Prop
+Nat.below.{u} {motive : Nat → Sort u} (t : Nat) : Sort (max 1 u)

@@ -63,3 +63,9 @@ jobs:
         run: |
           ./bootstrap.sh
           LEAN_LIB="$(lean --print-libdir)" SELF=1 bash tools/ir_test.sh
+      # v3.7：#check 的輸出與真 Lean 比對
+      - name: '#check 比對'
+        run: LEAN_LIB="$(lean --print-libdir)" bash tools/check_test.sh
+      # v3.3：真 Lean import lean0 產出的 .olean（含 lean0 自己），#eval 並以 leanchecker 重新檢查
+      - name: 真 Lean 匯入測試
+        run: SELF=1 bash tools/import_test.sh

@@ -1,0 +1,15 @@
+@uLen.{u_1} : {α : Type u_1} → List.{u_1} α → Nat
+@uId.{u_1} : {α : Sort u_1} → α → α
+@uApply.{u_1, u_2} : {α : Sort u_1} → {β : Sort u_2} → (α → β) → α → β
+@uMap.{u_1, u_2} : {α : Type u_1} → {β : Type u_2} → List.{u_1} α → (α → β) → List.{u_2} β
+@uOr.{u_1, u_2} : {α : Type u_1} → {β : Sort u_2} → Option.{u_1} α → β → β
+@uFixed : {α : Type} → α → α
+@uHead.{u_1} : {α : Type u_1} → List.{u_1} α → Option.{u_1} α
+2
+3
+5
+4
+["a!", "bc!"]
+"y"
+some "p"
+none

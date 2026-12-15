@@ -1,0 +1,14 @@
+double (n : Nat) : Nat
+double 3 : Nat
+double_eq (n : Nat) : double n = n + n
+@compose : {α β γ : Type} → (β → γ) → (α → β) → α → γ
+compose double double : Nat → Nat
+five : MyNat
+five + 1 : MyNat
+@idf : {α : Sort u_1} → α → α
+addAll (xs : List Nat) : Nat
+two_le (n : Nat) : n ≤ double n + 2
+@sumSq : {α : Type} → [Add α] → [Mul α] → α → α → α
+sumSq 2 3 : Nat
+pairUp (x : Nat) : Nat × Nat
+(pairUp 3).fst : Nat

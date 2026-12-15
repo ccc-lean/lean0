@@ -1,0 +1,27 @@
+pred : Nat → Nat
+both : Nat → Nat → Nat
+lst : List Nat → Nat
+len.{u} {α : Type u} (xs : List α) : Nat
+zz (n : Nat) : n + 0 = n
+fstOr (p : Option (Nat × Nat)) (d : Nat) : Nat
+two : Nat → Nat
+bnot : Bool → Bool
+pred.match_1.{u_1} (motive : Nat → Sort u_1) (x✝ : Nat) (h_1 : Unit → motive 0) (h_2 : (n : Nat) → motive n.succ) :
+  motive x✝
+both.match_1.{u_1} (motive : Nat → Nat → Sort u_1) (x✝ x✝¹ : Nat) (h_1 : (m : Nat) → motive 0 m)
+  (h_2 : (n : Nat) → motive n.succ 0) (h_3 : (n m : Nat) → motive n.succ m.succ) : motive x✝ x✝¹
+len.match_1.{u_1, u_2} {α : Type u_1} (motive : List α → Sort u_2) (xs✝ : List α) (h_1 : Unit → motive [])
+  (h_2 : (head : α) → (tail : List α) → motive (head :: tail)) : motive xs✝
+zz.match_1_1 (motive : Nat → Prop) (n✝ : Nat) (h_1 : ∀ (_ : Unit), motive 0) (h_2 : ∀ (n : Nat), motive n.succ) :
+  motive n✝
+fstOr.match_1.{u_1} (motive : Option (Nat × Nat) → Nat → Sort u_1) (p✝ : Option (Nat × Nat)) (d✝ : Nat)
+  (h_1 : (a snd x : Nat) → motive (some (a, snd)) x) (h_2 : (e : Nat) → motive none e) : motive p✝ d✝
+two.match_1.{u_1} (motive : Nat → Sort u_1) (x✝ : Nat) (h_1 : Unit → motive 0) (h_2 : Unit → motive 1)
+  (h_3 : (x : Nat) → motive x) : motive x✝
+bnot.match_1.{u_1} (motive : Bool → Sort u_1) (x✝ : Bool) (h_1 : Unit → motive true) (h_2 : Unit → motive false) :
+  motive x✝
+pred 5 : Nat
+fun n =>
+  match n with
+  | 0 => 1
+  | k.succ => k : Nat → Nat
