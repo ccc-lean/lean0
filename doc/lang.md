@@ -325,6 +325,14 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
     `_<模組>` 後綴，重名加 `_1`…），型別裡的 `OfNat T 0` 改用原始字面值。
   - 還不支援：reflexive inductive（建構子有回傳本型別的函式欄位，如 `| n : (Nat → W) → W`）、`deriving`、`extends`、結構遞迴、`do`。
     用 lean0 elaborate 的 `def` 在真 Lean 裡不能 `#eval`（沒有寫 LCNF／IR），要執行用 C 或 IR 後端。
+- v3.12：
+  - 結構遞迴：遞迴呼叫照 Lean 的 `Structural` 編成 `brecOn`（`f._f`、`_unsafe_rec`、`_sunfold`、`recExt`、`eqnInfoExt`）。
+    還不支援：`termination_by`／`decreasing_by`（well-founded 遞迴）、`mutual` 的結構遞迴。
+  - `do`：`←`、`let mut`、`x := e`、`if`／`unless`、`for x in xs`、`return`、`break`、`continue`、`(← e)`。
+  - `match` 的 sparse casesOn（`X._sparseCasesOn_N`）。
+  - `deriving BEq, Hashable, Repr, Inhabited` 與 `deriving instance C, D for T`；還不支援 `DecidableEq`、`Ord`（要 tactic）。
+  - 結構欄位預設值（`S.f._default`）與結構實例 `{ x := e, y := e' }`、`{ s with x := e }`、`{ … : T }`、`{ x, y := e }`；
+    還不支援 `extends` 與巢狀欄位 `{ a.b := e }`。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean

@@ -11805,6 +11805,8 @@ def qCKind (c : QC) : Nat :=
   | [] => ofTag c.qfs c.qa
 
 -- namespace 裡的 inductive：原始碼的名稱補上 namespace 前綴（宣告的名稱，以及 namespace 裡已有的型別）
+def qCharsS (cs : List Char) : String := cs.foldl (fun a c => a.push c) ""
+
 def qNsIdS (c : Char) : Bool :=
   c.isAlpha || c == '_' || (c.toNat >= 0x391 && c.toNat <= 0x3C9 && c.toNat != 0x3BB)
 
@@ -11823,10 +11825,10 @@ partial def qNsRw (env : QEnv) (dn : String) (cs : List Char) (prev : Char) (acc
   | [] => String.join acc.reverse
   | c :: r =>
     if qNsIdS c then
-      (let w := String.mk (cs.takeWhile qNsIdC);
+      (let w := qCharsS (cs.takeWhile qNsIdC);
        let rest := cs.dropWhile qNsIdC;
        qNsRw env dn rest 'x' ((if prev == '.' then w else qNsQual env dn w) :: acc))
-    else qNsRw env dn r c (String.mk [c] :: acc)
+    else qNsRw env dn r c (String.singleton c :: acc)
 
 def qNsWrap (env : QEnv) (dn : String) (c : String) : String :=
   if strEq env.cns "" then c else qNsRw env dn c.toList ' ' []
@@ -13447,7 +13449,7 @@ partial def qInterp (r : String) : QX :=
   | x :: rest => rest.foldl (fun acc y => QX.bop 0 "HAppend.hAppend" acc y) x
 
 -- 結構實例 { s with f := e, … : T }：‹sinst›旗標:f1,f2 套用在 [s] e1 e2 … [T]（旗標 w 有來源、t 有型別）
-def qpSIMk (ns : List String) (vs : List QX) (src : List QX) (fl : String) (ty : List QX) (r : TL) : QP :=
+partial def qpSIMk (ns : List String) (vs : List QX) (src : List QX) (fl : String) (ty : List QX) (r : TL) : QP :=
   QP.mk ((src ++ vs.reverse ++ ty).foldl (fun acc a => QX.app acc a)
     (QX.id ("‹sinst›" ++ (if src.isEmpty then "" else "w") ++ fl ++ ":" ++ String.intercalate "," ns.reverse) false)) r
 
@@ -13530,46 +13532,6 @@ partial def qpAtom0 (ts : TL) : QP :=
     else QP.mk (QX.err ("無法剖析 " ++ s)) (restOf ts)
   | Tok.eof => QP.mk (QX.err "意外的結尾") ts
 end
-
--- 結構實例的欄位結果
-structure QSIF where
-  sfv : List (String × QE)
-  sfs : QS
-  sfe : String
-  deriving Inhabited
-
-def qxsOfApp (h : QX) (xs : List QX) : QX := xs.foldl (fun acc a => QX.app acc a) h
-
-partial def qSILook (xs : List (String × QX)) (n : String) : Option QX :=
-  match xs with
-  | [] => none
-  | (k, v) :: r => if strEq k n then some v else qSILook r n
-
-partial def qSILookE (xs : List (String × QE)) (n : String) : QE :=
-  match xs with
-  | [] => QE.sort QL.zero
-  | (k, v) :: r => if strEq k n then v else qSILookE r n
-
-partial def qSIInstPs (t : QE) (ps : List QE) : QE :=
-  match ps with
-  | [] => t
-  | p :: r => (match t with
-    | QE.pi _ _ _ b => qSIInstPs (qeInst b 0 p) r
-    | _ => t)
-
--- 預設值：fun {參數} (用到的欄位) => id T e，代入參數與欄位值，去掉 id
-partial def qSIDflt (v : QE) (ps : List QE) (done : List (String × QE)) : QE :=
-  match v with
-  | QE.lam n _ _ b =>
-    (match ps with
-     | p :: r => qSIDflt (qeInst b 0 p) r done
-     | [] => qSIDflt (qeInst b 0 (qSILookE done (qBaseName n))) [] done)
-  | _ =>
-    (match qeHead v with
-     | QE.cn h _ => if strEq h "id" then (match qeArgs v with
-       | [_, x] => x
-       | _ => v) else v
-     | _ => v)
 
 -- ---- elaborator ----
 structure QER where
@@ -14323,6 +14285,46 @@ def qBaseName (n : String) : String :=
    match a.splitOn "✝" with
    | x :: _ => if strEq x "" then "x" else x
    | [] => a)
+
+-- 結構實例的欄位結果
+structure QSIF where
+  sfv : List (String × QE)
+  sfs : QS
+  sfe : String
+  deriving Inhabited
+
+def qxsOfApp (h : QX) (xs : List QX) : QX := xs.foldl (fun acc a => QX.app acc a) h
+
+partial def qSILook (xs : List (String × QX)) (n : String) : Option QX :=
+  match xs with
+  | [] => none
+  | (k, v) :: r => if strEq k n then some v else qSILook r n
+
+partial def qSILookE (xs : List (String × QE)) (n : String) : QE :=
+  match xs with
+  | [] => QE.sort QL.zero
+  | (k, v) :: r => if strEq k n then v else qSILookE r n
+
+partial def qSIInstPs (t : QE) (ps : List QE) : QE :=
+  match ps with
+  | [] => t
+  | p :: r => (match t with
+    | QE.pi _ _ _ b => qSIInstPs (qeInst b 0 p) r
+    | _ => t)
+
+-- 預設值：fun {參數} (用到的欄位) => id T e，代入參數與欄位值，去掉 id
+partial def qSIDflt (v : QE) (ps : List QE) (done : List (String × QE)) : QE :=
+  match v with
+  | QE.lam n _ _ b =>
+    (match ps with
+     | p :: r => qSIDflt (qeInst b 0 p) r done
+     | [] => qSIDflt (qeInst b 0 (qSILookE done (qBaseName n))) [] done)
+  | _ =>
+    (match qeHead v with
+     | QE.cn h _ => if strEq h "id" then (match qeArgs v with
+       | [_, x] => x
+       | _ => v) else v
+     | _ => v)
 
 partial def qLamFv (ds : List QD) (b : QE) : QE :=
   match ds with
@@ -15599,25 +15601,25 @@ partial def qElabSInst2 (s : QS) (ns : List String) (vals : List QX) (tyX : List
            | _ => qSIBad s0 ("不是結構：" ++ ind)))
       | _ => qSIBad s0 "結構實例需要已知的結構型別"))
 
-partial def qSIFlds (s : QS) (ind : String) (ls : QLs) (ps : List QE) (given : List (String × QX)) (src : List QE) (kt : QE) (done : List (String × QE)) : QSIF :=
+partial def qSIFlds (s : QS) (ind : String) (ls : QLs) (ps : List QE) (gv : List (String × QX)) (src : List QE) (kt : QE) (done : List (String × QE)) : QSIF :=
   match kt with
   | QE.pi n _ d b =>
     (let f := qBaseName n;
-     match qSILook given f with
+     match qSILook gv f with
      | some x =>
        (let ar := qElab s x (some (qeIM s d));
         let v := qeIM ar.es ar.ee;
-        qSIFlds ar.es ind ls ps given src (qeInst b 0 v) ((f, v) :: done))
+        qSIFlds ar.es ind ls ps gv src (qeInst b 0 v) ((f, v) :: done))
      | none =>
        (match src with
         | [se] =>
           (let v := qeMkApp (QE.cn (ind ++ "." ++ f) ls) (ps ++ [se]);
-           qSIFlds s ind ls ps given src (qeInst b 0 v) ((f, v) :: done))
+           qSIFlds s ind ls ps gv src (qeInst b 0 v) ((f, v) :: done))
         | _ =>
           (match qFindLoc s.env.locs (ind ++ "." ++ f ++ "._default") with
            | dd :: _ =>
              (let v := qSIDflt (qeInstL dd.ldv dd.ldps (qlsL ls)) ps done;
-              qSIFlds s ind ls ps given src (qeInst b 0 v) ((f, v) :: done))
+              qSIFlds s ind ls ps gv src (qeInst b 0 v) ((f, v) :: done))
            | [] => QSIF.mk done s ("欄位 " ++ f ++ " 沒有給值"))))
   | _ => QSIF.mk done s ""
 
@@ -15979,12 +15981,29 @@ partial def qPPLvl (l : QL) (arg : Bool) : String :=
    | QL.imax x y => (let s := "imax " ++ qPPLvl x true ++ " " ++ qPPLvl y true; if k == 0 then qParen arg s else qParen arg (s ++ " + " ++ toString k))
    | _ => "?")
 
+-- Lean 的 Level.dec：max／imax 兩邊都能減一才行
+partial def qlDecP (l : QL) : Option QL :=
+  match l with
+  | QL.succ a => some a
+  | QL.max a b => (match qlDecP a with
+    | some x => (match qlDecP b with
+      | some y => some (QL.max x y)
+      | none => none)
+    | none => none)
+  | QL.imax a b => (match qlDecP a with
+    | some x => (match qlDecP b with
+      | some y => some (QL.max x y)
+      | none => none)
+    | none => none)
+  | _ => none
+
 def qPPSort (l : QL) (p : Nat) : String :=
   match l with
   | QL.zero => "Prop"
   | QL.succ QL.zero => "Type"
-  | QL.succ a => qParen (p > 1024) ("Type " ++ qPPLvl a true)
-  | _ => qParen (p > 1024) ("Sort " ++ qPPLvl l true)
+  | _ => (match qlDecP l with
+    | some a => qParen (p > 1024) ("Type " ++ qPPLvl a true)
+    | none => qParen (p > 1024) ("Sort " ++ qPPLvl l true))
 
 
 -- 記法：常數、引數個數、顯示的兩個引數位置、符號、優先序、左右的優先序
@@ -18699,7 +18718,7 @@ partial def qSdIdsGo (cs : List Char) (prev : Char) (acc : List String) : List S
   | [] => acc
   | c :: r =>
     if qNsIdS c then
-      (let w := String.mk (cs.takeWhile qNsIdC);
+      (let w := qCharsS (cs.takeWhile qNsIdC);
        let rest := cs.dropWhile qNsIdC;
        qSdIdsGo rest 'x' (if prev == '.' then acc else (match w.splitOn "." with
          | h :: _ => h :: acc
@@ -19224,7 +19243,7 @@ def usageMsg : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v3.11"
+    IO.println "lean0 v3.12"
     return 0
   if args.contains "--help" then
     IO.println usageMsg

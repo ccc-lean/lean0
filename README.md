@@ -99,6 +99,22 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.12 变更（Elab V：递归、`do`、`deriving`）
+
+- 结构递归：`def` 里对参数的递归调用照 Lean 的 `Structural` 编成 `brecOn`，产生 `f._f`、`f._unsafe_rec`、`f._sunfold` 与
+  `recExt`／`eqnInfoExt`，常数与真 Lean 相同（含巢状 `match`、多个参数、`List`／`Nat`／自订型别）。
+- `do` 记法照 Lean 新的 do elaborator：`←`、`let mut`／`x := e`、`if`／`unless`、`for x in xs`（`ForIn`）、`return`、`break`、`continue`、
+  `(← e)`，产生的 join point 与 `Bind.bind` 与真 Lean 相同。
+- `match` 只列部分建构子时照 Lean 用 `X._sparseCasesOn_N`（`Nat.hasNotBit` 的 catch-all），同档重用。
+- `deriving BEq, Hashable, Repr, Inhabited`（`inductive`／`structure` 的 `deriving` 子句与 `deriving instance C for T`），照 Lean 的
+  handler 产生命令再 elaborate；参数型别（`[BEq α]`）、namespace 里的型别与 `A.B` 名称都与真 Lean 相同。`DecidableEq`／`Ord` 需要
+  tactic，留到 v3.14。
+- 结构栏位预设值 `x : Nat := 5` 产生 `S.x._default`；结构实例 `{ x := e }`、`{ s with x := e }`（来源不是区域变数时照 Lean 先 `have`）、
+  `{ … : T }`、`{ x, y := e }`，缺的栏位用预设值展开。
+- 修正：`level` 照 Lean 化简与正规化、`let` → `have`、`@C _ …` pattern 的参数位置、namespace 里的 `inductive` 名称、
+  `I._sizeOf_inst` 当 instance 用、`noConfusionType` 的 universe 名称。
+- 测试：新增 `tests/decl/rec.lean`、`do.lean`、`sparse.lean`、`deriving.lean`、`struct.lean`。
+
 ## v3.11 变更（Elab IV：型别声明）
 
 - `--check=LIB` 现在也处理 `inductive`／`structure`／`class`／`instance`，`--elab-olean=M` 写出的常数与真 Lean 逐项相同，

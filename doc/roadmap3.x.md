@@ -43,7 +43,7 @@
 | v3.9 ✅ | Elab II | 型別類別合成（從 `Init` 讀 instance、預設 instance、reducible；深度優先回溯、outParam、外層 metavariable 唯讀、卡住重試）、`binop%`／`binrel%`／`unop%`、數字字面值（`OfNat`／`OfScientific`）、coercion（`CoeT` 合成＋`expandCoe`，型別未知時延後）、區域 instance、optParam、`if`／`let`／`have`／`show`／`⟨…⟩`／`#[…]`／`xs[i]`／`s!`／`∃` | 新增 186 條 `#check`（型別類別、運算子、coercion…）與真 Lean 逐字相同；前兩版的 210 條與 `Init` 抽樣 1738 條不退步 |
 | v3.10 ✅ | Elab III | 宣告的 elaborate：`def`／`theorem`／`abbrev`／`example`、universe 參數與 level 語法、`namespace`／`section`／`open`／`universe`／`variable`；`match` 與等式風格的 `def` 編譯成 matcher（`f.match_N`：`casesOn`、自然數值用 `dite`、多型、定理、重用）；遞迴子的 iota 化簡；結果寫成 kernel 常數（`--elab-olean`） | 三個使用者檔案（`tests/decl/`）由 lean0 elaborate 並產出 olean，`leanchecker` 接受，46 個常數的型別與值與真 Lean 編同一檔案的結果逐項相同 |
 | v3.11 ✅ | Elab IV：型別宣告 | `inductive`／`structure`／`class`／`instance` 的 elaborate：kernel 常數用 v3.4 的產生器，另照真 Lean 產生全部輔助常數（`recOn`、`ctorIdx`、`noConfusionType`／`noConfusion`、`ctorElim`、`C.elim`、`_sizeOf_1`／`_sizeOf_inst`／`sizeOf_spec`、`inj`／`injEq`、`brecOn.eq`）與環境擴充項目（reducible、protected、`noConfusionExt`、instance、simp、matcher、class、inline）；`.c` 前綴的建構子 | 含這些宣告的使用者檔案產出的 olean 被 `leanchecker` 接受，常數與擴充項目和真 Lean 逐項相同；真 Lean `import` 後 `simp`／`cases`／`induction`／`injection` 可用 |
-| v3.12 | Elab V：遞迴與 `do` | 結構遞迴（`brecOn`，含巢狀 match）、`termination_by` 前的簡單情形、`do` 記法（`←`、`let mut`、`for`、`if`、`return`、`unless`）、`deriving`（`Repr`、`BEq`、`DecidableEq`、`Inhabited`） | 使用者檔案的遞迴函式與 `do` 程式產出的 olean 與真 Lean 相同，`leanchecker` 接受 |
+| v3.12 ✓ | Elab V：遞迴與 `do` | 結構遞迴（`brecOn`，含巢狀 match）、`termination_by` 前的簡單情形、`do` 記法（`←`、`let mut`、`for`、`if`、`return`、`unless`）、`deriving`（`Repr`、`BEq`、`Hashable`、`Inhabited`；`DecidableEq`／`Ord` 移到 v3.14）、結構預設值與結構實例 | 使用者檔案的遞迴函式與 `do` 程式產出的 olean 與真 Lean 相同，`leanchecker` 接受 |
 | v3.13 | 巨集與語法擴充 | `syntax`／`macro_rules`／`notation`、可擴充 parser（Pratt＋token table） | `Init/Prelude.lean`、`Init/Core.lean` 剖析與展開結果與真 Lean 一致 |
 | v3.14 | Tactic I | `intro`/`exact`/`apply`/`rfl`/`rw`/`cases`/`induction`，證明由 kernel 驗證 | `Init` 中簡單引理（`Nat.add_comm` 量級）可證 |
 | v3.15 | Tactic II | `simp`（含 simp set、`@[simp]` 屬性）、`omega`、`decide` | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用） |
@@ -189,3 +189,17 @@
   `tools/olean_ents.lean` 比對擴充項目。修正：`p.1⟩` 的詞法、結構欄位型別裡的箭頭綁定子名稱。還不支援 reflexive inductive。
   計畫調整：原本也放在 v3.11 的結構遞迴與 `do` 獨立成 v3.12（並加上 `deriving`），原 v3.12–v3.15 順延為 v3.13–v3.16；
   v4.x 另寫成 [roadmap4.x.md](roadmap4.x.md)。
+- 2026-12-15（v3.12）：Elab V，遞迴與 `do`。結構遞迴照 `Lean.Elab.Structural`：找出遞減的參數，把遞迴呼叫換成 `below` 裡的投影，
+  產生 `f._f`（`brecOn` 的 F）、`f`、`f._unsafe_rec`（`implemented_by` 用）與 `f._sunfold`，寫出 `recExt` 與 `eqnInfoExt`；
+  autoImplicit、`def A.f` 的 namespace、matcher 的 level metavariable 也補上。level 照 Lean 的 `mkLevelMax'`／`normalize`／
+  `isLevelDefEq` 化簡，`let` 照 `letToHave` 變成 `have`，match 改成 row-major 編譯。`do` 照 Lean 新的 do elaborator 寫成 CPS：
+  join point（`__do_jp`）、`for`／`ForIn.forIn` 的 `ForInStep`、`mut` 變數的元組、`return`／`break`／`continue`、`(← e)` 提升；
+  `Bind.bind` 的 β 照 `mkBindUnlessPure` 取自接續本體的型別。`match` 只列部分建構子時照 `mkSparseCasesOn` 產生
+  `X._sparseCasesOn_N`（`Nat.hasNotBit` 的 catch-all），同檔重用。`deriving` 照 Lean 的 handler 產生命令文字再 elaborate：
+  `BEq`（列舉用 `ctorIdx`，其餘 `match` 與 `&&`）、`Hashable`（`mixHash`）、`Repr`（`Repr.addAppParen`／`Format.bracket`）、
+  `Inhabited`（依序試建構子，必要時加 `[Inhabited α]`），名稱照 `mkInstanceName`／`mkAuxFunName`。結構欄位預設值產生
+  `S.f._default`（參數隱式、只帶用到的欄位、值 `id T e`、abbrev 提示），結構實例 `{ x := e }`／`{ s with … }`／`{ … : T }` 照 Lean
+  展開預設值與投影（來源不是區域變數時先 `have __src`）。修正：`@C _ …` pattern 的參數位置不當 pattern 變數、namespace 裡的
+  `inductive` 名稱、`I._sizeOf_inst` 登記成 instance、`noConfusionType` 的 universe 名稱用短名稱的雜湊。新測試
+  `tests/decl/rec`、`do`、`sparse`、`deriving`（258 個常數、484 筆擴充項目）、`struct`，全部與真 Lean 相同。
+  計畫調整：`DecidableEq`／`Ord` 的 deriving 需要 tactic（`decide`、`cases`），移到 v3.14–v3.15 的 tactic 之後。
