@@ -59,6 +59,23 @@ for u in tests/import/*.use.lean; do
     echo "  import：$b 的匯出函式在真 Lean 中 #check／#eval 正確"
   else fail=$((fail+1)); echo "  import：$b 的匯出函式結果不同：$(echo "$out" | head -3 | cut -c1-150)"; fi
 done
+# v3.5 @[extern] FFI：lean0 --ffi-glue 產生真 Lean 直譯器要找的轉接函式（l_ 加上名稱編碼），
+# 與 C 實作（-DLEAN0_FFI_LEAN_H）編成 .so，用 lean --load-dynlib 執行 main
+LINC=$("$LEAN" --print-prefix 2>/dev/null)/include
+if [ -f "$LINC/lean/lean.h" ] && command -v "${CC:-cc}" > /dev/null; then
+  for f in tests/ffi/*.lean; do
+    [ -f "$f" ] || continue
+    b=$(basename "$f" .lean)
+    LEAN0_OPTS=--olean-ir=$b "$L0" "$f" > "$T/$b.olean" 2>/dev/null
+    LEAN0_OPTS=--ffi-glue "$L0" "$f" > "$T/glue_$b.c"
+    printf 'import %s\n#eval main\n' "$b" > "$T/U_$b.lean"
+    if ${CC:-cc} -shared -fPIC -DLEAN0_FFI_LEAN_H -I "$LINC" examples/ffi/c/ffi.c "$T/glue_$b.c" -o "$T/ffi_$b.so" 2> "$T/cc.txt"; then
+      out=$(cd "$T" && timeout 120 "$LEAN" --load-dynlib="$T/ffi_$b.so" "U_$b.lean" 2>&1)
+      if [ "$out" == "$(cat "tests/ffi/$b.out")" ]; then echo "  import：FFI $b 在真 Lean（--load-dynlib）上輸出正確"
+      else fail=$((fail+1)); echo "  import：FFI $b 輸出不同：$(echo "$out" | head -3 | cut -c1-150)"; fi
+    else fail=$((fail+1)); echo "  import：FFI $b 的 .so 編譯失敗：$(head -3 "$T/cc.txt")"; fi
+  done
+else echo "  import：沒有 lean.h 或 C 編譯器，跳過 FFI"; fi
 # v3.4 tests/import/*.cmp：同一個 tests/X.lean 由真 Lean 與 lean0 各編一次，lean0 寫出的常數與編譯器快取必須與真 Lean 的相同
 for c in tests/import/*.cmp; do
   [ -f "$c" ] || continue

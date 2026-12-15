@@ -209,7 +209,7 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   `ruolean inspect` 讀得懂。程式裡的定義：IR 見第 10 節（v3.1），常數（kernel `Expr`）在 v3.3。
 
 
-## 10. Lean IR 輸出（v3.1–v3.4）
+## 10. Lean IR 輸出（v3.1–v3.5）
 
 - `LEAN0_OPTS=--olean-ir=<模組名> lean0 X.lean > X.olean`，或 `lean0 X.lean -o X.olean` 搭配同一個 `LEAN0_OPTS`。
   產生的 `.olean` 在 `Lean.IR.declMapExt` 裡放 Lean 4.36 的 `IR.Decl`，可用
@@ -231,7 +231,7 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   - `main` 寫成 `opaque main : IO Unit`（或 `List String → IO UInt32`），`#eval main` 執行 lean0 產生的 IR。
   - 使用者寫的一階純函式（至少一個參數，參數與回傳型別都是 `Nat`、`String`、`Bool`、`Char`，或它們的
     `List`／`Option`／`Array`）寫成同名的 `opaque` 常數，參數名稱沿用原始碼；IR 端多一個同名別名宣告呼叫 `_lean0.<原名>`。
-    回傳 `IO`、多型或用到函式型別的宣告暫不匯出（v3.5）；用到使用者型別的見下面 v3.4。
+    回傳 `IO` 的宣告不匯出；多型與函式型別參數見下面 v3.5，用到使用者型別的見 v3.4。
   - `opaque` 的值是型別的一個居民（`0`、`""`、`false`、`[]`、`none`、`#[]`，`IO α` 用 `fun w => EST.Out.ok v w`），
     只給 kernel 檢查用；執行時用的是 IR。
   - kernel `Expr` 的 `data` 欄位（雜湊、深度、旗標、鬆綁 bvar 範圍）照 Lean 4.36 的計算公式產生，錯了真 Lean 的
@@ -243,8 +243,8 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   `match`、寫結構遞迴、用 `{ x := 1, s := "a" }`、`p.x`、`{ p with x := 2 }`，`#eval` 也能編譯用到它們的程式：
   - 依相依關係分成 mutual 區塊（互相可達的型別一組）；nested（欄位是 `List T` 之類含區塊型別的型別）、reflexive
     （函式型別的遞迴欄位）、用到不認識型別的整個區塊跳過。型別的 universe 固定是 `Type`，型別參數都是 `Type`。
-  - 每個型別寫出 `inductInfo`、各建構子的 `ctorInfo`、`T.rec`（`recInfo`，含規則）、`T.casesOn`；遞迴的單一型別另有
-    `T.below`、`T.brecOn.go`、`T.brecOn`；`structure` 另有投影函式 `S.f`（值是 `Expr.proj`）與 `S.mk._flat_ctor`。
+  - 每個型別寫出 `inductInfo`、各建構子的 `ctorInfo`、`T.rec`（`recInfo`，含規則）、`T.casesOn`；遞迴的區塊（v3.5 起含
+    mutual 區塊，motive 叫 `motive_1`…、函式叫 `F_1`…）另有 `T.below`、`T.brecOn.go`、`T.brecOn`；`structure` 另有投影函式 `S.f`（值是 `Expr.proj`）與 `S.mk._flat_ctor`。
     形狀照 Lean 的產生方式，`tools/olean_cmp.lean` 會與真 Lean 編同一個檔案的結果逐項比對。
   - 編譯器快取：真 Lean 對匯入的型別不重算，要由定義型別的模組寫好。`monoTypeExt`（型別 := `lcErased`，建構子 :=
     `∀ {a : lcErased}, 欄位的 mono 型別 → …`，型別參數變成 `lcAny`、`Char` 變 `UInt32`、`Unit` 變 `PUnit`、trivial 結構換成它的欄位）、
@@ -256,10 +256,26 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
     列舉型別（每個建構子都沒有欄位）在簽名裡寫成 `tobj`，真 Lean 呼叫端會 box 成 `box(cidx)`，與 lean0 相同。
     有 `Bool`、`Char`、`UInt*`、`Unit`、函式欄位或列舉欄位的型別，真 Lean 存成純量或拆掉外殼，所以不匯出。
     `opaque` 的值用第一個欄位都有預設值的建構子組出。
-- 限制：Lean 字串必須是合法 UTF-8，所以在非字元邊界切開的位元組字串操作結果會不同；`@[extern]`／`#ext:` FFI 尚不支援（v3.5）。
+- v3.5 補齊：
+  - 多型函式：型別變數（依第一次出現的順序）變成隱式參數 `{α : Type}`；IR 的別名宣告前面多出同樣個數的 `◾` 參數，
+    與真 Lean 的呼叫慣例相同。真 Lean 把任何 `α` 的值都 box 起來傳，lean0 不檢查型別變數的值，所以 `α := Float`、
+    `UInt64` 也正確。有型別類別參數（`[BEq α]`）的不匯出（lean0 用字典傳遞，與真 Lean 不同）。
+  - 函式型別的參數（`f : α → β`、`p : Nat → Bool`）：真 Lean 傳進來的閉包經 `lean_apply` 呼叫，引數與結果都是 box 過的，
+    與 lean0 的表示相同。回傳函式的宣告不匯出（真 Lean 會把它 eta 展開成更多參數）。
+  - `opaque` 的值：型別的預設值，沒有時用同型別的參數（`myId x := x`），再沒有用 `sorryAx`（只給 kernel 檢查）。
+  - inductive 建構子的欄位名稱：`| s (o : Od)` 寫成 `o`，簽名裡沒有名稱的箭頭參數與真 Lean 一樣取 `a`、`a_1`…，
+    所以 `#check @T.rec` 的顯示與真 Lean 相同。
+  - UTF-8：`String.length`、`take`／`drop`、`toList`、`map`、比較、`splitOn` 在 C、IR（ruolean）與真 Lean 匯入三種後端一致
+    （`tests/io_utf8.lean`）。Lean 字串必須是合法 UTF-8，lean0 的位元組原語只在字元邊界切開，所以結果相同。
+  - `@[extern "c"]` FFI：寫成 IR 的 `Decl.extern`（參數是自有的 `tobj`，`ExternAttrData` 是 `[standard `all "c"]`）。
+    C 端用同一份 `runtime/lean0_ffi.h`，以 `-DLEAN0_FFI_LEAN_H` 編譯時改成 lean.h 的 ABI（`lean0_obj` 是 `lean_object*`，
+    多出 `lean0_dec`）。ruolean：連進 lean.h 相容層 `leanffi` 後 `ruolean run --native lib.so X.olean main`。
+    真 Lean：直譯器用名稱編碼（`l___lean0_f`）找原生實作，`LEAN0_OPTS=--ffi-glue lean0 X.lean > glue.c` 產生轉接函式，
+    與 C 檔一起編成 `.so`，`lean --load-dynlib=lib.so` 後 `import` 執行（`tests/ffi/`）。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean
   `import` 後 `#eval main` 輸出必須與黃金檔相同、`leanchecker` 必須通過；`tests/import/*.use.lean` 檢查匯出函式的
   `#check`／`#eval`；`tests/import/*.cmp`（v3.4）讓同名測試由真 Lean 與 lean0 各編一次，用 `tools/olean_cmp.lean` 比對常數與編譯器快取；
   `SELF=1` 再 `import` lean0 自己的 IR `.olean` 並呼叫它的函式，也把 lean0 自己的型別與真 Lean 編出的比對。
+  `tests/ffi/*.lean`（v3.5）兩個腳本都會跑：ir_test 用 cargo 建 ruolean 的 `leanffi`，import_test 用 `--ffi-glue` 與 `--load-dynlib`。

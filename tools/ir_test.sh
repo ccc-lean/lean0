@@ -30,6 +30,24 @@ for f in tests/*.lean; do
   else fail=$((fail+1)); echo "  ir 輸出不同 ${b}：$(echo "$out" | head -3 | cut -c1-150)"; fi
 done
 echo "  ir：$pass 個黃金測試在 ruolean 上輸出正確，$fail 個失敗"
+# v3.5 @[extern] FFI：tests/ffi/*.lean 的 extern 宣告寫成 IR 的 Decl.extern；C 實作以 -DLEAN0_FFI_LEAN_H（lean.h ABI）
+# 連進 ruolean 的 lean.h 相容層（leanffi，需要 cargo 與 ruolean 原始碼），用 --native 載入執行
+RSRC=${RUOLEAN_SRC:-$(cd "$(dirname "$R")/../.." 2>/dev/null && pwd)}
+LINC=${LEAN_INCLUDE:-$(cd "$LEAN_LIB/../../include" 2>/dev/null && pwd)}
+if command -v cargo > /dev/null && [ -d "$RSRC/leanffi" ] && [ -f "$LINC/lean/lean.h" ]; then
+  printf '#define LEAN0_FFI_LEAN_H\n#include "%s"\n' "$PWD/examples/ffi/c/ffi.c" > "$T/shim.c"
+  if (cd "$RSRC/leanffi" && RUOLEAN_FFI_C="$T/shim.c" RUOLEAN_FFI_LIBS= RUOLEAN_FFI_GUI=0 LEAN_INCLUDE="$LINC" \
+        CARGO_TARGET_DIR="$T/ffitgt" cargo build --release -q > "$T/cargo.txt" 2>&1); then
+    so=$(ls "$T"/ffitgt/release/libruolean_leanffi.so "$T"/ffitgt/release/libruolean_leanffi.dylib 2>/dev/null | head -1)
+    for f in tests/ffi/*.lean; do
+      b=$(basename "$f" .lean); m=T_ffi_$b
+      LEAN0_OPTS=--olean-ir=$m "$L0" "$f" > "$T/$m.olean" 2>/dev/null
+      out=$(timeout 60 "$R" run --native "$so" "$T/$m.olean" main 2>&1)
+      if [ "$out" == "$(cat "tests/ffi/$b.out")" ]; then echo "  ir：FFI $b 在 ruolean（--native）上輸出正確"
+      else fail=$((fail+1)); echo "  ir：FFI $b 輸出不同：$(echo "$out" | head -3 | cut -c1-150)"; fi
+    done
+  else fail=$((fail+1)); echo "  ir：leanffi 建置失敗：$(tail -3 "$T/cargo.txt")"; fi
+else echo "  ir：沒有 cargo、ruolean 原始碼或 lean.h，跳過 FFI"; fi
 if [ "${SELF:-0}" = "1" ]; then
   LEAN0_OPTS=--olean-ir=Lean0 "$L0" lean0.lean > "$T/Lean0.olean"
   "$L0" lean0.lean > "$T/native.c"

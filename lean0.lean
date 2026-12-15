@@ -10003,6 +10003,7 @@ partial def irBVars (ps : List (Nat × Nat)) (bs : List Bool) : List Nat :=
     | b :: br => if b then x :: irBVars r br else irBVars r br)
 
 def irRCD (bt : Array (List (String × List Bool))) (d : IRD) : IRD :=
+  if !(strEq (irExtSym d) "") then d else
   match d with
   | IRD.mk nm ps body mx =>
     (let bv := irBVars ps (irBorrows bt nm);
@@ -10115,7 +10116,7 @@ partial def irBStep (bt : Array (List (String × List Bool))) (paps : List Strin
   match ds with
   | [] => (acc, n)
   | d :: r =>
-    (let elig := startsWith d.dn "_lean0." && !(irStrMem d.dn paps);
+    (let elig := startsWith d.dn "_lean0." && !(irStrMem d.dn paps) && strEq (irExtSym d) "";
      let bs := irPsB d.dps (if elig then irConsB bt d.dbody [] else []) elig d.dn fs 0;
      let k := hsKey d.dn;
      irBStep bt paps fs r (acc.set! k ((d.dn, bs) :: acc[k]!)) (n + irBCount bs))
@@ -10153,6 +10154,14 @@ end
 
 -- IB／IX → OV（Lean.Compiler.IR.Basic 的建構子編號）
 def irTy (t : Nat) : OV := OV.sc t
+
+-- v3.5 extern 宣告的 C 名稱（不是 extern 時為空字串）
+def irExtSym (d : IRD) : String :=
+  match d.dbody with
+  | IB.vdecl _ _ e IB.unreach => (match e with
+    | IX.lstr f => if startsWith f "#ext:" then strSub f 5 (strLen f) else ""
+    | _ => "")
+  | _ => ""
 
 def irArgOV (x : Nat) : OV := if natEq x 0 then OV.sc 1 else OV.ctor 0 (olList [OV.sc x]) ByteArray.empty
 
@@ -10205,7 +10214,10 @@ partial def irParamsOV (ps : List (Nat × Nat)) (bs : List Bool) : List OV :=
   | (x, t) :: r => OV.ctor 0 (olList [OV.sc x, irTy t]) (olBytes [if irNth bs 0 then 1 else 0]) :: irParamsOV r (List.drop 1 bs)
 
 def irDeclOV (bt : Array (List (String × List Bool))) (d : IRD) : OV :=
-  OV.ctor 0 (olList [irNmOV d.dn, OV.arr (olList (irParamsOV d.dps (irBorrows bt d.dn))), irTy 7, irBOV d.dbody,
+  if !(strEq (irExtSym d) "") then
+    OV.ctor 1 (olList [irNmOV d.dn, OV.arr (olList (irParamsOV d.dps [])), irTy 8,
+      kListOV [OV.ctor 2 (olList [irNmOV "all", OV.str (irExtSym d)]) ByteArray.empty]]) ByteArray.empty
+  else OV.ctor 0 (olList [irNmOV d.dn, OV.arr (olList (irParamsOV d.dps (irBorrows bt d.dn))), irTy 7, irBOV d.dbody,
     OV.ctor 0 (olList [OV.sc 0, OV.sc d.dmax, OV.sc d.dmax]) ByteArray.empty]) ByteArray.empty
 
 -- lean0 宣告 → IR 宣告
@@ -10223,11 +10235,22 @@ def irFn (c : IRC) (nm : String) (ps : SL) (body : Expr) : IRD :=
    let r := irE c (irParamEnv ps 1 []) (np2 + 1) body true (fun v m => IBR.mk (IB.ret v) m);
    IRD.mk (irNmL nm) (irParamTys np2 1) r.ib r.nx)
 
+-- v3.5 @[extern "c"] 的宣告：寫成 IR 的 Decl.extern（參數都是自有的 tobj，回傳 tobj），
+-- C 端以 lean.h 的 ABI 實作（runtime/lean0_ffi.h 定義 LEAN0_FFI_LEAN_H 時對應到 lean.h）。
+-- 內部用主體 `let _ := "#ext:c"; unreachable` 標記，輸出時換成 extern 宣告。
+-- ExternAttrData 只有 entries 一個欄位，執行期表示就是 List ExternEntry 本身（[standard `all "c"]）。
+def irExtD (nm : String) (ps : SL) (f : String) : IRD :=
+  (let np := slLen ps;
+   let np2 := if natEq np 0 then 1 else np;
+   IRD.mk (irNmL nm) (irParamTys np2 1) (IB.vdecl (np2 + 1) 8 (IX.lstr f) IB.unreach) (np2 + 1))
+
 partial def irDecls (c : IRC) (ds : DL) : List IRD :=
   match ds with
   | DL.nil => []
   | DL.cons d r => (match d with
-    | Decl.funcD nm ps _ _ body => irFn c nm ps body :: irDecls c r
+    | Decl.funcD nm ps _ _ body => (match body with
+      | Expr.call f _ => if startsWith f "#ext:" then irExtD nm ps f :: irDecls c r else irFn c nm ps body :: irDecls c r
+      | _ => irFn c nm ps body :: irDecls c r)
     | Decl.lamD nm caps ps body => irFn c nm (slAppend caps ps) body :: irDecls c r
     | _ => irDecls c r)
 
@@ -10692,8 +10715,57 @@ partial def tokDumpL (ts : TL) (off : Nat) : List String :=
 def tokDump (src : String) : String :=
   strConcat (tokDumpL (letRecPass (abbrevPass (lexFrom (preludeSrc ++ src) 0))) (countNL preludeSrc 0 (strLen preludeSrc)))
 
+-- v3.5 LEAN0_OPTS=--ffi-glue：真 Lean 的直譯器用 Lean 的名稱編碼（l_ 加上 Name.mangle）找 extern 宣告的原生實作，
+-- 這裡為每個 @[extern "c"] 宣告產生轉接函式（含 _boxed 版本），與使用者的 C 檔（-DLEAN0_FFI_LEAN_H）一起編成
+-- .so，交給 lean --load-dynlib。ruolean 直接用 extern 宣告裡的 C 名稱，不需要這個檔。
+partial def mglHex (n : Nat) (k : Nat) : String := if natEq k 0 then "" else mglHex (n / 16) (k - 1) ++ hexDigit (n % 16)
+
+def mglChar (c : Nat) : String :=
+  if isLower c || isUpper c || isDigit c then byteStr c
+  else if natEq c 95 then "__"
+  else if c < 256 then "_x" ++ mglHex c 2
+  else if c < 65536 then "_u" ++ mglHex c 4
+  else "_U" ++ mglHex c 8
+
+partial def mglGo (s : String) (i : Nat) (acc : String) : String :=
+  if strLen s <= i then acc
+  else (let b := strByte s i;
+    if natEq b 46 then mglGo s (i + 1) (acc ++ "_")
+    else if b < 128 then mglGo s (i + 1) (acc ++ mglChar b)
+    else if b < 224 then mglGo s (i + 2) (acc ++ mglChar ((b % 32) * 64 + strByte s (i + 1) % 64))
+    else if b < 240 then mglGo s (i + 3) (acc ++ mglChar ((b % 16) * 4096 + (strByte s (i + 1) % 64) * 64 + strByte s (i + 2) % 64))
+    else mglGo s (i + 4) (acc ++ mglChar ((b % 8) * 262144 + (strByte s (i + 1) % 64) * 4096 + (strByte s (i + 2) % 64) * 64 + strByte s (i + 3) % 64)))
+
+def leanMangle (s : String) : String := "l_" ++ mglGo s 0 ""
+
+partial def glueArgs (i n : Nat) (ty : Bool) : String :=
+  if n < i then "" else (if 1 < i then ", " else "") ++ (if ty then "lean_object *" else "") ++ "x" ++ natToStr i ++ glueArgs (i + 1) n ty
+
+def glueOne (nm : String) (np : Nat) (c : String) : String :=
+  (let n := if natEq np 0 then 1 else np;
+   let m := leanMangle (irNmL nm);
+   let ps := glueArgs 1 n true;
+   let as := if natEq np 0 then "" else glueArgs 1 n false;
+   "lean_object *" ++ c ++ "(" ++ (if natEq np 0 then "void" else ps) ++ ");\n" ++
+   "LEAN_EXPORT lean_object *" ++ m ++ "(" ++ ps ++ ") { return " ++ c ++ "(" ++ as ++ "); }\n" ++
+   "LEAN_EXPORT lean_object *" ++ m ++ "___boxed(" ++ ps ++ ") { return " ++ c ++ "(" ++ as ++ "); }\n")
+
+partial def glueDecls (ds : DL) : String :=
+  match ds with
+  | DL.nil => ""
+  | DL.cons d r => (match d with
+    | Decl.funcD n ps _ _ body => (match body with
+      | Expr.call f _ => (if startsWith f "#ext:" then glueOne n (slLen ps) (strSub f 5 (strLen f)) else "") ++ glueDecls r
+      | _ => glueDecls r)
+    | _ => glueDecls r)
+
+def ffiGlue (src : String) : String :=
+  "/* lean0 --ffi-glue：真 Lean（--load-dynlib）呼叫 @[extern] 宣告用的轉接函式 */\n#include <lean/lean.h>\n"
+    ++ glueDecls (desugarProg (expandAll (resolveNs (parseSrc (lexFrom (preludeSrc ++ src) 0)))))
+
 def compile (src deps opts : String) : String :=
   if strEq opts "--tokens" then tokDump src
+  else if strEq opts "--ffi-glue" then ffiGlue src
   else if startsWith opts "--olean=" then String.fromUTF8! (oleanOf (strSub opts 8 (strLen opts)) src)
   else if startsWith opts "--olean-ir=" then String.fromUTF8! (compileIR (strSub opts 11 (strLen opts)) (parseSrc (lexFrom (preludeSrc ++ src) 0)))
   else if strEq opts "--prelude" || strEq opts "--module" || strEq opts "--interface" then compileDLM src deps opts
@@ -10753,12 +10825,13 @@ def usageMsg : String :=
 "  --stats     print token/decl counts to stderr\n" ++
 "  LEAN0_OPTS=--olean=<Mod> with -o <file>: write an empty-module .olean (v3.0)\n" ++
 "  LEAN0_OPTS=--olean-ir=<Mod> with -o <file>: write a .olean with Lean IR, runnable by ruolean (v3.1)\n" ++
+"  LEAN0_OPTS=--ffi-glue: print C glue so real Lean (--load-dynlib) finds @[extern] functions of an IR .olean (v3.5)\n" ++
 "  --version   print version\n" ++
 "  --help      show this help"
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v3.4"
+    IO.println "lean0 v3.5"
     return 0
   if args.contains "--help" then
     IO.println usageMsg
