@@ -11,11 +11,18 @@ set -u
 cd "$(dirname "$0")/.."
 L0=${L0:-build/stage2}
 LEAN=${LEAN_BIN:-$(command -v lean || true)}
-LC=${LEANCHECKER:-$(command -v leanchecker || true)}
+# elan 的 lean／leanchecker 是代理程式，會依目前目錄的 lean-toolchain 選版本；之後會在暫存目錄執行，
+# 所以先在 repo 目錄換成實際的執行檔（否則會用到預設工具鏈，例如 4.37，讀 4.36 的 .olean 會說 incompatible header）
+if [ -n "$LEAN" ]; then
+  p=$("$LEAN" --print-prefix 2>/dev/null)
+  [ -n "$p" ] && [ -x "$p/bin/lean" ] && LEAN="$p/bin/lean"
+fi
+LC=${LEANCHECKER:-}
 if [ -z "$LC" ] && [ -n "$LEAN" ]; then
   p=$("$LEAN" --print-prefix 2>/dev/null)
   [ -x "$p/bin/leanchecker" ] && LC="$p/bin/leanchecker"
 fi
+[ -z "$LC" ] && LC=$(command -v leanchecker || true)
 if [ -z "$LEAN" ] || [ -z "$LC" ] || ! "$LEAN" --version 2>/dev/null | grep -q "4\.36\."; then
   echo "  import：沒有 Lean 4.36 的 lean／leanchecker，跳過"; exit 0
 fi
@@ -35,9 +42,9 @@ for f in tests/*.lean; do
   printf 'import %s\n%s\n' "$m" "$ev" > "$T/U_$m.lean"
   out=$(timeout 120 "$LEAN" "$T/U_$m.lean" 2>&1)
   if [ "$out" == "$(cat "$exp")" ]; then pass=$((pass+1))
-  else fail=$((fail+1)); echo "  import 輸出不同 $b：$(echo "$out" | head -3 | cut -c1-150)"; fi
+  else fail=$((fail+1)); echo "  import 輸出不同 ${b}：$(echo "$out" | head -3 | cut -c1-150)"; fi
   if (cd "$T" && timeout 120 "$LC" "$m" > "$T/lc.txt" 2>&1); then chk=$((chk+1))
-  else fail=$((fail+1)); echo "  leanchecker 不通過 $b：$(head -3 "$T/lc.txt")"; fi
+  else fail=$((fail+1)); echo "  leanchecker 不通過 ${b}：$(head -3 "$T/lc.txt")"; fi
 done
 echo "  import：$pass 個黃金測試在真 Lean import 後 #eval main 輸出正確，$chk 個通過 leanchecker，$fail 個失敗"
 for u in tests/import/*.use.lean; do

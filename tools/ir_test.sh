@@ -23,11 +23,11 @@ for f in tests/*.lean; do
   m=T_${b//[^A-Za-z0-9]/_}
   LEAN0_OPTS=--olean-ir=$m "$L0" "$f" > "$T/$m.olean" 2>/dev/null
   if head -c 6 "$T/$m.olean" | grep -q '#error'; then
-    fail=$((fail+1)); echo "  ir 編譯失敗 $b：$(head -c 200 "$T/$m.olean")"; continue
+    fail=$((fail+1)); echo "  ir 編譯失敗 ${b}：$(head -c 200 "$T/$m.olean")"; continue
   fi
   out=$(timeout 60 "$R" run "$T/$m.olean" main 2>&1)
   if [ "$out" == "$(cat "$exp")" ]; then pass=$((pass+1))
-  else fail=$((fail+1)); echo "  ir 輸出不同 $b：$(echo "$out" | head -3 | cut -c1-150)"; fi
+  else fail=$((fail+1)); echo "  ir 輸出不同 ${b}：$(echo "$out" | head -3 | cut -c1-150)"; fi
 done
 echo "  ir：$pass 個黃金測試在 ruolean 上輸出正確，$fail 個失敗"
 if [ "${SELF:-0}" = "1" ]; then
