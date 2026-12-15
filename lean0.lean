@@ -11557,7 +11557,7 @@ partial def qeOf (fs : List OF) (a : Nat) : QE :=
    else if t == 5 then QE.app (qeOf fs (ofFld fs a 0)) (qeOf fs (ofFld fs a 1))
    else if t == 6 then QE.lam (ofName fs (ofFld fs a 0)) (ofScB fs a 8) (qeOf fs (ofFld fs a 1)) (qeOf fs (ofFld fs a 2))
    else if t == 7 then QE.pi (ofName fs (ofFld fs a 0) ++ (if ofTag fs (ofFld fs a 1) == 10 then "⁂" else "")) (ofScB fs a 8) (qeOf fs (ofFld fs a 1)) (qeOf fs (ofFld fs a 2))
-   else if t == 8 then QE.lete (ofName fs (ofFld fs a 0)) (qeOf fs (ofFld fs a 1)) (qeOf fs (ofFld fs a 2)) (qeOf fs (ofFld fs a 3))
+   else if t == 8 then QE.lete (ofName fs (ofFld fs a 0) ++ (if ofScB fs a 8 != 0 then "⁑" else "")) (qeOf fs (ofFld fs a 1)) (qeOf fs (ofFld fs a 2)) (qeOf fs (ofFld fs a 3))
    else if t == 9 then qLitOf fs a
    else if t == 10 then qeOf fs (ofFld fs a 1)
    else if t == 11 then QE.proj (ofName fs (ofFld fs a 0)) (ofNat (ofFld fs a 1)) (qeOf fs (ofFld fs a 2))
@@ -12676,7 +12676,8 @@ def qNotations : List QNt :=
    QNt.mk "HOr.hOr" 6 4 5 "|||" 55 55 56, QNt.mk "HXor.hXor" 6 4 5 "^^^" 58 58 59,
    QNt.mk "HAnd.hAnd" 6 4 5 "&&&" 60 60 61, QNt.mk "HShiftLeft.hShiftLeft" 6 4 5 "<<<" 75 75 76,
    QNt.mk "HShiftRight.hShiftRight" 6 4 5 ">>>" 75 75 76,
-   QNt.mk "and" 2 0 1 "&&" 35 35 36, QNt.mk "or" 2 0 1 "||" 30 30 31, QNt.mk "Bool.xor" 2 0 1 "^^" 33 33 34,
+   QNt.mk "and" 2 0 1 "&&" 35 35 36, QNt.mk "or" 2 0 1 "||" 30 30 31,
+   QNt.mk "Bool.and" 2 0 1 "&&" 35 35 36, QNt.mk "Bool.or" 2 0 1 "||" 30 30 31, QNt.mk "Bool.xor" 2 0 1 "^^" 33 33 34,
    QNt.mk "Functor.map" 6 4 5 "<$>" 100 101 100]
 
 -- 前綴記法：名稱、引數個數、運算元位置、符號、優先序、運算元優先序
@@ -12690,7 +12691,7 @@ structure QPre where
   deriving Inhabited
 
 def qPrefixes : List QPre :=
-  [QPre.mk "Not" 1 0 "¬" 1024 40, QPre.mk "not" 1 0 "!" 1024 40, QPre.mk "Neg.neg" 3 2 "-" 75 75,
+  [QPre.mk "Not" 1 0 "¬" 1024 40, QPre.mk "not" 1 0 "!" 1024 40, QPre.mk "Bool.not" 1 0 "!" 1024 40, QPre.mk "Neg.neg" 3 2 "-" 75 75,
    QPre.mk "Complement.complement" 3 2 "~~~" 100 100]
 
 partial def qFindPre (ns : List QPre) (n : String) (k : Nat) : Option QPre :=
@@ -12814,8 +12815,8 @@ def qfIsNode (f : QF) : Bool :=
 partial def qfIsOpen (f : QF) : Bool :=
   match f with
   | QF.opn _ => true
-  | QF.cat _ b => (match b with
-    | QF.nil => false
+  | QF.cat a b => (match b with
+    | QF.nil => qfIsOpen a
     | _ => qfIsOpen b)
   | QF.group g _ => qfIsOpen g
   | QF.nest _ g => qfIsOpen g
@@ -12935,8 +12936,11 @@ partial def qPP0 (s : QS) (e : QE) (p0 : Nat) : QF :=
   | QE.lit n => qfT (toString n)
   | QE.lstr t => qfT ("\"" ++ t ++ "\"")
   | QE.lete n t v b =>
-    (let x := s.nx; let s2 := qAddLocal s n 0 t;
-     qfParen (p > 1022) (QF.opn (qfN (qfCat [qfT ("let " ++ qDispName n ++ " :="), QF.line, qPP s v 10000, qfT ";", QF.line, qPP s2 (qeInst b 0 (QE.fv x)) 10000]))))
+    (let hv := endsWithS n "⁑";
+     let n1 := if hv then strSub n 0 (strLen n - 3) else n;
+     let x := s.nx; let s2 := qAddB s n1 0 t b false;
+     qfParen (p > 1022) (QF.opn (qfN (qfCat [qfT (if hv then "have" else "let"), QF.line, qfT (qDispName (qLastDn s2)), qfT " :=", QF.line, qPP s v 10000,
+       QF.dedent 2 (qfCat [qfT ";", qfT "\n", qPP s2 (qeInst b 0 (QE.fv x)) 10000])]))))
   | QE.proj _ i x => qfN (qfCat [qPP s x 1025, qfT ("." ++ toString (i + 1))]))
 
 -- fun 的綁定子：⏎x⏎y =>
@@ -12991,6 +12995,9 @@ partial def qPPConstApp (s : QS) (n : String) (h : QE) (ags : List QE) (p : Nat)
    if qLast bis != 0 then qfParen (p > 1024) (qfN (qfLines (qfN (qfT ("@" ++ qShortName s.env n)) :: qPPArgs s ags)))
    else
      (let xs := qExplArgs ags bis;
+      match qPPUnexp s n xs p with
+      | some uf => uf
+      | none =>
       match xs with
       | [] => qfT (qShortName s.env n)
       | x :: rest =>
@@ -13004,6 +13011,71 @@ partial def qPPConstApp (s : QS) (n : String) (h : QE) (ags : List QE) (p : Nat)
            (let fld := qfN (qfCat [qPP s x 1025, qfT ("." ++ qLastComp n)]);
             if rest.isEmpty then fld else qfParen (p > 1024) (qfN (qfLines (fld :: qPPArgs s rest))))
          else qfParen (p > 1024) (qfN (qfLines (qfT (qShortName s.env n) :: qPPArgs s xs))))))
+
+-- if c then t else e 的排版：
+-- ppRealGroup(ppRealFill(ppIndent("if " c " then") ppSpace t) ppDedent(ppSpace) ppRealFill("else " e))
+partial def qPPIf (hdr : List QF) (t : QF) (e : QF) (p : Nat) : QF :=
+  qfParen (qPr p > 1022) (QF.opn (qfN (QF.group (qfCat [QF.group (qfCat [QF.nest 2 (qfCat hdr), QF.line, t]) true,
+    QF.dedent 2 QF.line, QF.group (qfCat [qfT "else", QF.line, e]) true]) false)))
+
+-- ∃ x y, p：連續的 Exists fun 併在一起
+partial def qPPExists (s : QS) (e : QE) (acc : List String) (p : Nat) : QF :=
+  (let isEx := (match qeHead e with
+     | QE.cn c _ => strEq c "Exists" && (qeArgs e).length == 2 && (match qNth (qeArgs e) 1 with
+       | QE.lam _ _ _ _ => true
+       | _ => false)
+     | _ => false);
+   if isEx then
+     (match qNth (qeArgs e) 1 with
+      | QE.lam n bi t b =>
+        (let x := s.nx; let s2 := qAddB s n bi t b false;
+         qPPExists s2 (qeInst b 0 (QE.fv x)) (qDispName (qLastDn s2) :: acc) p)
+      | _ => qfT "?")
+   else
+     qfParen (qPr p > 1022) (QF.opn (qfN (qfCat [qfT "∃", QF.line, qfLines (acc.reverse.map qfT), qfT ",", QF.line, qPP s e 10000]))))
+
+-- app_unexpander：用明確引數改寫成記法
+partial def qPPUnexp (s : QS) (n : String) (xs : List QE) (p : Nat) : Option QF :=
+  (let k := xs.length;
+   if (strEq n "ite" || strEq n "cond") && k == 3 then
+     some (qPPIf [qfT (if strEq n "ite" then "if" else "bif"), QF.line, qPP s (qNth xs 0) 10000, qfT " then"]
+       (qPP s (qNth xs 1) 10000) (qPP s (qNth xs 2) 10000) p)
+   else if strEq n "dite" && k == 3 then
+     (match qNth xs 1 with
+      | QE.lam hn hbi ht hb => (match qNth xs 2 with
+        | QE.lam _ ebi et eb =>
+          (let x := s.nx; let s2 := qAddB s hn hbi ht hb false;
+           let hnm := qDispName (qLastDn s2);
+           let y := s.nx; let s3 := qAddLocal s hnm ebi et;
+           some (qPPIf [qfT "if", QF.line, qfT hnm, qfT " :", QF.line, qPP s (qNth xs 0) 10000, qfT " then"]
+             (qPP s2 (qeInst hb 0 (QE.fv x)) 10000) (qPP s3 (qeInst eb 0 (QE.fv y)) 10000) p))
+        | _ => none)
+      | _ => none)
+   else if strEq n "GetElem.getElem" && k == 3 then
+     some (qfN (qfCat [qPP s (qNth xs 0) 1025, qfT "[", qPP s (qNth xs 1) 10000, qfT "]"]))
+   else if strEq n "GetElem?.getElem?" && k == 2 then
+     some (qfN (qfCat [qPP s (qNth xs 0) 1025, qfT "[", qPP s (qNth xs 1) 10000, qfT "]?"]))
+   else if strEq n "GetElem?.getElem!" && k == 2 then
+     some (qfN (qfCat [qPP s (qNth xs 0) 1025, qfT "[", qPP s (qNth xs 1) 10000, qfT "]!"]))
+   else if strEq n "Exists" && k == 1 then
+     (match qNth xs 0 with
+      | QE.lam _ _ _ _ => some (qPPExists s (QE.app (QE.cn "Exists" QLs.nil) (qNth xs 0)) [] p)
+      | _ => none)
+   else if strEq n "Subtype" && k == 1 then
+     (match qNth xs 0 with
+      | QE.lam bn bbi bt bb =>
+        (let x := s.nx; let s2 := qAddB s bn bbi bt bb false;
+         some (qfN (qfCat [qfT "{ ", qfT (qDispName (qLastDn s2)), qfT " //", QF.line, qPP s2 (qeInst bb 0 (QE.fv x)) 10000, qfT " }"])))
+      | _ => none)
+   else if strEq n "Unit.unit" && k == 0 then some (qfT "()")
+   else if strEq n "Array.empty" && k == 0 then some (qfT "#[]")
+   else if strEq n "List.toArray" && k == 1 then
+     (match qListLit (qNth xs 0) with
+      | some ys => some (qfN (qfCat [qfT "#[", qfCommas (ys.map (fun y => qPP s y 10000)), qfT "]"]))
+      | none => none)
+   else if (strEq n "Eq.ndrec" || strEq n "Eq.rec") && k == 2 then
+     some (qfParen (qPr p > 75) (qfInfix (qPP s (qNth xs 1) 76) "▸" (qPP s (qNth xs 0) 10075)))
+   else none)
 
 -- 綁定子群：(x y : A)、{x : A}、[A]；ppGroup 是 fill (nest 2 …)
 partial def qBdF (bi : Nat) (ns : List String) (ty : QF) : QF :=
