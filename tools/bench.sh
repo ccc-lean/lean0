@@ -6,7 +6,10 @@
 #
 # 門檻可由環境變數覆寫：
 #   BENCH_MAX_FIB    stage2 編譯 fib 的上限秒數（預設 0.10）
-#   BENCH_MAX_LEAN0  stage2 編譯 lean0 自身的上限秒數（預設 0.60，v2.8 起）
+#   BENCH_MAX_LEAN0  stage2 編譯 lean0 自身的上限秒數（設定時優先）
+#   BENCH_US_PER_LINE 沒設 BENCH_MAX_LEAN0 時，上限 = lean0.lean 行數 × 這個微秒數（預設 60）
+#     v2.8 訂的 0.60 秒是 6658 行時的值（約 90 µs／行）；lean0 越寫越長，固定秒數會誤判，
+#     所以 v3.8 起改成按行數算，仍能抓到每行變慢約三成以上的退步
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -37,7 +40,9 @@ bench() { # bench <label> <cmd...>
 if [ "$MODE" = "--check" ]; then
   echo "[bench] --check：重複 $N 次，取最佳，比對門檻"
   MAX_FIB="${BENCH_MAX_FIB:-0.10}"
-  MAX_LEAN0="${BENCH_MAX_LEAN0:-0.60}"
+  LINES=$(wc -l < lean0.lean | tr -d ' ')
+  MAX_LEAN0="${BENCH_MAX_LEAN0:-$(python3 -c "print(round($LINES * ${BENCH_US_PER_LINE:-60} / 1e6, 2))")}"
+  echo "  lean0.lean ${LINES} 行，自我編譯門檻 ${MAX_LEAN0}s"
   fail=0
   bench "stage2（原生）編譯 fib" ./build/stage2 tests/fib.lean
   python3 -c "import sys; sys.exit(0 if float('$BEST') <= float('$MAX_FIB') else 1)" \
