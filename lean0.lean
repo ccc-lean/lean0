@@ -4731,7 +4731,7 @@ partial def pow2 (n : Nat) : Nat := if natEq n 0 then 1 else 2 * pow2 (n - 1)
 partial def litAs (k : Nat) (kind : String) : Expr :=
   if strEq kind "F" then Expr.call ("#F:" ++ natToStr k ++ ".0") EL.nil
   else if headIs kind "U" then Expr.nat (k % pow2 (natOfStr0 (strSub kind 1 (strLen kind)) 0 0))
-  else if strEq kind "I" && !(k < 4611686018427387904) then Expr.call "iOfNat" (EL.cons (Expr.nat k) EL.nil)
+  else if strEq kind "I" && !(k < 2147483648) then Expr.call "iOfNat" (EL.cons (Expr.nat k) EL.nil)
   else Expr.nat k
 
 partial def scanTo (s : String) (i : Nat) : Nat :=
@@ -8179,7 +8179,7 @@ def olName (s : String) : ONm :=
 -- 寫出狀態：已寫出的物件（位元組）、各物件的位址（結構共用表）、基底
 structure OSt where
   out : ByteArray
-  tbl : List (ByteArray × Nat)
+  tbl : Array (List (ByteArray × Nat))
   base : Nat
   deriving Inhabited
 
@@ -8193,12 +8193,22 @@ partial def olLook (t : List (ByteArray × Nat)) (k : ByteArray) : Nat :=
   | [] => 0
   | (b, a) :: r => if b == k then a else olLook r k
 
+-- v3.1 結構共用表：以物件位元組的雜湊分 65536 桶（原本的單一串列在大模組上是平方時間）
+partial def olHashGo (b : ByteArray) (i : Nat) (h : Nat) : Nat :=
+  if i < b.size then olHashGo b (i + 1) ((h * 31 + (b.get! i).toNat) % 1000000007) else h
+
+def olBucket (b : ByteArray) : Nat := olHashGo b 0 7 % 65536
+
 -- 寫入一個物件（子物件已寫出），相同內容只留一份
-def olEmit (st : OSt) (ob : ByteArray) : OR :=
-  (let hit := olLook st.tbl ob;
+def olEmitK (st : OSt) (ob : ByteArray) (k : Nat) (bk : List (ByteArray × Nat)) : OR :=
+  (let hit := olLook bk ob;
    if hit != 0 then OR.mk st hit
    else (let a := st.base + 0x60 + st.out.size;
-         OR.mk (OSt.mk (st.out ++ ob) ((ob, a) :: st.tbl) st.base) a))
+         OR.mk (OSt.mk (st.out ++ ob) (st.tbl.set! k ((ob, a) :: bk)) st.base) a))
+
+def olEmit (st : OSt) (ob : ByteArray) : OR :=
+  match st with
+  | OSt.mk _ tbl _ => olEmitK st ob (olBucket ob) (tbl[olBucket ob]!)
 
 def olHdr (b : ByteArray) (cs other tag : Nat) : ByteArray :=
   ((((((b.push 0).push 0).push 0).push 0).push (cs % 256).toUInt8).push (cs / 256).toUInt8 |>.push other.toUInt8).push tag.toUInt8
@@ -8241,7 +8251,7 @@ def olFixStr (s : String) (n : Nat) : ByteArray := olZeros s.toUTF8 (n - s.utf8B
 def olFile (modName : String) (root : OV) : ByteArray :=
   (let h := (olName modName).nh.toNat;
    let base := h % 0x7f0000000000 / 65536 * 65536;
-   match olWrite (OSt.mk ByteArray.empty [] base) root with
+   match olWrite (OSt.mk ByteArray.empty (Array.replicate 65536 []) base) root with
    | OR.mk st ra =>
      ((((ByteArray.empty ++ "olean".toUTF8).push 2).push 1 ++ olFixStr "4.36.0" 33 ++ "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9".toUTF8
        |> fun b => olPushNat b base) |> fun b => olPushNat b ra) ++ st.out)
@@ -8266,6 +8276,759 @@ def olModuleData : OV :=
 
 def oleanOf (modName : String) (_src : String) : ByteArray := olFile modName olModuleData
 
+def olEntry (ext : String) (xs : List OV) : OV := OV.ctor 0 (olList [(olName ext).nv, OV.arr (olList xs)]) ByteArray.empty
+
+def olModuleDataE (extra : List OV) : OV :=
+  OV.ctor 0 (olList [
+      OV.arr (olList [olImport "Init" false, olImport "Init" true]),
+      OV.arr OVL.nil, OV.arr OVL.nil, OV.arr OVL.nil,
+      OV.arr (olList (extra ++ [
+        olEntry "_private.Lean.Compiler.ModPkgExt.0.Lean.modPkgExt" [OV.sc 0],
+        olEntry "Lean.deprecatedModuleExt" [OV.sc 0]]))])
+    (olBytes [0])
+
+
+-- ============ 12. v3.1 Lean IR 後端（寫進 .olean 的 Lean.IR.declMapExt，交給 ruolean 執行） ============
+-- 值的表示：全部是 tobj（Nat 用 Lean 的 Nat、Bool 是 box 0/1、String 是 Lean 字串、Char 是 Nat、
+-- 建構子是 ctor 物件，零欄位的是 box(cidx)）。lean0 的 IO 已抹除，只有包裝用的 main 帶 void 世界參數。
+-- 函式名稱一律加上 _lean0. 前綴，避免和 Init 的宣告相撞；沒有參數的函式多一個虛擬參數（不在載入時求值）。
+-- 降階先產生下面的 IB／IX（自己的小 IR），經引用計數 pass 後再轉成 OV。
+-- 引數清單用 List Nat：變數編號從 1 開始，0 代表 ◾（irrelevant）。
+
+inductive IX where
+  | fap (f : String) (as : List Nat)
+  | pap (f : String) (as : List Nat)
+  | ap (x : Nat) (as : List Nat)
+  | ctor (nm : String) (cidx : Nat) (as : List Nat)
+  | proj (i : Nat) (x : Nat)
+  | lnat (n : Nat)
+  | lstr (s : String)
+  | box (ty : Nat) (x : Nat)
+  | unbox (x : Nat)
+  deriving Inhabited
+
+mutual
+inductive IB where
+  | vdecl (x : Nat) (ty : Nat) (e : IX) (b : IB)
+  | jdecl (j : Nat) (p : Nat) (v : IB) (b : IB)
+  | cse (x : Nat) (alts : IAL)
+  | ret (x : Nat)
+  | jmp (j : Nat) (x : Nat)
+  | inc (x : Nat) (b : IB)
+  | unreach
+  deriving Inhabited
+
+inductive IAL where
+  | nil
+  | cons (cn : String) (cidx : Nat) (sz : Nat) (dflt : Bool) (b : IB) (rest : IAL)
+  deriving Inhabited
+end
+
+structure IBR where
+  ib : IB
+  nx : Nat
+  deriving Inhabited
+
+-- 一個 IR 宣告：名稱、參數（變數編號與型別碼）、主體、最大變數編號
+structure IRD where
+  dn : String
+  dps : List (Nat × Nat)
+  dbody : IB
+  dmax : Nat
+  deriving Inhabited
+
+-- 外部函式（Init 的 extern／def）的呼叫慣例：參數種類 > 回傳種類
+-- 參數：b 借用物件、o 擁有物件、i ◾（自動補上）、w 世界（自動補上 ◾）、8 u8、3 u32（由 box 值 unbox）
+-- 回傳：o 物件、8 u8、3 u32（box 回去）、e EST.Out（取 proj[0]）
+def irSig (f : String) : String :=
+  if strEq f "Nat.add" || strEq f "Nat.sub" || strEq f "Nat.mul" || strEq f "Nat.div" || strEq f "Nat.mod" || strEq f "Nat.pow"
+     || strEq f "Nat.land" || strEq f "Nat.lor" || strEq f "Nat.xor" || strEq f "Nat.shiftLeft" || strEq f "Nat.shiftRight" then "bb>o"
+  else if strEq f "Nat.decEq" || strEq f "Nat.decLt" || strEq f "Nat.decLe" || strEq f "String.decEq" || strEq f "String.decLt" then "bb>8"
+  else if strEq f "String.utf8ByteSize" || strEq f "String.length" then "b>o"
+  else if strEq f "String.getUtf8Byte" then "ooi>8"
+  else if strEq f "String.Pos.Raw.extract" then "bbb>o"
+  else if strEq f "String.append" then "ob>o"
+  else if strEq f "String.push" then "o3>o"
+  else if strEq f "String.singleton" then "3>o"
+  else if strEq f "Char.ofNat" then "b>3"
+  else if strEq f "Nat.reprFast" then "o>o"
+  else if strEq f "String.toUTF8" || strEq f "String.fromUTF8!" then "o>o"
+  else if strEq f "Array.mkEmpty" then "ib>o"
+  else if strEq f "Array.push" then "ioo>o"
+  else if strEq f "Array.size" then "ib>o"
+  else if strEq f "Array.get!Internal" then "ibbb>o"
+  else if strEq f "Array.set!" then "iobo>o"
+  else if strEq f "Array.pop" || strEq f "Array.toList" then "io>o"
+  else if strEq f "ByteArray.push" then "o8>o"
+  else if strEq f "ByteArray.size" then "b>o"
+  else if strEq f "ByteArray.get!" then "bb>8"
+  else if strEq f "IO.getStdout" || strEq f "IO.getStderr" then "w>o"
+  else if strEq f "IO.FS.readFile" then "bw>e"
+  else if strEq f "IO.FS.writeFile" then "bbw>e"
+  else if strEq f "IO.getEnv" then "bw>o"
+  else if strEq f "IO.monoNanosNow" then "w>o"
+  else if strEq f "IO.FS.readBinFile" then "bw>e"
+  else if strEq f "IO.FS.writeBinFile" then "bbw>e"
+  else if strEq f "ByteArray.append" then "oo>o"
+  else if strEq f "ByteArray.extract" then "bob>o"
+  else if strEq f "ByteArray.emptyWithCapacity" then "b>o"
+  else if strEq f "ByteArray.set!" then "ob8>o"
+  else if strEq f "Float.add" || strEq f "Float.sub" || strEq f "Float.mul" || strEq f "Float.div" || strEq f "Float.pow" then "ff>f"
+  else if strEq f "Float.neg" || strEq f "Float.abs" || strEq f "Float.sqrt" || strEq f "Float.floor" || strEq f "Float.ceil"
+     || strEq f "Float.round" || strEq f "Float.exp" || strEq f "Float.log" || strEq f "Float.sin" || strEq f "Float.cos" then "f>f"
+  else if strEq f "Float.decLt" || strEq f "Float.decLe" || strEq f "Float.beq" then "ff>8"
+  else if strEq f "Float.ofNat" then "o>f"
+  else if strEq f "Float.toString" then "f>o"
+  else if strEq f "Float.toUInt64" then "f>L"
+  else if strEq f "UInt64.toNat" then "L>o"
+  else if strEq f "Float.ofScientific" then "o8o>f"
+  else if strEq f "Int.ofNat" then "o>o"
+  else if strEq f "Int.neg" || strEq f "Int.toNat" || strEq f "Int.natAbs" then "b>o"
+  else if strEq f "Int.add" || strEq f "Int.sub" || strEq f "Int.mul" || strEq f "Int.ediv" || strEq f "Int.emod" then "bb>o"
+  else if strEq f "Int.decLt" || strEq f "Int.decLe" || strEq f "Int.decEq" then "bb>8"
+  else ""
+
+-- 純量種類 → IR 型別碼（u8 1、u32 3、u64 4、float 0）；0 以外的物件種類回傳 99
+def irKTy (ch : Nat) : Nat :=
+  if natEq ch 56 then 1 else if natEq ch 51 then 3 else if natEq ch 76 then 4 else if natEq ch 102 then 0 else 99
+
+def irNmL (s : String) : String := "_lean0." ++ s
+
+-- 降階時查詢用的環境：宣告索引（withIdx 過）
+structure IRC where
+  ids : DL
+  deriving Inhabited
+
+partial def irLook (env : List (String × Nat)) (x : String) : Nat :=
+  match env with
+  | [] => 0
+  | (k, v) :: r => if strEq k x then v else irLook r x
+
+def irErrX (msg : String) : IX := IX.fap ("#err:" ++ msg) []
+
+def irBind (x : Nat) (ty : Nat) (e : IX) (n : Nat) (k : Nat -> Nat -> IBR) : IBR :=
+  (let r := k x n;
+   IBR.mk (IB.vdecl x ty e r.ib) r.nx)
+
+-- 非尾位置的分支：把後續 k 包成 join point，各分支跳過去
+def irJoin (n : Nat) (tl : Bool) (k : Nat -> Nat -> IBR) (body : Nat -> (Nat -> Nat -> IBR) -> IBR) : IBR :=
+  if tl then body n k
+  else
+    (let r1 := k (n + 1) (n + 2);
+     let r2 := body r1.nx (fun v m => IBR.mk (IB.jmp n v) m);
+     IBR.mk (IB.jdecl n (n + 1) r1.ib r2.ib) r2.nx)
+
+def irCtorIdx (c : IRC) (cn : String) : Nat :=
+  if strEq cn "Bool.false" then 0
+  else if strEq cn "Bool.true" then 1
+  else ctorTag c.ids cn - 1
+
+def irIsCtor (c : IRC) (cn : String) : Bool := strEq cn "Bool.false" || strEq cn "Bool.true" || 0 < ctorTag c.ids cn
+
+-- 外部函式呼叫：依 sig 補 ◾、unbox 純量參數
+partial def irExtA (sig : String) (i : Nat) (us : List Nat) (acc : List Nat) (n : Nat) (fin : List Nat -> Nat -> IBR) : IBR :=
+  if strLen sig <= i || natEq (strByte sig i) 62 then fin (List.reverse acc) n
+  else
+    (let ch := strByte sig i;
+     if natEq ch 105 || natEq ch 119 then irExtA sig (i + 1) us (0 :: acc) n fin
+     else (match us with
+       | [] => fin (List.reverse acc) n
+       | u :: r => if irKTy ch < 99 then
+           (let rr := irExtA sig (i + 1) r (n :: acc) (n + 1) fin;
+            IBR.mk (IB.vdecl n (irKTy ch) (IX.unbox u) rr.ib) rr.nx)
+         else irExtA sig (i + 1) r (u :: acc) n fin))
+
+partial def irSigRet (sig : String) (i : Nat) : Nat :=
+  if strLen sig <= i then 111
+  else if natEq (strByte sig i) 62 then (if i + 1 < strLen sig then strByte sig (i + 1) else 111)
+  else irSigRet sig (i + 1)
+
+def irExtCall (f : String) (us : List Nat) (n : Nat) (k : Nat -> Nat -> IBR) : IBR :=
+  (let sig := irSig f;
+   if strEq sig "" then irBind n 8 (irErrX ("IR 後端不支援外部函式 " ++ f)) (n + 1) k
+   else
+     (let rk := irSigRet sig 0;
+      irExtA sig 0 us [] n (fun as m =>
+        if irKTy rk < 99 then
+          (let ty := irKTy rk;
+           let r := k (m + 1) (m + 2);
+           IBR.mk (IB.vdecl m ty (IX.fap f as) (IB.vdecl (m + 1) 8 (IX.box ty m) r.ib)) r.nx)
+        else if natEq rk 101 then
+          (let r := k (m + 1) (m + 2);
+           IBR.mk (IB.vdecl m 7 (IX.fap f as) (IB.vdecl (m + 1) 8 (IX.proj 0 m) r.ib)) r.nx)
+        else irBind m 8 (IX.fap f as) (m + 1) k)))
+
+def irBinFn (op : String) : String :=
+  if strEq op "+" then "Nat.add" else if strEq op "-" then "Nat.sub" else if strEq op "*" then "Nat.mul"
+  else if strEq op "/" then "Nat.div" else if strEq op "%" then "Nat.mod"
+  else if strEq op "&&&" then "Nat.land" else if strEq op "|||" then "Nat.lor" else if strEq op "^^^" then "Nat.xor"
+  else if strEq op "<<<" then "Nat.shiftLeft" else if strEq op ">>>" then "Nat.shiftRight"
+  else if strEq op "<" || strEq op ">" then "Nat.decLt" else if strEq op "<=" || strEq op ">=" then "Nat.decLe"
+  else if strEq op "++" then "String.append" else ""
+
+partial def irPats (vs : SL) (i : Nat) (sv : Nat) (env : List (String × Nat)) (n : Nat) (body : List (String × Nat) -> Nat -> IBR) : IBR :=
+  match vs with
+  | SL.nil => body env n
+  | SL.cons v r => if strEq v "_" then irPats r (i + 1) sv env n body
+    else (let rr := irPats r (i + 1) sv ((v, n) :: env) (n + 1) body;
+          IBR.mk (IB.vdecl n 8 (IX.proj i sv) rr.ib) rr.nx)
+
+def irFirstVar (vs : SL) : String :=
+  match vs with
+  | SL.cons v _ => v
+  | SL.nil => "_"
+
+-- 浮點字面值 "1.5e3"：Float.ofScientific 尾數 (指數<0) |指數|
+partial def irFlScan (t : String) (i : Nat) (m : Nat) (d : Nat) (seen : Bool) : Nat × Nat × Nat :=
+  if strLen t <= i then (m, d, i)
+  else (let c := strByte t i;
+        if natEq c 46 then irFlScan t (i + 1) m d true
+        else if 48 <= c && c <= 57 then irFlScan t (i + 1) (m * 10 + (c - 48)) (if seen then d + 1 else d) seen
+        else (m, d, i))
+
+def irFloatLit (t : String) (n : Nat) (k : Nat -> Nat -> IBR) : IBR :=
+  (match irFlScan t 0 0 0 false with
+   | (m, d, i) =>
+     (let neg := i + 1 < strLen t && natEq (strByte t (i + 1)) 45;
+      let es := if i < strLen t then strSub t (if neg || natEq (strByte t (i + 1)) 43 then i + 2 else i + 1) (strLen t) else "0";
+      let e := strToNat es 0 0;
+      let pos := !neg && d <= e;
+      let x := if neg then e + d else (if d <= e then e - d else d - e);
+      irBind n 8 (IX.lnat m) (n + 1) (fun vm n1 => irBind n1 8 (IX.lnat (if pos then 0 else 1)) (n1 + 1) (fun vs n2 =>
+        irBind n2 8 (IX.lnat x) (n2 + 1) (fun ve n3 => irExtCall "Float.ofScientific" [vm, vs, ve] n3 k)))))
+
+mutual
+partial def irE (c : IRC) (env : List (String × Nat)) (n : Nat) (e : Expr) (tl : Bool) (k : Nat -> Nat -> IBR) : IBR :=
+  match e with
+  | Expr.nat m => if m < 4611686018427387904 then irBind n 8 (IX.lnat m) (n + 1) k
+    else irE c env n (Expr.bin "+" (Expr.bin "*" (Expr.nat (m / 4294967296)) (Expr.nat 4294967296)) (Expr.nat (m % 4294967296))) tl k
+  | Expr.str s => irBind n 7 (IX.lstr s) (n + 1) k
+  | Expr.var x => if natEq (irLook env x) 0 then irVarG c env n x tl k else k (irLook env x) n
+  | Expr.call f xs => irCall c env n f xs tl k
+  | Expr.bin op a b =>
+    if strEq op "&&" then irE c env n (Expr.ifE a b (Expr.call "Bool.false" EL.nil)) tl k
+    else if strEq op "||" then irE c env n (Expr.ifE a (Expr.call "Bool.true" EL.nil) b) tl k
+    else if strEq op "!=" then irE c env n (Expr.bnot (Expr.bin "==" a b)) tl k
+    else if strEq op "==" then
+      irE c env n a false (fun va n1 => irE c env n1 b false (fun vb n2 =>
+        irExtCall (if isStrE a || isStrE b then "String.decEq" else "Nat.decEq") [va, vb] n2 k))
+    else if strEq (irBinFn op) "" then irBind n 8 (irErrX ("IR 後端不支援運算 " ++ op)) (n + 1) k
+    else irE c env n a false (fun va n1 => irE c env n1 b false (fun vb n2 =>
+        irExtCall (irBinFn op) (if strEq op ">" || strEq op ">=" then [vb, va] else [va, vb]) n2 k))
+  | Expr.bnot a => irE c env n (Expr.ifE a (Expr.call "Bool.false" EL.nil) (Expr.call "Bool.true" EL.nil)) tl k
+  | Expr.ifE cd t f => irE c env n cd false (fun vc n1 => irJoin n1 tl k (fun n2 bk =>
+      (let rf := irE c env n2 f true bk;
+       let rt := irE c env rf.nx t true bk;
+       IBR.mk (IB.cse vc (IAL.cons "Bool.false" 0 0 false rf.ib (IAL.cons "Bool.true" 1 0 false rt.ib IAL.nil))) rt.nx)))
+  | Expr.mat s arms => irE c env n s false (fun vs n1 => irJoin n1 tl k (fun n2 bk => irArms c env n2 vs arms false bk))
+  | Expr.letE x v b => irE c env n v false (fun xv n1 => irE c ((x, xv) :: env) n1 b tl k)
+  | Expr.clo nm _ caps => irArgsE c env n caps [] (fun vs n1 => irBind n1 7 (IX.pap (irNmL nm) vs) (n1 + 1) k)
+  | _ => irBind n 8 (irErrX "IR 後端遇到未降階的運算式（lambda／do）") (n + 1) k
+
+partial def irArgsE (c : IRC) (env : List (String × Nat)) (n : Nat) (xs : EL) (acc : List Nat) (fin : List Nat -> Nat -> IBR) : IBR :=
+  match xs with
+  | EL.nil => fin (List.reverse acc) n
+  | EL.cons h t => irE c env n h false (fun v n1 => irArgsE c env n1 t (v :: acc) fin)
+
+partial def irArms (c : IRC) (env : List (String × Nat)) (n : Nat) (sv : Nat) (arms : AL) (hasD : Bool) (bk : Nat -> Nat -> IBR) : IBR :=
+  match arms with
+  | AL.nil => if hasD then IBR.mk (IB.cse sv IAL.nil) n
+    else (let rz := irBind n 8 (IX.lnat 0) (n + 1) bk;
+          IBR.mk (IB.cse sv (IAL.cons "_" 0 0 true rz.ib IAL.nil)) rz.nx)
+  | AL.cons cn vs body rest =>
+    if strEq cn "_" then
+      (let env2 := if strEq (irFirstVar vs) "_" then env else (irFirstVar vs, sv) :: env;
+       let rb := irE c env2 n body true bk;
+       IBR.mk (IB.cse sv (IAL.cons "_" 0 0 true rb.ib IAL.nil)) rb.nx)
+    else
+      (let rb := irPats vs 0 sv env n (fun env2 m => irE c env2 m body true bk);
+       let rr := irArms c env rb.nx sv rest hasD bk;
+       (match rr.ib with
+        | IB.cse _ alts => IBR.mk (IB.cse sv (IAL.cons cn (irCtorIdx c cn) (slLen vs) false rb.ib alts)) rr.nx
+        | _ => rr))
+
+-- 非區域名稱：投影鏈 x.f.g、0 元函式、建構子
+partial def irVarG (c : IRC) (env : List (String × Nat)) (n : Nat) (x : String) (tl : Bool) (k : Nat -> Nat -> IBR) : IBR :=
+  match splitDot x 0 0 with
+  | SL.cons h fs => if hasDot x && !(natEq (irLook env h) 0) then irProjs c (irLook env h) fs n k
+    else irCall c env n x EL.nil tl k
+  | SL.nil => irCall c env n x EL.nil tl k
+
+partial def irProjs (c : IRC) (v : Nat) (fs : SL) (n : Nat) (k : Nat -> Nat -> IBR) : IBR :=
+  match fs with
+  | SL.nil => k v n
+  | SL.cons f r =>
+    (let idx := if startsWith f "#" then strToNat (strSub f 1 (strLen f)) 0 0 else fieldIdx c.ids f;
+     if natEq idx 0 then irBind n 8 (irErrX ("IR 後端找不到欄位 " ++ f)) (n + 1) k
+     else irBind n 8 (IX.proj (idx - 1) v) (n + 1) (fun y m => irProjs c y r m k))
+
+partial def irCall (c : IRC) (env : List (String × Nat)) (n : Nat) (f : String) (xs : EL) (tl : Bool) (k : Nat -> Nat -> IBR) : IBR :=
+  if !(natEq (irLook env f) 0) then
+    (if elNil xs then k (irLook env f) n
+     else irArgsE c env n xs [] (fun vs n1 => irBind n1 8 (IX.ap (irLook env f) vs) (n1 + 1) k))
+  else if startsWith f "Init." then irArgsE c env n xs [] (fun vs n1 => irExtCall (strSub f 5 (strLen f)) vs n1 k)
+  else if startsWith f "#F:" then irFloatLit (strSub f 3 (strLen f)) n k
+  else if strEq f "Bool.true" then irBind n 8 (IX.lnat 1) (n + 1) k
+  else if strEq f "Bool.false" || strEq f "Unit.unit" then irBind n 8 (IX.lnat 0) (n + 1) k
+  else if strEq f "pure" || strEq f "Char.toNat" || strEq f "Char.ofNat" then
+    (match xs with
+     | EL.cons a _ => irE c env n a tl k
+     | EL.nil => irBind n 8 (IX.lnat 0) (n + 1) k)
+  else if strEq f "toString" then irCall c env n "ir_natToStr" xs tl k
+  else if 0 < fnArity c.ids ("ir_" ++ f) then irCall c env n ("ir_" ++ f) xs tl k
+  else if irIsCtor c f then irArgsE c env n xs [] (fun vs n1 => irBind n1 8 (IX.ctor f (irCtorIdx c f) vs) (n1 + 1) k)
+  else if 0 < fnArity c.ids f then
+    (let p := fnArity c.ids f - 1;
+     irArgsE c env n xs [] (fun vs n1 =>
+       if natEq p 0 then irBind n1 8 (IX.fap (irNmL f) [0]) (n1 + 1) (fun r m => if elNil xs then k r m else irBind m 8 (IX.ap r vs) (m + 1) k)
+       else if List.length vs <= p then irBind n1 8 (IX.fap (irNmL f) vs) (n1 + 1) k
+       else irBind n1 8 (IX.fap (irNmL f) (List.take p vs)) (n1 + 1) (fun r m => irBind m 8 (IX.ap r (List.drop p vs)) (m + 1) k)))
+  else if strEq f "IO.println" || strEq f "IO.print" || strEq f "IO.eprintln" || strEq f "IO.eprint" || strEq f "IO.FS.readFile" || strEq f "forInL" then
+    irArgsE c env n xs [] (fun vs n1 => irBind n1 8 (IX.fap (irNmL f) vs) (n1 + 1) k)
+  else irBind n 8 (irErrX ("IR 後端不支援 " ++ f)) (n + 1) k
+end
+
+-- 樸素的引用計數：每個被消耗的使用前先 inc（變數本身的那一份永不釋放；正確但會漏記憶體，v3.2 改成真正的 RC）
+def irOwnedAt (f : String) (i : Nat) : Bool :=
+  if startsWith f "_lean0." then true
+  else (let sig := irSig f; i < strLen sig && natEq (strByte sig i) 111)
+
+partial def irIncs (f : String) (as : List Nat) (i : Nat) (b : IB) : IB :=
+  match as with
+  | [] => b
+  | a :: r => if !(natEq a 0) && irOwnedAt f i then IB.inc a (irIncs f r (i + 1) b) else irIncs f r (i + 1) b
+
+partial def irIncAll (as : List Nat) (b : IB) : IB :=
+  match as with
+  | [] => b
+  | a :: r => if natEq a 0 then irIncAll r b else IB.inc a (irIncAll r b)
+
+mutual
+partial def irRC (b : IB) : IB :=
+  match b with
+  | IB.vdecl x ty e r =>
+    (let r2 := irRC r;
+     (match e with
+      | IX.fap f as => irIncs f as 0 (IB.vdecl x ty e r2)
+      | IX.pap _ as => irIncAll as (IB.vdecl x ty e r2)
+      | IX.ap y as => irIncAll (y :: as) (IB.vdecl x ty e r2)
+      | IX.ctor _ _ as => irIncAll as (IB.vdecl x ty e r2)
+      | IX.proj _ _ => IB.vdecl x ty e (IB.inc x r2)
+      | _ => IB.vdecl x ty e r2))
+  | IB.jdecl j p v r => IB.jdecl j p (irRC v) (irRC r)
+  | IB.cse x alts => IB.cse x (irRCA alts)
+  | IB.ret x => IB.inc x (IB.ret x)
+  | IB.jmp j x => IB.inc x (IB.jmp j x)
+  | IB.inc x r => IB.inc x (irRC r)
+  | IB.unreach => IB.unreach
+
+partial def irRCA (alts : IAL) : IAL :=
+  match alts with
+  | IAL.nil => IAL.nil
+  | IAL.cons cn ci sz d b r => IAL.cons cn ci sz d (irRC b) (irRCA r)
+end
+
+-- 第一個錯誤（降階時以 #err: 名稱的 fap 標記）
+mutual
+partial def irErrB (b : IB) : String :=
+  match b with
+  | IB.vdecl _ _ e r => (match e with
+    | IX.fap f _ => if startsWith f "#err:" then strSub f 5 (strLen f) else irErrB r
+    | _ => irErrB r)
+  | IB.jdecl _ _ v r => (let a := irErrB v; if strEq a "" then irErrB r else a)
+  | IB.cse _ alts => irErrA alts
+  | IB.inc _ r => irErrB r
+  | _ => ""
+
+partial def irErrA (alts : IAL) : String :=
+  match alts with
+  | IAL.nil => ""
+  | IAL.cons _ _ _ _ b r => (let a := irErrB b; if strEq a "" then irErrA r else a)
+end
+
+-- IB／IX → OV（Lean.Compiler.IR.Basic 的建構子編號）
+def irTy (t : Nat) : OV := OV.sc t
+
+def irArgOV (x : Nat) : OV := if natEq x 0 then OV.sc 1 else OV.ctor 0 (olList [OV.sc x]) ByteArray.empty
+
+partial def irArgsL (xs : List Nat) : List OV :=
+  match xs with
+  | [] => []
+  | x :: r => irArgOV x :: irArgsL r
+
+def irArgsOV (xs : List Nat) : OV := OV.arr (olList (irArgsL xs))
+
+def irNmOV (s : String) : OV := (olName s).nv
+
+def irCtorInfoOV (nm : String) (cidx sz : Nat) : OV := OV.ctor 0 (olList [irNmOV nm, OV.sc cidx, OV.sc sz, OV.sc 0, OV.sc 0]) ByteArray.empty
+
+def irXOV (e : IX) : OV :=
+  match e with
+  | IX.fap f as => OV.ctor 6 (olList [irNmOV f, irArgsOV as]) ByteArray.empty
+  | IX.pap f as => OV.ctor 7 (olList [irNmOV f, irArgsOV as]) ByteArray.empty
+  | IX.ap x as => OV.ctor 8 (olList [OV.sc x, irArgsOV as]) ByteArray.empty
+  | IX.ctor nm ci as => OV.ctor 0 (olList [irCtorInfoOV nm ci (List.length as), irArgsOV as]) ByteArray.empty
+  | IX.proj i x => OV.ctor 3 (olList [OV.sc i, OV.sc x]) ByteArray.empty
+  | IX.lnat m => OV.ctor 11 (olList [OV.ctor 0 (olList [OV.sc m]) ByteArray.empty]) ByteArray.empty
+  | IX.lstr s => OV.ctor 11 (olList [OV.ctor 1 (olList [OV.str s]) ByteArray.empty]) ByteArray.empty
+  | IX.box ty x => OV.ctor 9 (olList [irTy ty, OV.sc x]) ByteArray.empty
+  | IX.unbox x => OV.ctor 10 (olList [OV.sc x]) ByteArray.empty
+
+mutual
+partial def irBOV (b : IB) : OV :=
+  match b with
+  | IB.vdecl x ty e r => OV.ctor 0 (olList [OV.sc x, irTy ty, irXOV e, irBOV r]) ByteArray.empty
+  | IB.jdecl j p v r => OV.ctor 1 (olList [OV.sc j, OV.arr (olList [OV.ctor 0 (olList [OV.sc p, irTy 8]) (olBytes [0])]), irBOV v, irBOV r]) ByteArray.empty
+  | IB.cse x alts => OV.ctor 9 (olList [irNmOV "_lean0", OV.sc x, irTy 8, OV.arr (olList (irAOV alts))]) ByteArray.empty
+  | IB.ret x => OV.ctor 10 (olList [irArgOV x]) ByteArray.empty
+  | IB.jmp j x => OV.ctor 11 (olList [OV.sc j, irArgsOV [x]]) ByteArray.empty
+  | IB.inc x r => OV.ctor 6 (olList [OV.sc x, OV.sc 1, irBOV r]) (olBytes [1, 0])
+  | IB.unreach => OV.sc 12
+
+partial def irAOV (alts : IAL) : List OV :=
+  match alts with
+  | IAL.nil => []
+  | IAL.cons cn ci sz d b r =>
+    (if d then OV.ctor 1 (olList [irBOV b]) ByteArray.empty
+     else OV.ctor 0 (olList [irCtorInfoOV cn ci sz, irBOV b]) ByteArray.empty) :: irAOV r
+end
+
+partial def irParamsOV (ps : List (Nat × Nat)) : List OV :=
+  match ps with
+  | [] => []
+  | (x, t) :: r => OV.ctor 0 (olList [OV.sc x, irTy t]) (olBytes [0]) :: irParamsOV r
+
+def irDeclOV (d : IRD) : OV :=
+  OV.ctor 0 (olList [irNmOV d.dn, OV.arr (olList (irParamsOV d.dps)), irTy 7, irBOV d.dbody,
+    OV.ctor 0 (olList [OV.sc 0, OV.sc d.dmax, OV.sc d.dmax]) ByteArray.empty]) ByteArray.empty
+
+-- lean0 宣告 → IR 宣告
+partial def irParamEnv (ps : SL) (i : Nat) (env : List (String × Nat)) : List (String × Nat) :=
+  match ps with
+  | SL.nil => env
+  | SL.cons p r => irParamEnv r (i + 1) ((p, i) :: env)
+
+partial def irParamTys (k : Nat) (i : Nat) : List (Nat × Nat) :=
+  if natEq k 0 then [] else (i, 8) :: irParamTys (k - 1) (i + 1)
+
+def irFn (c : IRC) (nm : String) (ps : SL) (body : Expr) : IRD :=
+  (let np := slLen ps;
+   let np2 := if natEq np 0 then 1 else np;
+   let r := irE c (irParamEnv ps 1 []) (np2 + 1) body true (fun v m => IBR.mk (IB.ret v) m);
+   IRD.mk (irNmL nm) (irParamTys np2 1) (irRC r.ib) r.nx)
+
+partial def irDecls (c : IRC) (ds : DL) : List IRD :=
+  match ds with
+  | DL.nil => []
+  | DL.cons d r => (match d with
+    | Decl.funcD nm ps _ _ body => irFn c nm ps body :: irDecls c r
+    | Decl.lamD nm caps ps body => irFn c nm (slAppend caps ps) body :: irDecls c r
+    | _ => irDecls c r)
+
+-- 手寫的輔助宣告（需要 proj／ap／case 於 IO 結果，lean0 原始碼寫不出來）
+def irPrintD (nm : String) (getter : String) (nl : Bool) : IRD :=
+  if nl then
+    IRD.mk (irNmL nm) [(1, 8)] (IB.vdecl 2 7 (IX.lstr "\n") (IB.inc 1 (IB.vdecl 3 7 (IX.fap "String.append" [1, 2])
+      (IB.vdecl 4 8 (IX.fap (irNmL (if strEq getter "IO.getStdout" then "IO.print" else "IO.eprint")) [3]) (IB.ret 4))))) 4
+  else
+    IRD.mk (irNmL nm) [(1, 8)] (IB.vdecl 2 7 (IX.fap getter [0]) (IB.vdecl 3 7 (IX.proj 4 2) (IB.inc 3 (IB.inc 1
+      (IB.vdecl 4 7 (IX.ap 3 [1, 0]) (IB.vdecl 5 8 (IX.lnat 0) (IB.ret 5))))))) 5
+
+-- for x in e：e 是 List 時原樣、Array 時轉成 List（Array 物件落到預設分支）
+def irForInD : IRD :=
+  IRD.mk (irNmL "forInL") [(1, 8)] (IB.cse 1 (IAL.cons "List.nil" 0 0 false (IB.inc 1 (IB.ret 1))
+    (IAL.cons "List.cons" 1 2 false (IB.inc 1 (IB.ret 1))
+      (IAL.cons "_" 0 0 true (IB.inc 1 (IB.vdecl 2 8 (IX.fap "Array.toList" [0, 1]) (IB.ret 2))) IAL.nil)))) 2
+
+def irReadFileD : IRD :=
+  IRD.mk (irNmL "IO.FS.readFile") [(1, 8)] (IB.vdecl 2 7 (IX.fap "IO.FS.readFile" [1, 0]) (IB.cse 2
+    (IAL.cons "EST.Out.ok" 0 1 false (IB.vdecl 3 8 (IX.proj 0 2) (IB.inc 3 (IB.ret 3)))
+      (IAL.cons "EST.Out.error" 1 1 false (IB.vdecl 4 7 (IX.lstr "") (IB.ret 4)) IAL.nil)))) 4
+
+def irHandDecls : List IRD :=
+  [irPrintD "IO.print" "IO.getStdout" false, irPrintD "IO.eprint" "IO.getStderr" false,
+   irPrintD "IO.println" "IO.getStdout" true, irPrintD "IO.eprintln" "IO.getStderr" true,
+   irForInD, irReadFileD]
+
+-- 以 lean0 原始碼寫的內建函式（Init. 開頭的名稱直接呼叫 Lean 的外部函式）
+def irPreludeSrc : String :=
+"def ir_natEq (a : Nat) (b : Nat) : Bool := Init.Nat.decEq a b\n" ++
+"def ir_strEq (a : String) (b : String) : Bool := Init.String.decEq a b\n" ++
+"def ir_strLen (s : String) : Nat := Init.String.utf8ByteSize s\n" ++
+"def ir_strByte (s : String) (i : Nat) : Nat := if i < Init.String.utf8ByteSize s then Init.String.getUtf8Byte s i else 0\n" ++
+"def ir_strSub (s : String) (i : Nat) (j : Nat) : String := irStrSub s i (if Init.String.utf8ByteSize s < j then Init.String.utf8ByteSize s else j)\n" ++
+"def irStrSub (s : String) (i : Nat) (j : Nat) : String := if i < j then Init.String.Pos.Raw.extract s i j else \"\"\n" ++
+"def ir_natToStr (n : Nat) : String := Init.Nat.reprFast n\n" ++
+"def ir_byteStr (b : Nat) : String := Init.String.singleton (Init.Char.ofNat b)\n" ++
+"def ir_utf8Str (n : Nat) : String := Init.String.singleton (Init.Char.ofNat n)\n" ++
+"def ir_strConcat (xs : List String) : String := irStrConcat xs \"\"\n" ++
+"def irStrConcat (xs : List String) (acc : String) : String :=\n  match xs with\n  | List.nil => acc\n  | List.cons h t => irStrConcat t (acc ++ h)\n" ++
+"def ir_arrEmpty : Nat := Init.Array.mkEmpty 0\n" ++
+"def ir_arrPush (a : Nat) (x : Nat) : Nat := Init.Array.push a x\n" ++
+"def ir_arrSize (a : Nat) : Nat := Init.Array.size a\n" ++
+"def ir_arrGet (a : Nat) (i : Nat) : Nat := if i < Init.Array.size a then Init.Array.get!Internal 0 a i else 0\n" ++
+"def ir_arrSet (a : Nat) (i : Nat) (x : Nat) : Nat := if i < Init.Array.size a then Init.Array.set! a i x else a\n" ++
+"def ir_arrPop (a : Nat) : Nat := Init.Array.pop a\n" ++
+"def ir_arrToList (a : Nat) : Nat := Init.Array.toList a\n" ++
+"def irDriver (args : List String) : Nat := IO.print (compile (IO.FS.readFile (irLast args \"\")) (irDeps args) (ir_sysEnvStr \"LEAN0_OPTS\"))\n" ++
+"partial def irLast (xs : List String) (d : String) : String :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => d\n" ++
+"  | List.cons h t => irLast t h\n" ++
+"def irDeps (args : List String) : String := irDeps2 args\n" ++
+"partial def irDeps2 (xs : List String) : String :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => \"\"\n" ++
+"  | List.cons a t => (match t with\n" ++
+"    | List.nil => \"\"\n" ++
+"    | List.cons _ t2 => (match t2 with\n" ++
+"      | List.nil => IO.FS.readFile a\n" ++
+"      | List.cons _ _ => irDeps2 t))\n" ++
+"def ir_strLt (a : String) (b : String) : Bool := irStrLtGo a b 0\n" ++
+"partial def irStrLtGo (a : String) (b : String) (i : Nat) : Bool :=\n" ++
+"  if ir_strLen a <= i then i < ir_strLen b else if ir_strLen b <= i then false\n" ++
+"  else if ir_strByte a i == ir_strByte b i then irStrLtGo a b (i + 1) else ir_strByte a i < ir_strByte b i\n" ++
+"def ir_hsKey (s : String) : Nat := irHsGo s 0 7 % 4096\n" ++
+"partial def irHsGo (s : String) (i : Nat) (h : Nat) : Nat := if i < ir_strLen s then irHsGo s (i + 1) ((h * 31 + ir_strByte s i) % 1048573) else h\n" ++
+"def ir_layoutPos (s : String) (p : Nat) : Nat := irLayGo s (if ir_strLen s < p then ir_strLen s else p) 0 1\n" ++
+"partial def irLayGo (s : String) (i : Nat) (col : Nat) (blank : Nat) : Nat :=\n" ++
+"  if i == 0 then col * 2 + blank\n" ++
+"  else (let c := ir_strByte s (i - 1);\n" ++
+"        if c == 10 then col * 2 + blank\n" ++
+"        else irLayGo s (i - 1) (col + 1) (if c == 32 || c == 9 then blank else 0))\n" ++
+"def ir_sysEnvHas (k : String) : Bool := irOptSome (Init.IO.getEnv k)\n" ++
+"def ir_sysEnvStr (k : String) : String := irOptStr (Init.IO.getEnv k)\n" ++
+"def irOptSome (o : Nat) : Bool :=\n" ++
+"  match o with\n" ++
+"  | Option.none => false\n" ++
+"  | Option.some _ => true\n" ++
+"def irOptStr (o : Nat) : String :=\n" ++
+"  match o with\n" ++
+"  | Option.none => \"\"\n" ++
+"  | Option.some v => v\n" ++
+"def ir_sysMonoNs (u : Nat) : Nat := Init.IO.monoNanosNow\n" ++
+"def ir_strWrite (p : String) (s : String) : Nat := irUnit (Init.IO.FS.writeFile p s)\n" ++
+"def ir_baWrite (p : String) (b : Nat) : Nat := irUnit (Init.IO.FS.writeBinFile p b)\n" ++
+"def ir_baRead (p : String) : Nat := Init.IO.FS.readBinFile p\n" ++
+"def irUnit (x : Nat) : Nat := 0\n" ++
+"def ir_baEmpty : Nat := Init.ByteArray.emptyWithCapacity 0\n" ++
+"def ir_baPush (a : Nat) (x : Nat) : Nat := Init.ByteArray.push a x\n" ++
+"def ir_baSize (a : Nat) : Nat := Init.ByteArray.size a\n" ++
+"def ir_baGet (a : Nat) (i : Nat) : Nat := Init.ByteArray.get! a i\n" ++
+"def ir_baSet (a : Nat) (i : Nat) (x : Nat) : Nat := Init.ByteArray.set! a i x\n" ++
+"def ir_baAppend (a : Nat) (b : Nat) : Nat := Init.ByteArray.append a b\n" ++
+"def ir_baExtract (a : Nat) (s : Nat) (e : Nat) : Nat := Init.ByteArray.extract a s e\n" ++
+"def ir_baOfStr (s : String) : Nat := Init.String.toUTF8 s\n" ++
+"def ir_baToStr (a : Nat) : String := Init.String.fromUTF8! a\n" ++
+"def ir_baEq (a : Nat) (b : Nat) : Bool := irBaEqGo a b 0 (ir_baSize a) && ir_baSize a == ir_baSize b\n" ++
+"partial def irBaEqGo (a : Nat) (b : Nat) (i : Nat) (n : Nat) : Bool := if i < n then (ir_baGet a i == ir_baGet b i) && irBaEqGo a b (i + 1) n else true\n" ++
+"def ir_uOfNat (bits : Nat) (n : Nat) : Nat := n &&& irUMask bits\n" ++
+"def irUMask (bits : Nat) : Nat := Init.Nat.pow 2 bits - 1\n" ++
+"def ir_uCast (x : Nat) : Nat := x\n" ++
+"def ir_uArith (op : Nat) (bits : Nat) (a : Nat) (b : Nat) : Nat :=\n" ++
+"  (let m := irUMask bits;\n" ++
+"   let a2 := a &&& (Init.Nat.pow 2 64 - 1);\n" ++
+"   let b2 := b &&& (Init.Nat.pow 2 64 - 1);\n" ++
+"   if op == 0 then (a2 + b2) &&& m\n" ++
+"   else if op == 1 then (a2 + (m + 1) - (b2 &&& m)) &&& m\n" ++
+"   else if op == 2 then (a2 * b2) &&& m\n" ++
+"   else if op == 3 then (if b2 == 0 then 0 else a2 / b2) &&& m\n" ++
+"   else if op == 4 then (if b2 == 0 then a2 else a2 % b2) &&& m\n" ++
+"   else if op == 5 then a2 &&& b2 &&& m\n" ++
+"   else if op == 6 then (a2 ||| b2) &&& m\n" ++
+"   else if op == 7 then (a2 ^^^ b2) &&& m\n" ++
+"   else if op == 8 then (a2 <<< (b2 % bits)) &&& m\n" ++
+"   else if op == 9 then (a2 >>> (b2 % bits)) &&& m\n" ++
+"   else 0)\n" ++
+"def ir_iOfNat (n : Nat) : Nat := Init.Int.ofNat n\n" ++
+"def ir_iNeg (z : Nat) : Nat := Init.Int.neg z\n" ++
+"def ir_iToNat (z : Nat) : Nat := Init.Int.toNat z\n" ++
+"def ir_iNatAbs (z : Nat) : Nat := Init.Int.natAbs z\n" ++
+"def ir_iToStr (z : Nat) : String := if Init.Int.decLt z 0 then \"-\" ++ ir_natToStr (Init.Int.natAbs z) else ir_natToStr z\n" ++
+"def ir_iCmp (op : Nat) (a : Nat) (b : Nat) : Bool := if op == 0 then Init.Int.decLt a b else if op == 1 then Init.Int.decLe a b else Init.Int.decEq a b\n" ++
+"def ir_iArith (op : Nat) (a : Nat) (b : Nat) : Nat :=\n" ++
+"  if op == 0 then Init.Int.add a b else if op == 1 then Init.Int.sub a b else if op == 2 then Init.Int.mul a b\n" ++
+"  else if Init.Int.decEq b 0 then (if op == 3 then 0 else a)\n" ++
+"  else if op == 3 then Init.Int.ediv a b else Init.Int.emod a b\n" ++
+"def ir_fArith (op : Nat) (a : Nat) (b : Nat) : Nat :=\n" ++
+"  if op == 0 then Init.Float.add a b else if op == 1 then Init.Float.sub a b else if op == 2 then Init.Float.mul a b else Init.Float.div a b\n" ++
+"def ir_fCmp (op : Nat) (a : Nat) (b : Nat) : Bool :=\n" ++
+"  if op == 0 then Init.Float.decLt a b else if op == 1 then Init.Float.decLe a b else Init.Float.beq a b\n" ++
+"def ir_fNeg (a : Nat) : Nat := Init.Float.neg a\n" ++
+"def ir_fAbs (a : Nat) : Nat := Init.Float.abs a\n" ++
+"def ir_fSqrt (a : Nat) : Nat := Init.Float.sqrt a\n" ++
+"def ir_fFloor (a : Nat) : Nat := Init.Float.floor a\n" ++
+"def ir_fCeil (a : Nat) : Nat := Init.Float.ceil a\n" ++
+"def ir_fRound (a : Nat) : Nat := Init.Float.round a\n" ++
+"def ir_fExp (a : Nat) : Nat := Init.Float.exp a\n" ++
+"def ir_fLog (a : Nat) : Nat := Init.Float.log a\n" ++
+"def ir_fSin (a : Nat) : Nat := Init.Float.sin a\n" ++
+"def ir_fCos (a : Nat) : Nat := Init.Float.cos a\n" ++
+"def ir_fPow (a : Nat) (b : Nat) : Nat := Init.Float.pow a b\n" ++
+"def ir_fOfNat (n : Nat) : Nat := Init.Float.ofNat n\n" ++
+"def ir_fToStr (a : Nat) : String := Init.Float.toString a\n" ++
+"def ir_fToU64 (a : Nat) : Nat := Init.UInt64.toNat (Init.Float.toUInt64 a)\n" ++
+"partial def irDSkip (d : String) (i : Nat) : Nat :=\n" ++
+"  (let c := ir_strByte d i;\n" ++
+"   if c == 80 then irDSkip d (irDSkip d (i + 1))\n" ++
+"   else if c == 76 || c == 65 || c == 79 then irDSkip d (i + 1)\n" ++
+"   else i + 1)\n" ++
+"def ir_showD (d : String) (a : Nat) : String := irShowAt d 0 a\n" ++
+"partial def irShowAt (d : String) (i : Nat) (a : Nat) : String :=\n" ++
+"  (let c := ir_strByte d i;\n" ++
+"   if c == 78 then ir_natToStr a\n" ++
+"   else if c == 66 then (if a == 0 then \"false\" else \"true\")\n" ++
+"   else if c == 83 then a\n" ++
+"   else if c == 67 then ir_utf8Str a\n" ++
+"   else if c == 85 then \"()\"\n" ++
+"   else if c == 70 then ir_fToStr a\n" ++
+"   else if c == 73 then ir_iToStr a\n" ++
+"   else if c == 80 then irShowP d i a\n" ++
+"   else if c == 76 then \"[\" ++ irShowL d (i + 1) a true ++ \"]\"\n" ++
+"   else if c == 65 then \"#[\" ++ irShowL d (i + 1) (ir_arrToList a) true ++ \"]\"\n" ++
+"   else if c == 79 then irShowO d i a\n" ++
+"   else if c == 89 then \"[\" ++ irShowY a 0 (ir_baSize a) ++ \"]\"\n" ++
+"   else \"\")\n" ++
+"def irShowP (d : String) (i : Nat) (a : Nat) : String :=\n" ++
+"  match a with\n" ++
+"  | Prod.mk x y => \"(\" ++ irShowAt d (i + 1) x ++ \", \" ++ irShowAt d (irDSkip d (i + 1)) y ++ \")\"\n" ++
+"def irShowO (d : String) (i : Nat) (a : Nat) : String :=\n" ++
+"  match a with\n" ++
+"  | Option.none => \"none\"\n" ++
+"  | Option.some x => \"(some \" ++ irShowAt d (i + 1) x ++ \")\"\n" ++
+"partial def irShowL (d : String) (i : Nat) (xs : Nat) (first : Bool) : String :=\n" ++
+"  match xs with\n" ++
+"  | List.nil => \"\"\n" ++
+"  | List.cons h t => (if first then \"\" else \", \") ++ irShowAt d i h ++ irShowL d i t false\n" ++
+"partial def irShowY (a : Nat) (i : Nat) (n : Nat) : String :=\n" ++
+"  if i < n then (if i == 0 then \"\" else \", \") ++ ir_natToStr (ir_baGet a i) ++ irShowY a (i + 1) n else \"\"\n" ++
+"def ir_eqD (d : String) (a : Nat) (b : Nat) : Bool := irEqAt d 0 a b\n" ++
+"partial def irEqAt (d : String) (i : Nat) (a : Nat) (b : Nat) : Bool :=\n" ++
+"  (let c := ir_strByte d i;\n" ++
+"   if c == 78 || c == 66 || c == 67 then a == b\n" ++
+"   else if c == 83 then ir_strEq a b\n" ++
+"   else if c == 85 then true\n" ++
+"   else if c == 73 then Init.Int.decEq a b\n" ++
+"   else if c == 70 then Init.Float.beq a b\n" ++
+"   else if c == 89 then ir_baEq a b\n" ++
+"   else if c == 80 then irEqP d i a b\n" ++
+"   else if c == 76 then irEqL d (i + 1) a b\n" ++
+"   else if c == 65 then ir_arrSize a == ir_arrSize b && irEqL d (i + 1) (ir_arrToList a) (ir_arrToList b)\n" ++
+"   else if c == 79 then irEqO d i a b\n" ++
+"   else a == b)\n" ++
+"def irEqP (d : String) (i : Nat) (a : Nat) (b : Nat) : Bool :=\n" ++
+"  match a with\n" ++
+"  | Prod.mk a1 a2 => (match b with\n" ++
+"    | Prod.mk b1 b2 => irEqAt d (i + 1) a1 b1 && irEqAt d (irDSkip d (i + 1)) a2 b2)\n" ++
+"def irEqO (d : String) (i : Nat) (a : Nat) (b : Nat) : Bool :=\n" ++
+"  match a with\n" ++
+"  | Option.none => (match b with\n" ++
+"    | Option.none => true\n" ++
+"    | Option.some _ => false)\n" ++
+"  | Option.some x => (match b with\n" ++
+"    | Option.none => false\n" ++
+"    | Option.some y => irEqAt d (i + 1) x y)\n" ++
+"partial def irEqL (d : String) (i : Nat) (a : Nat) (b : Nat) : Bool :=\n" ++
+"  match a with\n" ++
+"  | List.nil => (match b with\n" ++
+"    | List.nil => true\n" ++
+"    | List.cons _ _ => false)\n" ++
+"  | List.cons x xs => (match b with\n" ++
+"    | List.nil => false\n" ++
+"    | List.cons y ys => irEqAt d i x y && irEqL d i xs ys)\n"
+
+-- main 的包裝：main (w : void) 或 main (args : List String) (w : void)，回傳 EST.Out.ok
+def irMainD (c : IRC) : List IRD :=
+  if natEq (fnArity c.ids "main") 0 then
+    (if natEq (fnArity c.ids "compile") 4 then
+      [IRD.mk "main" [(1, 8), (2, 13)] (IB.inc 1 (IB.vdecl 3 8 (IX.fap (irNmL "irDriver") [1])
+        (IB.vdecl 4 8 (IX.lnat 0) (IB.vdecl 5 7 (IX.ctor "EST.Out.ok" 0 [4]) (IB.ret 5))))) 5]
+     else [])
+  else if natEq (fnArity c.ids "main") 1 then
+    (let tail := IB.vdecl 4 8 (IX.lnat 0) (IB.vdecl 5 7 (IX.ctor "EST.Out.ok" 0 [4]) (IB.ret 5));
+     [IRD.mk "main" [(1, 13)] (IB.vdecl 2 8 (IX.fap (irNmL "main") [0])
+       (if mainUnit c.ids then tail
+        else IB.inc 2 (IB.vdecl 3 8 (IX.fap (irNmL "ir_natToStr") [2]) (IB.inc 3 (IB.vdecl 6 8 (IX.fap (irNmL "IO.println") [3]) tail))))) 6])
+  else
+    [IRD.mk "main" [(1, 8), (2, 13)] (IB.inc 1 (IB.vdecl 3 8 (IX.fap (irNmL "main") [1])
+      (if mainUnit c.ids then IB.vdecl 4 8 (IX.lnat 0) (IB.vdecl 5 7 (IX.ctor "EST.Out.ok" 0 [4]) (IB.ret 5))
+       else IB.inc 3 (IB.vdecl 5 7 (IX.ctor "EST.Out.ok" 0 [3]) (IB.ret 5))))) 5]
+
+
+-- 只保留從 main 可達的 IR 宣告（prelude 裡用到不支援原語的函式若沒被用到就不報錯）
+mutual
+partial def irRefsB (b : IB) (acc : List String) : List String :=
+  match b with
+  | IB.vdecl _ _ e r => (match e with
+    | IX.fap f _ => irRefsB r (f :: acc)
+    | IX.pap f _ => irRefsB r (f :: acc)
+    | _ => irRefsB r acc)
+  | IB.jdecl _ _ v r => irRefsB r (irRefsB v acc)
+  | IB.cse _ alts => irRefsA alts acc
+  | IB.inc _ r => irRefsB r acc
+  | _ => acc
+
+partial def irRefsA (alts : IAL) (acc : List String) : List String :=
+  match alts with
+  | IAL.nil => acc
+  | IAL.cons _ _ _ _ b r => irRefsA r (irRefsB b acc)
+end
+
+partial def irFindD (ds : List IRD) (n : String) : List IRD :=
+  match ds with
+  | [] => []
+  | d :: r => if strEq d.dn n then [d] else irFindD r n
+
+partial def irHasS (xs : List String) (x : String) : Bool :=
+  match xs with
+  | [] => false
+  | y :: r => strEq x y || irHasS r x
+
+partial def irReachGo (ds : List IRD) (work : List String) (seen : List String) (out : List IRD) : List IRD :=
+  match work with
+  | [] => List.reverse out
+  | w :: r => if irHasS seen w then irReachGo ds r seen out
+    else (match irFindD ds w with
+      | [] => irReachGo ds r (w :: seen) out
+      | d :: _ => irReachGo ds (irRefsB d.dbody r) (w :: seen) (d :: out))
+
+partial def irDeclsErr (ds : List IRD) : String :=
+  match ds with
+  | [] => ""
+  | d :: r => (let a := irErrB d.dbody; if strEq a "" then irDeclsErr r else d.dn ++ "：" ++ a)
+
+partial def irDeclsOV (ds : List IRD) : List OV :=
+  match ds with
+  | [] => []
+  | d :: r => irDeclOV d :: irDeclsOV r
+
+-- 整個程式（已 lift 的 DL）→ .olean 位元組；錯誤時回傳 "#error ..." 文字的位元組
+def irOlean (modName : String) (prog : DL) : ByteArray :=
+  (let all := appendDL prog (parseSrc (lexFrom irPreludeSrc 0));
+   let c := IRC.mk (withIdx all);
+   let ds := irReachGo (irDecls c all ++ irHandDecls ++ irMainD c) ["main"] [] [];
+   let err := irDeclsErr ds;
+   if strEq err "" then olFile modName (olModuleDataE [olEntry "Lean.IR.declMapExt" (irDeclsOV ds)])
+   else ("#error " ++ err ++ "\n").toUTF8)
+
+
+def irErrBytes (s : String) : ByteArray := ("#error " ++ s ++ "\n").toUTF8
+
+def compileExpIR (modName : String) (ds0 : DL) : ByteArray :=
+  (let ds := pruneProg ds0;
+   match elabProgram ds with
+   | SD.mk st out => (match st with
+     | TSt.mk _ _ e _ => if strEq e "" then irOlean modName (liftProg (balProg out)) else irErrBytes e))
+
+-- v3.1 LEAN0_OPTS=--olean-ir=<Mod>：與 compileDL 相同的前段，最後輸出含 IR 的 .olean
+def compileIR (modName : String) (ds0 : DL) : ByteArray :=
+  if hasErrD ds0 then irErrBytes "syntax error"
+  else if strEq (mutProgErr ds0) "" then
+    (let rn := resolveNs ds0;
+     let de := dupDeclErr rn (countDL (parseSrc (lexFrom preludeSrc 0)));
+     if strEq de "" then compileExpIR modName (desugarProg (expandAll rn)) else irErrBytes de)
+  else irErrBytes (mutProgErr ds0)
+
 -- v2.10 除錯：LEAN0_OPTS=--tokens 印出前處理（abbrev／let rec）之後的記號（行:欄 記號）
 def tokDump1 (t : Tok) : String :=
   match t with
@@ -8287,6 +9050,7 @@ def tokDump (src : String) : String :=
 def compile (src deps opts : String) : String :=
   if strEq opts "--tokens" then tokDump src
   else if startsWith opts "--olean=" then String.fromUTF8! (oleanOf (strSub opts 8 (strLen opts)) src)
+  else if startsWith opts "--olean-ir=" then String.fromUTF8! (compileIR (strSub opts 11 (strLen opts)) (parseSrc (lexFrom (preludeSrc ++ src) 0)))
   else if strEq opts "--prelude" || strEq opts "--module" || strEq opts "--interface" then compileDLM src deps opts
   else compileDL (parseSrc (lexFrom (preludeSrc ++ src) 0))
 
@@ -8337,12 +9101,13 @@ def usageMsg : String :=
 "  --ds        dump desugared declarations\n" ++
 "  --stats     print token/decl counts to stderr\n" ++
 "  LEAN0_OPTS=--olean=<Mod> with -o <file>: write an empty-module .olean (v3.0)\n" ++
+"  LEAN0_OPTS=--olean-ir=<Mod> with -o <file>: write a .olean with Lean IR, runnable by ruolean (v3.1)\n" ++
 "  --version   print version\n" ++
 "  --help      show this help"
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v3.0"
+    IO.println "lean0 v3.1"
     return 0
   if args.contains "--help" then
     IO.println usageMsg
@@ -8358,6 +9123,11 @@ def main (args : List String) : IO UInt32 := do
     let optso ← IO.getEnv "LEAN0_OPTS"
     let opts := match optso with | some v => v | none => ""
     let toks := lexFrom (preludeSrc ++ src) 0
+    if startsWith opts "--olean-ir=" then
+      (match (List.zip args (args.drop 1)).filterMap (fun p => match p with | ("-o", v) => some v | _ => none) |>.head? with
+       | some f => IO.FS.writeBinFile f (compileIR (strSub opts 11 (strLen opts)) (parseSrc toks))
+       | none => IO.eprintln "--olean-ir 需要 -o <檔案>")
+      return 0
     if startsWith opts "--olean=" then
       (match (List.zip args (args.drop 1)).filterMap (fun p => match p with | ("-o", v) => some v | _ => none) |>.head? with
        | some f => IO.FS.writeBinFile f (oleanOf (strSub opts 8 (strLen opts)) src)

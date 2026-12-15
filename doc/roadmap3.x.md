@@ -32,23 +32,24 @@
 | 版本 | 主題 | 關鍵交付 | 驗收 |
 |---|---|---|---|
 | v3.0 ✅ | olean 寫出器 | 以 Lean 4.36 compacted region 格式寫出 `.olean`（檔頭、物件圖、`Name`、`ModuleData`） | `ruolean inspect` 與真 Lean 的 `#eval` 讀回內容一致 |
-| v3.1 | λRC IR 輸出 | lean0 的 typed IR 降到 Lean 的 `IR.Decl`（`FnBody`/`Expr`/`IRType`），寫進 olean 的 IR 擴充 | `ruolean run X.olean main` 輸出與 lean0 原生執行逐位元一致；lean0 自舉產物可在 ruolean 上跑 |
-| v3.2 | kernel `Expr` | 為每個宣告產生 kernel 層 `Expr`／`ConstantInfo`（先限 inductive、def、structure） | 真 Lean `import` lean0 產出的 olean 並 `#check`／`#eval` 成功；kernel 重新檢查通過 |
-| v3.3 | 讀真 `Init` | lean0 讀真 Lean 的 `Init` olean（名稱、型別、IR），用真 `Nat`/`List`/`String`/`Array` 取代自帶 prelude | lean0 程式 `import Init` 後編譯，連結真 Lean 的 runtime（或在 ruolean 執行） |
-| v3.4 | Elab I | 依值型別 `Expr`、universe、metavariable、一階 pattern unification；`--check` | 依值型別小語料 `#check` 結果與真 Lean 一致 |
-| v3.5 | Elab II | 型別類合成（tabled resolution）、隱式參數、coercion、`do` 記法完整版 | `Init` 中非 tactic 檔案可由 lean0 elaborate 並產出 olean，真 Lean kernel 接受 |
-| v3.6 | 巨集與語法擴充 | `syntax`／`macro_rules`／`notation`、可擴充 parser（Pratt＋token table） | `Init/Prelude.lean`、`Init/Core.lean` 剖析與展開結果與真 Lean 一致 |
-| v3.7 | Tactic I | `intro`/`exact`/`apply`/`rfl`/`rw`/`cases`/`induction`，證明由 kernel 驗證 | `Init` 中簡單引理（`Nat.add_comm` 量級）可證 |
-| v3.8 | Tactic II | `simp`（含 simp set、`@[simp]` 屬性）、`omega`、`decide` | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用） |
-| v3.9 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
+| v3.1 ✅ | λRC IR 輸出 | lean0 的程式降到 Lean 的 `IR.Decl`（`FnBody`/`Expr`/`IRType`），寫進 olean 的 `Lean.IR.declMapExt` | 83 個黃金測試 `ruolean run X.olean main` 輸出正確；lean0 自己編成 IR 後在 ruolean 上編譯 `lean0.lean`，C 輸出與原生逐位元相同 |
+| v3.2 | IR 品質 | 真正的所有權：最後一次使用、`dec`、借用參數推斷，讓 `Array.set!` 等就地更新；字串改用 UTF-8 安全的操作；`#ext:` FFI | 記憶體不再只增不減（自我編譯的峰值記憶體下降）；ruolean 執行 lean0 的時間記錄並縮短 |
+| v3.3 | kernel `Expr` | 為每個宣告產生 kernel 層 `Expr`／`ConstantInfo`（先限 inductive、def、structure） | 真 Lean `import` lean0 產出的 olean 並 `#check`／`#eval` 成功；kernel 重新檢查通過 |
+| v3.4 | 讀真 `Init` | lean0 讀真 Lean 的 `Init` olean（名稱、型別、IR），用真 `Nat`/`List`/`String`/`Array` 取代自帶 prelude | lean0 程式 `import Init` 後編譯，連結真 Lean 的 runtime（或在 ruolean 執行） |
+| v3.5 | Elab I | 依值型別 `Expr`、universe、metavariable、一階 pattern unification；`--check` | 依值型別小語料 `#check` 結果與真 Lean 一致 |
+| v3.6 | Elab II | 型別類合成（tabled resolution）、隱式參數、coercion、`do` 記法完整版 | `Init` 中非 tactic 檔案可由 lean0 elaborate 並產出 olean，真 Lean kernel 接受 |
+| v3.7 | 巨集與語法擴充 | `syntax`／`macro_rules`／`notation`、可擴充 parser（Pratt＋token table） | `Init/Prelude.lean`、`Init/Core.lean` 剖析與展開結果與真 Lean 一致 |
+| v3.8 | Tactic I | `intro`/`exact`/`apply`/`rfl`/`rw`/`cases`/`induction`，證明由 kernel 驗證 | `Init` 中簡單引理（`Nat.add_comm` 量級）可證 |
+| v3.9 | Tactic II | `simp`（含 simp set、`@[simp]` 屬性）、`omega`、`decide` | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用） |
+| v3.10 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
 | v4.x | Mathlib | 補齊 Mathlib 用到的 tactic 與 elaborator 功能；平行建置 | Mathlib 全部建置；時間與真 Lean 比較 |
 
 ## 3. 速度目標
 
 - v3.1 起每版記錄三個數字：lean0 自舉時間、`ruolean run` 執行 lean0 產物的
   時間、與真 Lean 編譯同一份程式的時間。
-- v3.5 起 elaboration 速度與真 Lean 比較（同一檔案、同一台機器）；目標是
-  v3.9 時在 `Init` 建置上不慢於真 Lean 的 1.5 倍，v4.x 追平或更快。
+- v3.6 起 elaboration 速度與真 Lean 比較（同一檔案、同一台機器）；目標是
+  v3.10 時在 `Init` 建置上不慢於真 Lean 的 1.5 倍，v4.x 追平或更快。
 - 加速手段：平行 elaborate（每個宣告獨立）、olean 以 mmap 載入、符號表
   雜湊化（v2.8 進行）、ruolean 的 JIT 機器碼快取。
 
@@ -68,3 +69,9 @@
 - 2026-12-15（v3.0）：olean 寫出器完成。驗收改為更嚴格的「空模組與 `lean -o` 逐位元相同」（7 個模組名稱）＋真 Lean
   `import` 成功＋`ruolean inspect` 讀得懂。寫出器用 lean0 子集寫成（`lean0.lean` 第 11 節），種子與自編譯產物輸出相同。
   基底位址算法（`Name.hash % 0x7f0000000000`，64 KiB 對齊）與結構共用都對照 Lean 原始碼確認。
+- 2026-12-15（v3.1）：IR 後端完成（`lean0.lean` 第 12 節）。`LEAN0_OPTS=--olean-ir=<模組名>` 把程式（含用到的 prelude，
+  另以 `Init.*` 外部函式重寫的 IR 版 prelude）降成 Lean IR，寫進 `.olean`。83 個黃金測試在 ruolean 上全部通過；
+  lean0 自我編譯在 ruolean 上產出與原生逐位元相同的 C。速度紀錄：原生 lean0 自我編譯 0.35 秒；ruolean 執行
+  IR 版 lean0 自我編譯 6.4 秒（main 5.7 秒，其中惰性 JIT 約 1 秒）。RC 目前是保守的「只 inc 不 dec」，
+  所以插入一版 v3.2「IR 品質」處理所有權與就地更新，原 v3.2 以後順延一號。ruolean 需用
+  `LEAN_INCLUDE=<lean>/include cargo build --release` 建置（lean.h 內嵌函式如 `String.getUtf8Byte`）。

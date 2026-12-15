@@ -206,5 +206,20 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   `% 0x7f0000000000`，再對齊 64 KiB。`Name` 的雜湊（MurmurHash64A 種子 11 與 `mixHash`）存在建構子的純量區。
 - v3.0 寫出的是「空模組」的 `ModuleData`：`import Init`（一般與 meta 各一筆）、沒有常數、兩筆環境擴充
   （`modPkgExt`、`deprecatedModuleExt`）。對空的 Lean 檔，結果與 `lean -o` 逐位元相同；真 Lean 可以 `import` 它，
-  `ruolean inspect` 讀得懂。程式裡的定義還不會寫進去：常數（kernel `Expr`）在 v3.2、IR 在 v3.1。
+  `ruolean inspect` 讀得懂。程式裡的定義：IR 見第 10 節（v3.1），常數（kernel `Expr`）在 v3.3。
 
+
+## 10. Lean IR 輸出（v3.1）
+
+- `LEAN0_OPTS=--olean-ir=<模組名> lean0 X.lean > X.olean`，或 `lean0 X.lean -o X.olean` 搭配同一個 `LEAN0_OPTS`。
+  產生的 `.olean` 在 `Lean.IR.declMapExt` 裡放 Lean 4.36 的 `IR.Decl`，可用
+  `LEAN_LIB=<lean>/lib/lean ruolean run X.olean main [參數…]` 執行。
+- 宣告名稱是 `_lean0.<原名>`；入口是 `main`：`def main : IO Unit` 對應 `main (w : void)`，
+  `def main (args : List String)` 對應 `main (args : tobj) (w : void)`，純值的 `main` 會印出結果。
+- 型別一律是 `tobj`（Nat、Char 等都是 boxed），呼叫 `Init` 外部函式時依呼叫慣例表（`irSig`）
+  轉成 `u8`/`u32`/`u64`/`float` 等純量；`IO` 函式傳 `◾` 當 world，取 `EST.Out` 的欄位 0。
+- prelude 有一份 IR 專用版本（`irPreludeSrc`，函式名 `ir_<內建名>`），用 `Init` 的 `String`、`Array`、
+  `ByteArray`、`Int`、`Float` 外部函式實作 lean0 的內建原語；只會寫出從 `main` 可達的宣告。
+- 限制：RC 只 inc 不 dec（不會出錯但記憶體只增不減、沒有就地更新）；Lean 字串必須是合法 UTF-8，
+  所以在非字元邊界切開的位元組字串操作結果會不同；`@[extern]`／`#ext:` FFI 尚不支援。
+- 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加自我編譯比對）。

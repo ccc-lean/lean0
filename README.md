@@ -99,6 +99,15 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.1 变更（Lean IR 输出，ruolean 执行）
+
+- `LEAN0_OPTS=--olean-ir=<模组名> lean0 X.lean > X.olean`：把程式降成 Lean 4.36 的 IR（`IR.Decl`），写进 `.olean`，
+  用 `ruolean run X.olean main` 执行。83 个黄金测试在 ruolean 上输出全部正确。
+- lean0 自己编成 IR 之后，在 ruolean 上编译 `lean0.lean`，产生的 C 与原生 lean0 逐位元相同（6.4 秒；原生 0.35 秒）。
+- `.olean` 写出器的结构共用改用杂凑表（以前是线性串列，大模组要好几分钟，现在 3 秒）。
+- 修正：超过 2^31 的 `Int` 字面量改走 `Int.ofNat`（Lean 的 `Int` 小值只到 32 位元）。
+- 新测试 `tools/ir_test.sh`（纳入 `tools/ci.sh`，有 `RUOLEAN` 与 `LEAN_LIB` 才跑）。
+
 ## v3.0 变更（.olean 写出器）
 
 - `LEAN0_OPTS=--olean=<模组名> lean0 X.lean > X.olean` 写出 Lean 4.36 格式的 `.olean`（compacted region、header v2）：
