@@ -21236,6 +21236,13 @@ partial def qiElabCtor (s : QS) (bs : List QBd) (ty : QX) (pre : List QBd) (fuel
    | _ => r2)
 
 -- 欄位的 sort level（結果 universe 的推斷）；用到暫時的 ‹r› 的略過
+-- v3.17：Lean 的 accLevel 把欄位的 level（正規化後）的 max／imax 拆開，每一項分別是 ≤ ?r 的條件
+partial def qiDeImax (l : QL) : QL :=
+  match l with
+  | QL.max a b => QL.max (qiDeImax a) (qiDeImax b)
+  | QL.imax a b => QL.max (qiDeImax a) (qiDeImax b)
+  | _ => l
+
 partial def qiFieldLvls (s : QS) (t : QE) (acc : List QL) : List QL :=
   match t with
   | QE.pi n bi d b =>
@@ -21245,13 +21252,6 @@ partial def qiFieldLvls (s : QS) (t : QE) (acc : List QL) : List QL :=
      let s2 := qSrAddFv s n bi d;
      qiFieldLvls s2 (qeInst b 0 (QE.fv s.nx)) (acc ++ ((l.filter (fun x => !(qMem (qLParams x []) "‹r›"))).map (fun x => qiDeImax (qlNorm x)))))
   | _ => acc
-
--- v3.17：Lean 的 accLevel 把欄位的 level（正規化後）的 max／imax 拆開，每一項分別是 ≤ ?r 的條件
-partial def qiDeImax (l : QL) : QL :=
-  match l with
-  | QL.max a b => QL.max (qiDeImax a) (qiDeImax b)
-  | QL.imax a b => QL.max (qiDeImax a) (qiDeImax b)
-  | _ => l
 
 partial def qiLvMax (ls : List QL) : QL :=
   match ls with
@@ -22337,14 +22337,21 @@ def qNtSig (is : List QNtI) : String :=
   String.join (is.map (fun i => if strEq i.nnm "" then qCharsS ((i.nsym.toList.filter (fun c => c != ' '))) else "_"))
 
 -- 登記一個記法／syntax：佔位記號、展開（rhs 為空表示只有 syntax，等 macro_rules）、unexpander，並產生 ParserDescr 常數
-def qNtReg (s : QS) (vs : List QBd) (stk : List QSc) (is : List QNtI) (p : Nat) (rhs : String) (mkUnx : Bool) : QCO :=
+-- v3.17：syntax／notation 的 (name := x)
+partial def qNtNameOf (ts : TL) : String :=
+  if qTok ts "(" then
+    (if strEq (idText (tokOf (restOf ts))) "name" && qTok (restOf (restOf ts)) ":=" then idText (tokOf (restOf (restOf (restOf ts))))
+     else qNtNameOf (qSkipTo ts ")"))
+  else ""
+
+def qNtReg (s : QS) (vs : List QBd) (stk : List QSc) (is : List QNtI) (p : Nat) (rhs : String) (mkUnx : Bool) (nmo : String) : QCO :=
   (let env := s.env;
    let trl := (match is with | i :: _ => !(strEq i.nnm "") | [] => false);
    let key := if trl then is.drop 1 else is;
    let ksym := (match key with | i :: _ => i.nsym | [] => "");
    let rest := key.drop 1;
    let lhsP := (match is with | i :: _ => i.npr | [] => 0);
-   let kind := qNtKind is;
+   let kind := if strEq nmo "" then qNtKind is else nmo;
    if strEq ksym "" || is.isEmpty then QCO.mk s "錯誤: 不支援的記法形式\n" vs stk
    else
      (let idx := natToStr env.unts.length;
@@ -22428,6 +22435,7 @@ def qNtCmd (s : QS) (vs : List QBd) (stk : List QSc) (c : String) : QCO :=
    let hasP := qTok ts1 ":";
    let p0 := if hasP then qNtPrecW (restOf ts1) else 1022;
    let ts2 := qNtSkipP (if hasP then restOf (restOf ts1) else ts1);
+   let nmo := qNtNameOf (if hasP then restOf (restOf ts1) else ts1);
    let rhs0 := String.intercalate "=>" ((c.splitOn "=>").drop 1);
    if strEq w "macro_rules" then
      (let alts := (c.splitOn "| `(").drop 1;
@@ -22435,11 +22443,11 @@ def qNtCmd (s : QS) (vs : List QBd) (stk : List QSc) (c : String) : QCO :=
       QCO.mk { s2 with err := "" } (if strEq s2.err "" then "" else "錯誤: " ++ s2.err ++ "\n") vs stk)
    else if strEq w "syntax" then
      (let is := qSynItems ts2 [];
-      qNtReg s vs stk is p0 "" false)
+      qNtReg s vs stk is p0 "" false nmo)
    else if strEq w "macro" then
      (let is := qSynItems ts2 [];
       let is2 := is.map (fun i => if strEq i.nnm "" then i else QNtI.mk "" ("lean0Q_" ++ i.nnm) i.npr);
-      qNtReg s vs stk is2 p0 (qAntiq (qQuotBody rhs0)) false)
+      qNtReg s vs stk is2 p0 (qAntiq (qQuotBody rhs0)) false nmo)
    else
      (let sy := qNtFirstStr ts2;
       let p := if hasP then p0 else 1024;
@@ -22454,7 +22462,7 @@ def qNtCmd (s : QS) (vs : List QBd) (stk : List QSc) (c : String) : QCO :=
       let pn := if hasP then p0 else if lastAtom then 1024 else 1022;
       let rhs := if strEq w "notation" then rhs0
         else if strEq w "prefix" || strEq w "postfix" then fw ++ " lean0NtA" else fw ++ " lean0NtA lean0NtB";
-      qNtReg s vs stk is (if strEq w "notation" then pn else p) rhs true))
+      qNtReg s vs stk is (if strEq w "notation" then pn else p) rhs true nmo))
 
 def qCmdD (s : QS) (vs : List QBd) (stk : List QSc) (c : String) : QCO :=
   if qNtIsCmd c then qNtCmd s vs stk c else qCmdD0 s vs stk (qUserPre s.env c)
