@@ -11575,6 +11575,8 @@ structure QEnv where
   idx : Array (List QIx)
   als : List (String × String)
   coes : List (String × List Nat)
+  sts : List (String × List (String × String))
+  anons : List String
   deriving Inhabited
 
 def qBk (h : Nat) : Nat := h % 65536
@@ -11602,18 +11604,34 @@ def qCoes (fs : List OF) : List (String × List Nat) :=
      let info := ofFld fs pr 1;
      (ofName fs (ofFld fs pr 0), [ofNat (ofFld fs info 0), ofNat (ofFld fs info 1), ofScB fs info 0])))
 
-partial def qLoad (lib : String) (ms : List String) (mi : Nat) (mods : Array (List OF)) (t : Array (List QIx)) (als : List (String × String)) (cs : List (String × List Nat)) : QEnv :=
+-- 結構的欄位（structureExt：名稱 → [(欄位名, 子物件的父結構名或 "")]，依欄位順序）
+def qStructs (fs : List OF) : List (String × List (String × String)) :=
+  (ofExt fs "_private.Lean.Structure.0.Lean.structureExt").map (fun si =>
+    (let fis := (ofArr fs (ofFld fs si 2)).map (fun fi =>
+       (ofName fs (ofFld fs fi 0), (let o := ofFld fs fi 2; if o % 2 == 1 then "" else ofName fs (ofFld fs o 0))));
+     (ofName fs (ofFld fs si 0), (ofArr fs (ofFld fs si 1)).map (fun fnm =>
+       (let nm := ofName fs fnm;
+        (nm, (match fis.filter (fun q => (match q with
+           | (a, _) => strEq a nm)) with
+          | (_, par) :: _ => par
+          | [] => "")))))))
+
+-- @[pp_using_anonymous_constructor] 的結構
+def qAnons (fs : List OF) : List String :=
+  (ofExt fs "Lean.ppUsingAnonymousConstructorAttr").map (fun n => ofName fs n)
+
+partial def qLoad (lib : String) (ms : List String) (mi : Nat) (mods : Array (List OF)) (t : Array (List QIx)) (als : List (String × String)) (cs : List (String × List Nat)) (sts : List (String × List (String × String))) (ans : List String) : QEnv :=
   match ms with
-  | [] => QEnv.mk mods t als cs
+  | [] => QEnv.mk mods t als cs sts ans
   | m :: r =>
     (let fs := ofOpen (ofModPath lib m ".olean");
      let root := ofRoot fs;
      let nms := ofFld fs root 1;
      let t2 := qIdxMod fs mi nms (ofFld fs root 2) 0 (ofArrN fs nms) t;
-     qLoad lib r (mi + 1) (mods.push fs) t2 (qAliases fs ++ als) (qCoes fs ++ cs))
+     qLoad lib r (mi + 1) (mods.push fs) t2 (qAliases fs ++ als) (qCoes fs ++ cs) (qStructs fs ++ sts) (qAnons fs ++ ans))
 
 def qEnvLoad (lib : String) : QEnv :=
-  qLoad lib (ofModules lib "Init") 0 Array.empty (Array.replicate 65536 []) [] []
+  qLoad lib (ofModules lib "Init") 0 Array.empty (Array.replicate 65536 []) [] [] [] []
 
 -- 找到的常數：所在檔案與 ConstantInfo 的位址
 structure QC where
@@ -11641,6 +11659,10 @@ def qCKind (c : QC) : Nat := ofTag c.qfs c.qa
 def qCLps (c : QC) : List String := (ofList c.qfs (ofFld c.qfs (ofCVal c.qfs c.qa) 1)).map (fun x => ofName c.qfs x)
 
 def qCType (c : QC) : QE := qeOf c.qfs (ofFld c.qfs (ofCVal c.qfs c.qa) 2)
+
+-- 建構子：[歸納型別名稱] 與 [numParams, numFields]
+def qCtorInd (c : QC) : String := ofName c.qfs (ofFld c.qfs (ofFld c.qfs c.qa 0) 1)
+def qCtorNums (c : QC) : List Nat := [ofNat (ofFld c.qfs (ofFld c.qfs c.qa 0) 3), ofNat (ofFld c.qfs (ofFld c.qfs c.qa 0) 4)]
 
 def qCValue (c : QC) : QE := qeOf c.qfs (ofFld c.qfs (ofFld c.qfs c.qa 0) 1)
 
@@ -12915,6 +12937,27 @@ def qIsProof (s : QS) (e : QE) : Bool :=
        | _ => false)
      | _ => false))
 
+partial def qStLook (xs : List (String × List (String × String))) (n : String) : Option (List (String × String)) :=
+  match xs with
+  | [] => none
+  | (m, v) :: r => if strEq m n then some v else qStLook r n
+
+-- 是不是結構建構子的完整套用：回傳 (結構名, 欄位, numParams)
+def qStructApp (s : QS) (e : QE) : Option (String × (List (String × String) × Nat)) :=
+  match qeHead e with
+  | QE.cn n _ =>
+    (let c := qFind s.env n;
+     if c.qok && qCKind c == 6 then
+       (match qCtorNums c with
+        | [np, nf] => if (qeArgs e).length == np + nf then
+            (match qStLook s.env.sts (qCtorInd c) with
+             | some fs => some (qCtorInd c, (fs, np))
+             | none => none)
+          else none
+        | _ => none)
+     else none)
+  | _ => none
+
 partial def qCoeLook (cs : List (String × List Nat)) (n : String) : List Nat :=
   match cs with
   | [] => []
@@ -13018,7 +13061,39 @@ partial def qPPApp1 (s : QS) (n : String) (h : QE) (ags : List QE) (p : Nat) : Q
 partial def qPPLhs (s : QS) (x : QE) : QF :=
   if qIsCoeApp s x then qfParen true (qPP s x 1025) else qPP s x 1025
 
+-- 結構實例的欄位：{ x := a, y := b }，子物件（父結構）攤平
+partial def qStFields (s : QS) (fs : List (String × String)) (vs : List QE) : List QF :=
+  match fs with
+  | [] => []
+  | (fnm, par) :: r =>
+    (let v := qNth vs 0;
+     let rest := qStFields s r (vs.drop 1);
+     let flat := (if strEq par "" then none else (match qStructApp s v with
+       | some (sn, (fs2, np2)) => if strEq sn par then some (qStFields s fs2 ((qeArgs v).drop np2)) else none
+       | none => none));
+     match flat with
+     | some xs => xs ++ rest
+     | none => qfN (qfCat [qfT (fnm ++ " :="), QF.line, qPP s v 10000]) :: rest)
+
+partial def qPPStruct (s : QS) (n : String) (h : QE) (ags : List QE) : Option QF :=
+  match qStructApp s (qeMkApp h ags) with
+  | some (sn, (fs, np)) =>
+    if s.env.anons.any (fun a => strEq a sn) then
+      (let bis := (qBisGo s (qInfer s h) ags []).drop np;
+       let vs := ((ags.drop np).zip bis).filter (fun q => (match q with
+         | (_, b) => b == 0));
+       some (qfN (qfCat [qfT "⟨", qfCommas (vs.map (fun q => (match q with
+         | (v, _) => qPP s v 10000))), qfT "⟩"])))
+    else
+      (let fl := qStFields s fs (ags.drop np);
+       if fl.isEmpty then some (qfT "{ }")
+       else some (qfN (qfCat [qfT "{", QF.line, qfCommas fl, qfT " }"])))
+  | none => none
+
 partial def qPPConstApp (s : QS) (n : String) (h : QE) (ags : List QE) (p : Nat) : QF :=
+  match qPPStruct s n h ags with
+  | some f => f
+  | none =>
   (let bis0 := qBisGo s (qInfer s h) ags [];
    let msk := qOptMask s (qInfer s h) ags;
    let kept := (qDropOpt (ags.zip (bis0.zip msk)).reverse).reverse;
