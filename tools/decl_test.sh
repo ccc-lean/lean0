@@ -44,7 +44,7 @@ for f in tests/decl/*.lean; do
   fi
   cp "$f" "$T/ref_$b/$b.lean"
   if (cd "$T/ref_$b" && timeout 300 "$LEAN" -o "$b.olean" "$b.lean" > /dev/null 2>&1) &&
-     out=$(timeout 300 "$LEAN" --run tools/olean_cmp.lean "$T/ref_$b/$b.olean" "$T/l0_$b/$b.olean" 2>&1) && echo "$out" | grep -q "olean_cmp ok"; then
+     out=$(timeout 300 "$LEAN" --run tools/olean_cmp.lean "$T/ref_$b/$b.olean" "$T/l0_$b/$b.olean" --all 2>&1) && echo "$out" | grep -q "olean_cmp ok"; then
     n=$(echo "$out" | head -1 | sed 's/olean_cmp：\([0-9]*\) 個常數相同.*/\1/')
     echo "  decl：$b：$msg；寫出的 .olean 通過 leanchecker，$n 個常數的型別與值與真 Lean 相同"
   else

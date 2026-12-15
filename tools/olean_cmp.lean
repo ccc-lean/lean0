@@ -73,6 +73,12 @@ unsafe def main (args : List String) : IO UInt32 := do
         | _, _ => false
       if r.levelParams.length == c.levelParams.length && r.type == c.type && vs then same := same + 1
       else bad := bad + 1; IO.println s!"常數不同 {c.name}\n  真 Lean：{r.type}\n  lean0：{c.type}"
+  -- --all：真 Lean 的每個常數 lean0 也都要有（宣告的 elaboration 測試用）
+  if args.length > 2 && args[2]! == "--all" then
+    let mut got : Std.HashSet Name := {}
+    for c in l0.constants do got := got.insert c.name
+    for c in ref.constants do
+      unless got.contains c.name do bad := bad + 1; IO.println s!"缺少的常數 {c.name}"
   let rl ← cacheLines ref
   let ll ← cacheLines l0
   let rs : Std.HashSet String := rl.foldl (·.insert ·) {}
