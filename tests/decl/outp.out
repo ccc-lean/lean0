@@ -1,0 +1,4 @@
+@D1.coe : {α : Sort u_1} → (a : α) → {β : Sort u_2} → [self : D1 α a β] → β
+E1.coe : (n : Nat) →
+  (f : Nat → Nat) → (m : Type → Type) → {p : Prop} → (h : p) → (P : Nat → Prop) → [self : E1 n f m p h P] → Nat
+@C1.coe : {α : Sort u_1} → {β : outParam (Sort u_2)} → [self : C1 α β] → α → β

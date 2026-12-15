@@ -1,0 +1,3 @@
+@t1 : ∀ {α : Sort u_1} (a : α), a = a
+h1 : (α : Sort u_1) → α → α
+g3 (x : Nat) : Nat
