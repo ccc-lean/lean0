@@ -99,6 +99,15 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v2.11 变更（RC：真实小程式盘点）
+
+- 用三支照真 Lean 惯用写法写的综合程式（`tests/io_rc_prog1..3`）盘点，补上编不过或悄悄算错的地方，输出与真 Lean 4.36 相同。
+- `Option`／`Except` 的 do 里，`for`／`while` 回圈内的 `←`、`return`、`throw` 会正确提前结束（以前失败会被吞掉）；`if c then return v` 后面接其他语句。
+- structure 字段默认值（`width : Nat := 80`），`{ width := 100 }` 省略的字段取默认值。
+- `for (w, n) in …` 解构；字串字面量样式（`| "a" => …`）；`_x` 样式变数；`(·.startsWith "b")`；`max`／`min`。
+- 修正：嵌套 `match` 的分支会被内层吃掉（现在照所在列判断，与真 Lean 相同）；字段访问在接收者型别还不知道时报错（改为延后解析）。
+- 错误：do 区块里无法解析的语句、重复定义的顶层名称都会报错（以前悄悄丢掉或后者覆盖前者）。
+
 ## v2.10 变更（常用语法与 prelude 补齐）
 
 - `let rec`（可用外层参数）、`abbrev`、使用者程式的 `def main (args : List String) : IO UInt32`。

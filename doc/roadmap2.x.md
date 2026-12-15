@@ -56,7 +56,7 @@ namespace/open 名稱解析、行號診斷、lake0 v0.2（path 依賴、增量�
 | lake0 v0.3 ✅ | Packages | git 依賴、manifest | Lake 寫法的 `[[require]]`（path／git／rev／subDir）、遞迴依賴、`lake-manifest.json` 鎖定、`lake0 update`／`deps`；依賴的 `csrc` | M |
 | lean0 v2.9 ✅ | Corpus I | 真實程式語料 | 8 支真 Lean 風格語料全過：`Except`／`throw`／型別導向 `pure`／`←`（Option、Except）；`deriving BEq`；`instance : C T := ⟨…⟩`；型別類別方法 `C.m`；do 區塊 `match`、`if let`、`(a, b) := …`；項層級 `let` 換行；`{ x := 1 : T }` | M |
 | lean0 v2.10 ✅ | Lang III | 常用語法與 prelude 補齊 | `let rec`、`abbrev`、`def main (args : List String)`、迴圈 `break`／`continue`、`(f x) y`；排序、`max?`／`min?`、`trimAscii`、`splitToList`、`xs[i]!`（List）、`IO.getEnv`；namespace 後的語法錯誤不再被吞掉 | M |
-| lean0 v2.11 | RC | 盤點與凍結 | 覆蓋矩陣更新、文件同步、v2.11.x 凍結 | S |
+| lean0 v2.11 ✅ | RC | 盤點與凍結 | 覆蓋矩陣更新、文件同步、v2.11.x 凍結 | S |
 | lean0 v3.x | Lean-compat | 輸出 `.olean`、銜接 ruolean、走向 Lean 自舉與 Mathlib | 見 `doc/roadmap3.x.md` | XXL |
 
 （v2.2 起「引用計數」改為保守式 GC，理由見 v2.2 節。v2.3 起計畫修正：
@@ -427,11 +427,16 @@ v2.9 語料之外，再補一批真 Lean 程式常見、lean0 還不能編的寫
 **未做**：`try … catch`、`StateM`／`ReaderT`；使用者自訂 `Ord` 實例給省略比較函式的排序用；
 `String.Pos` 相關 API（`get`、`find`、`extract`）；`<|>`。
 
-### v2.11 — RC：盤點與凍結
+### v2.11 — RC：盤點與凍結 ✅
 
-- `doc/lang.md` 覆蓋矩陣更新（IR/FFI/依值型別旗標狀態）；README/
-  roadmap 同步；版本凍結 v2.11.x，僅收 bug。
-- 驗收：`tools/ci.sh` 完整模式綠燈；文件與實作一致抽查。
+- 盤點方式：照真 Lean 慣用寫法寫三支綜合程式（型別類別、structure 預設值、Except／Option do 裡的迴圈、
+  字串處理、巢狀 match），以真 Lean 4.36 產生期望輸出，lean0 編不過或結果不同的地方逐一修正。
+- 修正與補齊：欄位存取延後解析；`for (a, b) in`；字串字面量樣式；巢狀 match 依欄位歸屬；
+  structure 欄位預設值；`(·.f)`；`max`／`min` 與帶字典的函式當值；Option／Except do 裡迴圈內的
+  `←`／`return`／`throw`；`if c then return v` 之後還有語句；`_x` 樣式變數。
+- 新的錯誤檢查：do 區塊裡無法解析的語句（以前悄悄丟掉）、重複定義的頂層名稱。
+- `doc/lang.md` 覆蓋矩陣更新到 v2.11；README／roadmap 同步。之後 v2.11.x 只收 bug，新功能進 v3.x。
+- 驗收：三階段不動點；`lean lean0.lean` 無錯誤；`FULL=1 tools/ci.sh` 綠燈。
 
 ---
 

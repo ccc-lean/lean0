@@ -1,0 +1,7 @@
+[(some 5), (some 3)]
+[(some 20), none]
+ok 3
+error negative -1
+ok 99
+[(some 6), (some 1000)]
+[(some 10), none]

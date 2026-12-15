@@ -130,32 +130,34 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 - `String.length` 與真 Lean 一致為字元數；`strLen` 為位元組數。
 - Nat 與 Int 混合運算（`i + n`、`n < i`）自動把 Nat 那邊包成 `Int.ofNat`（v2.6），
   但只在兩邊型別於推斷當下都已知時；未標注的 lambda 參數須寫 `fun (x : Int) => …`。
-- `(fun x => e) a`（直接套用括號內的 lambda）尚不支援。
+- `(fun x => e) a`（直接套用括號內的 lambda）可用（v2.10 起）。
+- 頂層名稱不可重複（v2.11 起報 `重複定義的名稱`，與真 Lean 一致）。
+- 單子只支援 `Option`、`Except`（與 `IO`、`Id.run`）；`StateM`、`try … catch` 不支援。
 
-## 6. 語法覆蓋矩陣（v1.9 盤點）
+## 6. 語法覆蓋矩陣（v2.11 盤點）
 
 | 特性 | 狀態 | 備註 |
 |---|---|---|
 | `inductive`／`structure`／`class` + `instance` | 支援 | 字典傳遞；`deriving Inhabited`、`deriving BEq`（v2.9）；`instance : C T := ⟨f, g⟩`、`C.m` 方法名稱（v2.9） |
-| `Except`、`throw`、Option/Except 的 do `←` | 支援 | v2.9；其他單子（`StateM` 等）、`try … catch` 不支援 |
+| `Except`、`throw`、Option/Except 的 do `←` | 支援 | v2.9；迴圈內的 `←`／`return`／`throw`（v2.11）；其他單子（`StateM` 等）、`try … catch` 不支援 |
 | `def`／`partial def`／`mutual`／`where` | 支援 | |
 | `namespace` 名稱解析／`open` | 支援 | 前綴、unqualified 解析（v1.1） |
 | `let`／`have`／`show`／`@f`／`fun`／`let rec` | 支援 | `let rec` v2.10 |
-| `do`（`let mut`、`for`、`while`、`return`、`Id.run`、`break`、`continue`） | 支援 | `let mut` 僅限 do 內；區塊 if 與迴圈內 return（v2.3）；`break`／`continue`（v2.10） |
+| `do`（`let mut`、`for`、`while`、`return`、`Id.run`、`break`、`continue`） | 支援 | `let mut` 僅限 do 內；區塊 if 與迴圈內 return（v2.3）；`break`／`continue`（v2.10）；`for (a, b) in …` 解構（v2.11）；無法解析的語句報語法錯誤（v2.11） |
 | `Array`、`#[..]`、`a[i]!`/`a[i]?` | 支援 | v2.3 |
 | 點記法 `x.f`、鏈 `a.f.g` | 支援 | v2.3；鏈與字面值接收者 v2.5 |
-| `UInt*`／`Float`／structure 字面值 `{ x := .. }`／型別標註 | 支援 | v2.4 |
+| `UInt*`／`Float`／structure 字面值 `{ x := .. }`／型別標註 | 支援 | v2.4；structure 欄位預設值 `f : T := e`（v2.11） |
 | `Int`／`Char` 型別／匿名建構子 `⟨..⟩` | 支援 | v2.5 |
 | 前置點建構子 `.c`、建構子箭頭簽名、方程式風格定義、`n+k` 樣式 | 支援 | v2.6 |
 | 帶參數 structure、`Prod`／`(a, b)`／`α × β`／`p.1` | 支援 | v2.6 |
-| `(· + 1)`、`fun (x : T)`、`fun (a, b)`、Nat→Int 自動轉型 | 支援 | v2.6 |
-| `match`（巢狀、多 scrutinee、串列、Nat 字面量、具名、`n+k`、`(a, b)`、`.c`） | 支援 | |
+| `(· + 1)`、`fun (x : T)`、`fun (a, b)`、Nat→Int 自動轉型 | 支援 | v2.6；`(·.f)` 欄位／方法（v2.11） |
+| `match`（巢狀、多 scrutinee、串列、Nat／字串字面量、具名、`n+k`、`(a, b)`、`.c`、`_x`） | 支援 | 巢狀 match 的分支依欄位歸屬（v2.11，同真 Lean） |
 | `s!"..."` 插值、raw string、`\xHH`/`\uHHHH` 轉義 | 支援 | 插值依型別呼叫 `toString` |
 | Nat 任意精度 | 支援 | word boxing + bignum（v1.4） |
 | 泛型 | 部分 | 型別變數 + 單參數型別類（`#C` 字典） |
 | IO | 部分 | `println/print/eprint/eprintln`、`FS.readFile/writeFile/readBinFile/writeBinFile`、`getEnv`、`monoMsNow`（v2.10）；`main (args : List String)`（v2.10） |
 | 多模組 | 支援 | 分檔編譯（v2.0，§7）；跨模組重名/型別類別不支援 |
-| 部分應用、全域函式當值 | 支援 | v2.5（η 展開） |
+| 部分應用、全域函式當值 | 支援 | v2.5（η 展開）；帶型別類別字典的函式當值，例如 `max`（v2.11） |
 | 證明／依值型別／宇宙／`syntax` 巨集 | 不支援 | |
 | `abbrev` | 支援 | v2.10：型別別名代換；其他當 `def` |
 | `theorem` `lemma` `example` `axiom` `variable` `universe` `set_option` `attribute` `@[...]` `#eval` `private`/`protected` `noncomputable` `unsafe` | 跳過 | parse-only |

@@ -167,6 +167,7 @@ inductive P where
   | pvar (x : String)
   | plit (n : Nat)
   | plitc (n : Nat)
+  | plits (s : String)
   | pctor (c : String) (args : PL2)
   deriving Inhabited
 
@@ -328,6 +329,16 @@ def isNumTok (t : Tok) : Bool :=
   match t with
   | Tok.num _ => true
   | _ => false
+
+def isStrTok (t : Tok) : Bool :=
+  match t with
+  | Tok.str _ => true
+  | _ => false
+
+def strTokText (t : Tok) : String :=
+  match t with
+  | Tok.str x => x
+  | _ => ""
 
 def numText (t : Tok) : Nat :=
   match t with
@@ -957,7 +968,9 @@ def bindLitVars (vs : SL) (s : Expr) (body : Expr) : Expr :=
   | SL.cons v rest => if strEq v "_" then bindLitVars rest s body else Expr.letE v s (bindLitVars rest s body)
 
 partial def litKeyE (k : String) : Expr :=
-  if 3 < strLen k && strEq (strSub k 0 3) "#C:" then Expr.call k EL.nil else Expr.nat (strToNat k 0 0)
+  if 3 < strLen k && strEq (strSub k 0 3) "#C:" then Expr.call k EL.nil
+  else if 2 < strLen k && strEq (strSub k 0 3) "#S:" then Expr.str (strSub k 3 (strLen k))
+  else Expr.nat (strToNat k 0 0)
 
 -- "#suc:k"：v2.6 的 n+k 樣式（x ≥ k 時 n := x - k），與字面值同樣以 if 鏈編譯
 partial def isLitKey (k : String) : Bool := 5 < strLen k && (strEq (strSub k 0 5) "#lit:" || strEq (strSub k 0 5) "#suc:")
@@ -1069,6 +1082,7 @@ partial def groupN (pfx : String) (rows : NRL) (rest_s : EL) (acc : NGL) : NGL :
       | P.pvar x => groupN pfx rest rest_s (addToGrpsN acc "_" (SL.cons x SL.nil) rest_s (NR.mk tail r.nbody))
       | P.plit n => groupN pfx rest rest_s (addToGrpsN acc ("#lit:" ++ natToStr n) SL.nil rest_s (NR.mk tail r.nbody))
       | P.plitc n => groupN pfx rest rest_s (addToGrpsN acc ("#lit:#C:" ++ natToStr n) SL.nil rest_s (NR.mk tail r.nbody))
+      | P.plits t => groupN pfx rest rest_s (addToGrpsN acc ("#lit:#S:" ++ t) SL.nil rest_s (NR.mk tail r.nbody))
       | P.pctor c args =>
         (let nv := freshFields pfx 0 (pl2len args);
          let nss := elAppend2 (slToEL nv) rest_s;
@@ -1264,7 +1278,9 @@ partial def interpOf (s : String) : Expr := interpBuild (strSub s 2 (strLen s)) 
 partial def parseAtom (ts : TL) : PE :=
   match tokOf ts with
   | Tok.id s => if strEq s "Id.run" then idRunWrap (parseSimple (restOf ts)) else if 1 < strLen s && strEq (strSub s 0 2) "s!" then PE.mk (interpOf s) (restOf ts) else if startsWith s "#F:" || startsWith s "#C:" then parseHeadPost (parseSimple ts) else if isHeadId s then parseCall s (restOf ts) else parseSimple ts
-  | Tok.sym s => if strEq s "@" then parseAtom (restOf ts) else if strEq s "(" then parseParenApp (tokLC ts) (parseHeadPost (parseSimple ts)) else parseHeadPost (parseSimple ts)
+  | Tok.sym s => if strEq s "@" then parseAtom (restOf ts)
+    else if strEq s "·" && isSym (tokOf (restOf ts)) "." && isIdTok (tokOf (skipN ts 2)) then parseCall ("_cd" ++ toString (tokLC ts) ++ "." ++ idText (tokOf (skipN ts 2))) (skipN ts 3)
+    else if strEq s "(" then parseParenApp (tokLC ts) (parseHeadPost (parseSimple ts)) else parseHeadPost (parseSimple ts)
   | _ => parseHeadPost (parseSimple ts)
 
 -- v2.10 Id.run do：標記起來，讓 desugar 不把它當成 Option／Except 的 do（回傳型別是 Option 時）
@@ -1582,8 +1598,8 @@ partial def parseStmtLet (x : String) (ts : TL) : StOne :=
     | TR.mk t r1 => if isSym (tokOf r1) ":=" && tyClosed t then parseStmtVal (fun e => St.slet x e) (ascPE t (parseExpr (restOf r1)))
       else (match skipToColonEq (restOf ts) with
       | r => if isSym (tokOf r) ":=" then parseStmtVal (fun e => St.slet x e) (parseExpr (restOf r))
-        else StOne.mk (St.sexp (Expr.nat 0)) TL.nil))
-  else StOne.mk (St.sexp (Expr.nat 0)) TL.nil
+        else stSynErr))
+  else stSynErr
 
 partial def parseStmtVal (mk : Expr -> St) (p : PE) : StOne :=
   match p with
@@ -1627,7 +1643,7 @@ partial def parseStmtIfC (p : PE) : StOne :=
            else (match parseBlock (restOf r2) (posCol (restOf r2)) with
               | StsR.mk eb r3 => StOne.mk (St.sexp (Expr.ifE c (Expr.dob tb) (Expr.dob eb))) r3))
         else StOne.mk (St.sexp (Expr.ifE c (Expr.dob tb) (Expr.dob (StL.cons (St.sexp (Expr.call "pure" (EL.cons (Expr.call "Unit.unit" EL.nil) EL.nil))) StL.nil)))) r2)
-    else StOne.mk (St.sexp (Expr.nat 0)) TL.nil
+    else stSynErr
 
 -- v2.9 do 區塊裡的 `if let p := e then <块> [else <块>]` → match（else 省略時為 pure ()）
 partial def parseStmtIfLet (ts : TL) : StOne :=
@@ -1642,16 +1658,16 @@ partial def parseStmtIfLet (ts : TL) : StOne :=
                 else (match parseBlock (restOf r3) (posCol (restOf r3)) with
                   | StsR.mk eb r4 => mk eb r4))
               else mk (StL.cons (St.sexp (Expr.call "pure" (EL.cons (Expr.call "Unit.unit" EL.nil) EL.nil))) StL.nil) r3))
-        else StOne.mk (St.sexp (Expr.nat 0)) TL.nil)
-    else StOne.mk (St.sexp (Expr.nat 0)) TL.nil
+        else stSynErr)
+    else stSynErr
 
 -- v2.9 語句層級的 match：每個分支是一段語句（可重新賦值 mut 變數、可 return）
 partial def parseStmtMatch (ts : TL) : StOne :=
   match parseScruts (if isIdTok (tokOf ts) && isSym (tokOf (restOf ts)) ":" then skipN ts 2 else ts) with
   | ELR.mk ss r1 => if isKw (tokOf r1) "with" then (match parseMRowsS (restOf r1) with
-      | NRLR.mk rows r2 => if isNRNil rows || !(rowLenOk ss rows) then StOne.mk (St.sexp (Expr.nat 0)) TL.nil
+      | NRLR.mk rows r2 => if isNRNil rows || !(rowLenOk ss rows) then stSynErr
         else StOne.mk (St.sexp (compileP ss rows)) r2)
-    else StOne.mk (St.sexp (Expr.nat 0)) TL.nil
+    else stSynErr
 
 partial def parseStmtIfAny (ts : TL) : StOne :=
   if isKw (tokOf ts) "let" then parseStmtIfLet (restOf ts) else parseStmtIf ts
@@ -1671,7 +1687,7 @@ partial def parseWhileStmt (ts : TL) : StOne :=
   match parseExpr ts with
   | PE.mk c r => if isKw (tokOf r) "do" then (match parseBlock (restOf r) (posCol (restOf r)) with
     | StsR.mk body rr => StOne.mk (St.swhile c body) rr)
-    else StOne.mk (St.sexp (Expr.nat 0)) TL.nil
+    else stSynErr
 
 -- `[a:b]` 是範圍、`[a, b]` 是串列：在 `[` 內深度 0 找 `:` 判別
 partial def colonInBracket (d : Nat) (ts : TL) : Bool :=
@@ -1690,22 +1706,35 @@ partial def parseForStmt (ts : TL) : StOne :=
     parseForRange (forVar (idText (tokOf ts))) (restOf (restOf (restOf ts)))
   else if isIdTok (tokOf ts) && isKw (tokOf (restOf ts)) "in" then
     parseForList (forVar (idText (tokOf ts))) (restOf (restOf ts))
-  else StOne.mk (St.sexp (Expr.nat 0)) TL.nil
+  else if isSym (tokOf ts) "(" || isSym (tokOf ts) "⟨" then parseForPat (parsePatAtomN ts)
+  else stSynErr
+
+-- v2.11 do 區塊內無法解析的語句：以前會靜默丟掉區塊其餘部分，現在推導時回報語法錯誤
+partial def stSynErr : StOne := StOne.mk (St.sexp (Expr.call "#syn" EL.nil)) TL.nil
+
+-- v2.11 `for (a, b) in xs do body` → `for _fpv in xs do match _fpv with | (a, b) => body`
+partial def parseForPat (pr : PNR) : StOne :=
+  match pr with
+  | PNR.mk p r1 => if isKw (tokOf r1) "in" then (match parseForList "_fpv" (restOf r1) with
+      | StOne.mk (St.sforl x e body) r2 => StOne.mk (St.sforl x e (StL.cons (St.sexp (compileP (EL.cons (Expr.var "_fpv") EL.nil)
+          (NRL.cons (NR.mk (PL2.cons p PL2.nil) (Expr.dob body)) NRL.nil))) StL.nil)) r2
+      | other => other)
+    else stSynErr
 
 partial def parseForList (x : String) (ts : TL) : StOne :=
   match parseExpr ts with
   | PE.mk e r => if isKw (tokOf r) "do" then
     (match parseBlock (restOf r) (posCol (restOf r)) with
     | StsR.mk body rr => StOne.mk (St.sforl x e body) rr)
-    else StOne.mk (St.sexp (Expr.nat 0)) TL.nil
+    else stSynErr
 
 partial def parseForRange (x : String) (ts : TL) : StOne :=
   match parseExpr ts with
-  | PE.mk a r1 => if isSym (tokOf r1) ":" then parseForEnd x a (parseExpr (restOf r1)) else StOne.mk (St.sexp (Expr.nat 0)) TL.nil
+  | PE.mk a r1 => if isSym (tokOf r1) ":" then parseForEnd x a (parseExpr (restOf r1)) else stSynErr
 
 partial def parseForEnd (x : String) (a : Expr) (p : PE) : StOne :=
   match p with
-  | PE.mk b r2 => if isSym (tokOf r2) "]" && isKw (tokOf (restOf r2)) "do" then parseForBody x a b (restOf (restOf r2)) else StOne.mk (St.sexp (Expr.nat 0)) TL.nil
+  | PE.mk b r2 => if isSym (tokOf r2) "]" && isKw (tokOf (restOf r2)) "do" then parseForBody x a b (restOf (restOf r2)) else stSynErr
 
 partial def parseForBody (x : String) (a : Expr) (b : Expr) (ts : TL) : StOne :=
   match parseBlock ts (posCol ts) with
@@ -1754,12 +1783,19 @@ partial def appendStL (a : StL) (b : StL) : StL :=
 
 -- 切出一个语句：从 ts 开始，直到遇到"行首且欄位 <= bc"的 token（或 eof）。欄位剛好 = bc 的行首 `|` 是 match 分支的延續，不切。
 -- 结果是一个以 eof 结尾的新列表（piece），rest 是原列表中的剩余部分。
+-- v2.11 `| p => match e with` 後面換行的分支欄位比區塊小：不在這些 | 切開，交給 match 依欄位決定分支歸屬
+partial def tlHasKw (ts : TL) (k : String) : Bool :=
+  match ts with
+  | TL.nil => false
+  | TL.cons t _ r => isKw t k || tlHasKw r k
+
 partial def splitGo (ts : TL) (bc : Nat) (acc : TL) : SplitT :=
   match ts with
   | TL.nil => SplitT.mk (revTL acc (TL.cons Tok.eof 0 TL.nil)) TL.nil
   | TL.cons t p r => if isEof t then SplitT.mk (revTL acc (TL.cons Tok.eof 0 TL.nil)) ts
     else if (match acc with | TL.nil => false | TL.cons _ _ _ => true) && natEq (p % 2) 1 && (p % 1048576) / 2 <= bc
       && !((isSym t "|" || isKw t "else") && natEq ((p % 1048576) / 2) bc)
+      && !(isSym t "|" && tlHasKw acc "match")
       then SplitT.mk (revTL acc (TL.cons Tok.eof 0 TL.nil)) ts
       else splitGo r bc (TL.cons t p acc)
 
@@ -1966,6 +2002,7 @@ partial def parsePatAtomN (ts : TL) : PNR :=
   else if isSym (tokOf ts) "[" then parseListPat (restOf ts)
   else if isSym (tokOf ts) "⟨" then parseAnonPat (restOf ts) PL2.nil
   else if isNumTok (tokOf ts) then PNR.mk (P.plit (numText (tokOf ts))) (restOf ts)
+  else if isStrTok (tokOf ts) then PNR.mk (P.plits (strTokText (tokOf ts))) (restOf ts)
   else if isIdTok (tokOf ts) && startsWith (idText (tokOf ts)) "#C:" then PNR.mk (P.plitc (strToNat (strSub (idText (tokOf ts)) 3 (strLen (idText (tokOf ts)))) 0 0)) (restOf ts)
   else if isIdTok (tokOf ts) then
     (let s := idText (tokOf ts);
@@ -1973,7 +2010,7 @@ partial def parsePatAtomN (ts : TL) : PNR :=
      else if strEq s "none" then PNR.mk (P.pctor "Option.none" PL2.nil) (restOf ts)
      else if strEq s "some" then PNR.mk (P.pctor "Option.some" PL2.nil) (restOf ts)
      else if isLowerName s && isSym (tokOf (restOf ts)) "+" && isNumTok (tokOf (skipN ts 2)) then PNR.mk (P.pctor ("#suc:" ++ natToStr (numText (tokOf (skipN ts 2)))) (PL2.cons (P.pvar s) PL2.nil)) (skipN ts 3)
-     else if isLowerName s then PNR.mk (P.pvar s) (restOf ts)
+     else if isLowerName s || natEq (strByte s 0) 95 then PNR.mk (P.pvar s) (restOf ts)
      else PNR.mk (P.pctor (aliasName s) PL2.nil) (restOf ts))
   else PNR.mk P.pwild TL.nil
 
@@ -2012,26 +2049,32 @@ partial def parsePatNs (ts : TL) : PLLR :=
       | PLLR.mk more r2 => PLLR.mk (PL2.cons p more) r2)
      else PLLR.mk (PL2.cons p PL2.nil) r))
 
-partial def parseMRowsN (ts : TL) : NRLR :=
-  if isSym (tokOf ts) "|" then
+partial def parseMRowsN (ts : TL) : NRLR := parseMRowsNC ts (posCol ts)
+
+-- v2.11 與真 Lean 相同：分支要在第一個 | 的欄位以右，巢狀 match 不再吃掉外層的分支（以前會靜默算錯）
+partial def parseMRowsNC (ts : TL) (c0 : Nat) : NRLR :=
+  if isSym (tokOf ts) "|" && c0 <= posCol ts then
     (match parsePatNs (restOf ts) with
     | PLLR.mk ps r1 =>
       if isSym (tokOf r1) "=>" then
         (match parseExpr (restOf r1) with
         | PE.mk b r2 =>
-          (match parseMRowsN r2 with
+          (match parseMRowsNC r2 c0 with
           | NRLR.mk rst r3 => NRLR.mk (NRL.cons (NR.mk ps b) rst) r3))
       else NRLR.mk NRL.nil TL.nil)
   else NRLR.mk NRL.nil ts
 
-partial def parseMRowsS (ts : TL) : NRLR :=
-  if isSym (tokOf ts) "|" then
+partial def parseMRowsS (ts : TL) : NRLR := parseMRowsSC ts (posCol ts)
+
+-- v2.11 語句層級 match 的分支要在第一個 | 的欄位以右：巢狀 match 不會吃掉外層後面的分支
+partial def parseMRowsSC (ts : TL) (c0 : Nat) : NRLR :=
+  if isSym (tokOf ts) "|" && c0 <= posCol ts then
     (match parsePatNs (restOf ts) with
     | PLLR.mk ps r1 =>
       if isSym (tokOf r1) "=>" then
         (match parseBlock (restOf r1) (posCol (restOf r1)) with
         | StsR.mk b r2 =>
-          (match parseMRowsS r2 with
+          (match parseMRowsSC r2 c0 with
           | NRLR.mk rst r3 => NRLR.mk (NRL.cons (NR.mk ps (Expr.dob b)) rst) r3))
       else NRLR.mk NRL.nil TL.nil)
   else NRLR.mk NRL.nil ts
@@ -2138,9 +2181,42 @@ def parseInductiveDR (name : String) (params : SL) (c : CLR) : DR :=
   match c with
   | CLR.mk cl clr => DR.mk (Decl.inductiveD name params cl) (skipToTop clr)
 
-def parseStructDR (name : String) (ps : SL) (f : PBR) : DR :=
+-- v2.11 structure 欄位預設值 `f : T := e`：每個預設值產生常數 S.f._dflt，
+-- 以 instD "#sdef"（結構＋預設值常數）交給 parseProgramDR 展開
+structure SFR where
+  sfn : SL
+  sft : TyL
+  sfd : DL
+  sfr : TL
+  deriving Inhabited
+
+partial def dlCat (a : DL) (b : DL) : DL :=
+  match a with
+  | DL.nil => b
+  | DL.cons d r => DL.cons d (dlCat r b)
+
+partial def sfrAdd (nm : String) (t : Ty) (d : DL) (f : SFR) : SFR :=
   match f with
-  | PBR.mk sl tys rv => DR.mk (Decl.structD name sl tys ps) (skipToTop rv)
+  | SFR.mk a b c r => SFR.mk (SL.cons nm a) (TyL.cons t b) (dlCat d c) r
+
+mutual
+partial def parseStFields (sn : String) (ts : TL) : SFR :=
+  if isIdTok (tokOf ts) && !(isReserved (idText (tokOf ts))) && isSym (tokOf (restOf ts)) ":" then parseStFieldsTy sn (idText (tokOf ts)) (posCol ts) (parseTyArrow (skipN ts 2))
+  else SFR.mk SL.nil TyL.nil DL.nil ts
+
+partial def parseStFieldsTy (sn : String) (nm : String) (fc : Nat) (p : TR) : SFR :=
+  match p with
+  | TR.mk t r => if isSym (tokOf r) ":=" then (match splitGo (restOf r) fc TL.nil with
+      | SplitT.mk pcs rmn => (match parseExpr pcs with
+        | PE.mk de _ => sfrAdd nm t (DL.cons (Decl.funcD (sn ++ "." ++ nm ++ "._dflt") SL.nil TyL.nil t de) DL.nil) (parseStFields sn rmn)))
+    else sfrAdd nm t DL.nil (parseStFields sn r)
+end
+
+def parseStructDR (name : String) (ps : SL) (f : SFR) : DR :=
+  match f with
+  | SFR.mk sl tys dfl rv => (match dfl with
+    | DL.nil => DR.mk (Decl.structD name sl tys ps) (skipToTop rv)
+    | _ => DR.mk (Decl.instD "#sdef" (Ty.con "?" TyL.nil) (DL.cons (Decl.structD name sl tys ps) dfl)) (skipToTop rv))
 
 partial def skipTerBy (ts : TL) : TL :=
   if isKw (tokOf ts) "termination_by" || isKw (tokOf ts) "decreasing_by" then skipToTop (restOf ts)
@@ -2210,10 +2286,10 @@ def parseInductive (ts : TL) : DR :=
 
 def parseStructP (name : String) (pb : PBR) : DR :=
   match pb with
-  | PBR.mk ps _ rv => if isKw (tokOf rv) "where" then parseStructDR name ps (parseFields (restOf rv)) else DR.mk Decl.errD TL.nil
+  | PBR.mk ps _ rv => if isKw (tokOf rv) "where" then parseStructDR name ps (parseStFields name (restOf rv)) else DR.mk Decl.errD TL.nil
 
 def parseStructure (ts : TL) : DR :=
-  if isKw (tokOf (restOf ts)) "where" then parseStructDR (idText (tokOf ts)) SL.nil (parseFields (skipN ts 2))
+  if isKw (tokOf (restOf ts)) "where" then parseStructDR (idText (tokOf ts)) SL.nil (parseStFields (idText (tokOf ts)) (skipN ts 2))
   else if isSym (tokOf (restOf ts)) "(" || isSym (tokOf (restOf ts)) "{" then parseStructP (idText (tokOf ts)) (parseParams (restOf ts))
   else DR.mk Decl.errD TL.nil
 
@@ -2419,6 +2495,9 @@ partial def parseProgramDR (p : DR) : DL :=
         | WDR.mk wd r2 => appendDL wd (DL.cons d (parseProgram r2)))
        else (match d with
          | Decl.structD sn fs tys ps => DL.cons d (appendDL (projDecls sn (Ty.con sn (projTys ps)) fs tys) (parseProgram r))
+         | Decl.instD c _ (DL.cons (Decl.structD sn fs tys ps) dfl) => if strEq c "#sdef"
+             then DL.cons (Decl.structD sn fs tys ps) (appendDL (projDecls sn (Ty.con sn (projTys ps)) fs tys) (appendDL dfl (parseProgram r)))
+             else DL.cons d (parseProgram r)
          | _ => DL.cons d (parseProgram r))))
 end
 
@@ -3676,6 +3755,21 @@ partial def bindPre (st : TSt) (te : Ty) (a : Ty) : TSt :=
     else st
   | _ => st
 
+partial def funcPtysOf (cur : DL) (f : String) : TyL :=
+  match cur with
+  | DL.nil => TyL.nil
+  | DL.cons d r => (match d with
+    | Decl.funcD n _ ptys _ _ => if strEq n f then ptys else funcPtysOf r f
+    | Decl.idxD bk => funcPtysOf (bk[hsKey f]!) f
+    | _ => funcPtysOf r f)
+
+partial def dictCountTys (ptys : TyL) : Nat :=
+  match ptys with
+  | TyL.nil => 0
+  | TyL.cons t r => (match t with
+    | Ty.con c _ => if startsWith c "#" then 1 + dictCountTys r else 0
+    | _ => 0)
+
 mutual
 partial def inferE (env : TEnv) (ds : DL) (e : Expr) (st : TSt) : TyS :=
   match e with
@@ -3739,6 +3833,7 @@ partial def inferVar (env : TEnv) (ds : DL) (x : String) (st : TSt) : TyS :=
   else if isAny (globalTy ds x) then TyS.mk anyTy (errSt st ("未定义的名称 " ++ x))
   else if isMethod ds x then (match instMeth (globalTy ds x) (classParamOf ds (methodClassOf ds x)) st with
     | MI.mk ft cv s1 => TyS.mk ft (recC s1 x cv))
+  else if 0 < dictCountTys (funcPtysOf ds x) then inferCall env ds x EL.nil (recC st "#gdv" anyTy)
   else instScheme (globalTy ds x) st
 
 -- v2.10 預設引數的簡化版：f 的參數個數和呼叫不符、而 prelude 有 f_<n> 時改用它（例如 xs.mergeSort）
@@ -3784,7 +3879,8 @@ partial def inferArgsTo (env : TEnv) (ds : DL) (xs : EL) (mvs : TyL) (st : TSt) 
       | TyS.mk ta s1 => inferArgsTo env ds r mr (unifySt s1 ta m)))
 
 partial def inferCall (env : TEnv) (ds : DL) (f : String) (xs : EL) (st : TSt) : TyS :=
-  if isPrintFn f && needTsWrap xs then inferCall env ds f (wrapTs xs) st
+  if strEq f "#syn" then TyS.mk anyTy (errSt st "do 區塊內有無法解析的語句（語法錯誤）")
+  else if isPrintFn f && needTsWrap xs then inferCall env ds f (wrapTs xs) st
   else if envHas env f then inferArgs env ds (envGet env f) xs st
   else if isAny (globalTy ds f) && !(strEq (classQM ds f) "") then inferCall env ds (classQM ds f) xs st
   else if strEq f "throw" && isAny (globalTy ds f) then inferCall env ds "Except.error" xs st
@@ -4217,21 +4313,6 @@ partial def resolveDictRec (ds : DL) (ps : SL) (ptys : TyL) (st : TSt) (cls : St
   | Ty.mv _ => RN.mk (errSt st ("无法确定约束 " ++ cls ++ " 的类型")) ""
   | _ => RN.mk (errSt st ("约束类型错误: " ++ cls)) ""
 
-partial def funcPtysOf (cur : DL) (f : String) : TyL :=
-  match cur with
-  | DL.nil => TyL.nil
-  | DL.cons d r => (match d with
-    | Decl.funcD n _ ptys _ _ => if strEq n f then ptys else funcPtysOf r f
-    | Decl.idxD bk => funcPtysOf (bk[hsKey f]!) f
-    | _ => funcPtysOf r f)
-
-partial def dictCountTys (ptys : TyL) : Nat :=
-  match ptys with
-  | TyL.nil => 0
-  | TyL.cons t r => (match t with
-    | Ty.con c _ => if headIs c "#" then 1 + dictCountTys r else 0
-    | _ => 0)
-
 -- v2.4 structure 字面值：由期望型別決定結構；不知道時找欄位集合完全相同的唯一結構
 partial def splitComma (s : String) (i : Nat) (st : Nat) : SL :=
   if !(i < strLen s) then (if st < i then SL.cons (strSub s st i) SL.nil else SL.nil)
@@ -4246,11 +4327,17 @@ partial def slSubset (a : SL) (b : SL) : Bool :=
 partial def endsWithS (s : String) (p : String) : Bool :=
   strLen p <= strLen s && strEq (strSub s (strLen s - strLen p) (strLen s)) p
 
+-- v2.11 沒給值的欄位都有預設值
+partial def dfltCover (ds : DL) (sn : String) (fs : SL) (names : SL) : Bool :=
+  match fs with
+  | SL.nil => true
+  | SL.cons f r => (slHas names f || !(isAny (globalTy ds (sn ++ "." ++ f ++ "._dflt")))) && dfltCover ds sn r names
+
 partial def structByFields (ds : DL) (names : SL) (acc : SL) : SL :=
   match ds with
   | DL.nil => acc
   | DL.cons d r => (match d with
-    | Decl.structD n fs _ _ => if !(endsWithS n "_st") && slSubset names fs && slSubset fs names then structByFields r names (SL.cons n acc) else structByFields r names acc
+    | Decl.structD n fs _ _ => if !(endsWithS n "_st") && slSubset names fs && (slSubset fs names || dfltCover ds n fs names) then structByFields r names (SL.cons n acc) else structByFields r names acc
     | _ => structByFields r names acc)
 
 partial def structFields (ds : DL) (n : String) : SL :=
@@ -4277,7 +4364,7 @@ partial def unifyFields (ds : DL) (t : Ty) (names : SL) (mvs : TyL) (st : TSt) :
 partial def mkCheck (ds : DL) (st : TSt) (isWith : Bool) (t : Ty) (names : SL) (mvs : TyL) : RN :=
   match tyHead t with
   | sn => if !(slSubset names (structFields ds sn)) then RN.mk (errSt st ("結構 " ++ sn ++ " 沒有這些欄位")) ""
-    else if !isWith && !(slSubset (structFields ds sn) names) then RN.mk (errSt st ("結構 " ++ sn ++ " 的欄位沒有全部給值")) ""
+    else if !isWith && !(slSubset (structFields ds sn) names) && !(dfltCover ds sn (structFields ds sn) names) then RN.mk (errSt st ("結構 " ++ sn ++ " 的欄位沒有全部給值")) ""
     else RN.mk (unifyFields ds t names mvs st) ((if isWith then "#with:" else "#mk:") ++ sn)
 
 partial def resolveMk (ds : DL) (st : TSt) (isWith : Bool) (nmS : String) (cv : Ty) : RN :=
@@ -4518,7 +4605,8 @@ partial def resolveBindM (st : TSt) (cv : Ty) : RN :=
   | _ => RN.mk st ""
 
 partial def resolveOne (ds : DL) (ps : SL) (ptys : TyL) (st : TSt) (m : String) (cv : Ty) : RN :=
-  if strEq m "#ts" then resolveTs ds st cv
+  if strEq m "#gdv" then RN.mk st m
+  else if strEq m "#ts" then resolveTs ds st cv
   else if strEq m "#pure" then resolvePure st cv
   else if strEq m "#bindM" then resolveBindM st cv
   else if strEq m "#bco" then RN.mk st ("#bco:" ++ tyHead (resolveDeepSt st cv))
@@ -4549,11 +4637,71 @@ partial def resolveOne (ds : DL) (ps : SL) (ptys : TyL) (st : TSt) (m : String) 
     | Ty.fn _ _ => RN.mk (errSt st ("函数类型没有实例: " ++ m)) "")
 
 -- 约束列表是"最新在前"，逐个消费并 cons 到 acc 上，得到"最旧在前"的名字列表
-partial def resolveCs (ds : DL) (ps : SL) (ptys : TyL) (st : TSt) (cs : CsL) (acc : SL) : ResAll :=
+-- v2.11 約束解析順序：CsL 是新記錄的在前，所以 x.f 常常比決定 x 型別的約束先解析
+-- （例如 let q := acc.map (fun p => p.1) 中，p.1 比 acc.map 先解析）。
+-- 型別還未知的欄位記法先延後（名稱位置放 "#dfr:k"），整輪做完再依記錄順序重試，直到沒有進展。
+partial def fldPending (ds : DL) (st : TSt) (m : String) (cv : Ty) : Bool :=
+  startsWith m "#fldP:" && (match resolveDeepSt st cv with
+    | Ty.con _ (TyL.cons ht _) => strEq (fldTarget ds (resolveDeepSt st ht) (fldField (strSub m 6 (strLen m)))) "!"
+    | _ => false)
+
+structure DfR where
+  dst : TSt
+  dn : SL
+  lf : CsL
+  pg : Bool
+  deriving Inhabited
+
+partial def barIdx (s : String) (i : Nat) : Nat :=
+  if i < strLen s then (if natEq (strByte s i) 124 then i else barIdx s (i + 1)) else i
+
+partial def dfrKey (m : String) : String := "#dfr:" ++ strSub m 0 (barIdx m 0)
+
+partial def dfrM (m : String) : String := strSub m (barIdx m 0 + 1) (strLen m)
+
+partial def revCs (cs : CsL) (acc : CsL) : CsL :=
   match cs with
-  | CsL.nil => ResAll.mk st acc
-  | CsL.cons m cv r => (match resolveOne ds ps ptys st m cv with
-    | RN.mk st2 nm => resolveCs ds ps ptys st2 r (SL.cons nm acc))
+  | CsL.nil => acc
+  | CsL.cons m cv r => revCs r (CsL.cons m cv acc)
+
+partial def dfrPass (ds : DL) (ps : SL) (ptys : TyL) (force : Bool) (dfr : CsL) (r : DfR) : DfR :=
+  match dfr with
+  | CsL.nil => r
+  | CsL.cons m cv rest => (match r with
+    | DfR.mk st dn lf pg => if !force && fldPending ds st (dfrM m) cv then dfrPass ds ps ptys force rest (DfR.mk st dn (CsL.cons m cv lf) pg)
+        else (match resolveOne ds ps ptys st (dfrM m) cv with
+          | RN.mk st2 nm => dfrPass ds ps ptys force rest (DfR.mk st2 (SL.cons (dfrKey m) (SL.cons nm dn)) lf true)))
+
+partial def dfrLoop (ds : DL) (ps : SL) (ptys : TyL) (dfr : CsL) (r : DfR) : DfR :=
+  match dfr with
+  | CsL.nil => r
+  | _ => (match r with
+    | DfR.mk st0 done0 _ _ => (match dfrPass ds ps ptys false dfr (DfR.mk st0 done0 CsL.nil false) with
+      | DfR.mk st dn lf pg => if pg then dfrLoop ds ps ptys (revCs lf CsL.nil) (DfR.mk st dn CsL.nil false)
+        else dfrPass ds ps ptys true (revCs lf CsL.nil) (DfR.mk st dn CsL.nil false)))
+
+partial def dfrLook (dn : SL) (k : String) : String :=
+  match dn with
+  | SL.cons a (SL.cons b r) => if strEq a k then b else dfrLook r k
+  | _ => k
+
+partial def dfrSubst (dn : SL) (ns : SL) : SL :=
+  match ns with
+  | SL.nil => SL.nil
+  | SL.cons h r => SL.cons (if startsWith h "#dfr:" then dfrLook dn h else h) (dfrSubst dn r)
+
+partial def resolveCsD (ds : DL) (ps : SL) (ptys : TyL) (st : TSt) (cs : CsL) (acc : SL) (dfr : CsL) (k : Nat) : ResAll :=
+  match cs with
+  | CsL.nil => (match dfr with
+    | CsL.nil => ResAll.mk st acc
+    | _ => (match dfrLoop ds ps ptys dfr (DfR.mk st SL.nil CsL.nil false) with
+      | DfR.mk st2 dn _ _ => ResAll.mk st2 (dfrSubst dn acc)))
+  | CsL.cons m cv r => if fldPending ds st m cv then resolveCsD ds ps ptys st r (SL.cons ("#dfr:" ++ natToStr k) acc) (CsL.cons (natToStr k ++ "|" ++ m) cv dfr) (k + 1)
+      else (match resolveOne ds ps ptys st m cv with
+        | RN.mk st2 nm => resolveCsD ds ps ptys st2 r (SL.cons nm acc) dfr k)
+
+partial def resolveCs (ds : DL) (ps : SL) (ptys : TyL) (st : TSt) (cs : CsL) (acc : SL) : ResAll :=
+  resolveCsD ds ps ptys st cs acc CsL.nil 0
 
 partial def natOfStr0 (s : String) (i : Nat) (acc : Nat) : Nat :=
   if i < strLen s then natOfStr0 s (i + 1) (acc * 10 + (strByte s i - 48)) else acc
@@ -4604,13 +4752,20 @@ partial def mkArgs (fs : SL) (xs : EL) : EL :=
     | EL.cons v _ => EL.cons v (mkArgs r xs)
     | EL.nil => EL.cons (Expr.var ("_wf_" ++ f)) (mkArgs r xs))
 
+partial def mkArgsD (sn : String) (fs : SL) (xs : EL) : EL :=
+  match fs with
+  | SL.nil => EL.nil
+  | SL.cons f r => (match pairGet xs f with
+    | EL.cons v _ => EL.cons v (mkArgsD sn r xs)
+    | EL.nil => EL.cons (Expr.var (sn ++ "." ++ f ++ "._dflt")) (mkArgsD sn r xs))
+
 partial def wfVars (fs : SL) : SL :=
   match fs with
   | SL.nil => SL.nil
   | SL.cons f r => SL.cons ("_wf_" ++ f) (wfVars r)
 
 partial def buildMk (ds : DL) (f : String) (sn : String) (xs : EL) : Expr :=
-  if strEq f "#mk" then Expr.call (sn ++ ".mk") (mkArgs (structFields ds sn) xs)
+  if strEq f "#mk" then Expr.call (sn ++ ".mk") (mkArgsD sn (structFields ds sn) xs)
   else (match xs with
     | EL.cons b rest => Expr.mat b (AL.cons (sn ++ ".mk") (wfVars (structFields ds sn)) (Expr.call (sn ++ ".mk") (mkArgs (structFields ds sn) rest)) AL.nil)
     | EL.nil => Expr.nat 0)
@@ -4623,7 +4778,8 @@ structure DA where
 mutual
 partial def rwE (ds : DL) (e : Expr) (ns : SL) : RE :=
   match e with
-  | Expr.var m => if nsFld ns m then rwFld ds m EL.nil ns
+  | Expr.var m => if nsGdv ns then rwCall ds m EL.nil (slTail ns)
+    else if nsFld ns m then rwFld ds m EL.nil ns
     else if isAny (globalTy ds m) && !(strEq (classQM ds m) "") then rwE ds (Expr.var (classQM ds m)) ns
     else if isMethod ds m then (match ns with
     | SL.cons nm rest => if headIs nm "@"
@@ -4688,6 +4844,17 @@ partial def appendEL (a : EL) (b : EL) : EL :=
   match a with
   | EL.nil => b
   | EL.cons h r => EL.cons h (appendEL r b)
+
+-- v2.11 帶型別類別參數的全域函式當值（xs.foldl max 0）：推導時記 "#gdv"，改寫成只帶字典的呼叫，提升階段再 η 展開
+partial def nsGdv (ns : SL) : Bool :=
+  match ns with
+  | SL.cons nm _ => strEq nm "#gdv"
+  | SL.nil => false
+
+partial def slTail (ns : SL) : SL :=
+  match ns with
+  | SL.cons _ r => r
+  | SL.nil => SL.nil
 
 partial def nsFld (ns : SL) (x : String) : Bool :=
   hasDot x && (match ns with
@@ -5201,6 +5368,32 @@ partial def aHasRetDeep (arms : AL) : Bool :=
   | AL.cons _ _ b r => eHasRetDeep b || aHasRetDeep r
 end
 
+mutual
+partial def stlHasBindDeep (ss : StL) : Bool :=
+  match ss with
+  | StL.nil => false
+  | StL.cons st r => (match st with
+    | St.sbind _ _ => true
+    | St.sfor _ _ _ body => stlHasBindDeep body || stlHasBindDeep r
+    | St.sforl _ _ body => stlHasBindDeep body || stlHasBindDeep r
+    | St.swhile _ body => stlHasBindDeep body || stlHasBindDeep r
+    | St.sexp e => eHasBindDeep e || stlHasBindDeep r
+    | _ => stlHasBindDeep r)
+
+partial def eHasBindDeep (e : Expr) : Bool :=
+  match e with
+  | Expr.dob ss => stlHasBindDeep ss
+  | Expr.ifE _ t f => eHasBindDeep t || eHasBindDeep f
+  | Expr.mat _ arms => aHasBindDeep arms
+  | Expr.letE _ _ b => eHasBindDeep b
+  | _ => false
+
+partial def aHasBindDeep (arms : AL) : Bool :=
+  match arms with
+  | AL.nil => false
+  | AL.cons _ _ b r => eHasBindDeep b || aHasBindDeep r
+end
+
 -- 迴圈本體的 return e 改成 return DoR.ret e（巢狀迴圈的本體由它自己處理）
 mutual
 partial def retToDoR (ss : StL) : StL :=
@@ -5232,6 +5425,9 @@ partial def subRer (e : Expr) (inLoop : Bool) : Expr :=
   match e with
   | Expr.call f xs => if strEq f "#reraise" then (match xs with
       | EL.cons v EL.nil => (if inLoop then Expr.call "DoR.ret" (EL.cons (subRer v inLoop) EL.nil) else subRer v inLoop)
+      | _ => e)
+    else if strEq f "#reraiseM" then (match xs with
+      | EL.cons v EL.nil => Expr.call "pure" (EL.cons (if inLoop then Expr.call "DoR.ret" (EL.cons (subRer v inLoop) EL.nil) else subRer v inLoop) EL.nil)
       | _ => e)
     else Expr.call f (subRerL xs inLoop)
   | Expr.bin op a b => Expr.bin op (subRer a inLoop) (subRer b inLoop)
@@ -5298,6 +5494,13 @@ partial def jmpA (arms : AL) (cont : Expr) (brk : Expr) : AL :=
   | AL.cons cn vs b r => AL.cons cn vs (jmpE b cont brk) (jmpA r cont brk)
 end
 
+-- v2.11 `pure ()` 後面還有語句時可直接略過（省略 else 的 if 會產生它）
+def isPureUnit (e : Expr) : Bool :=
+  match e with
+  | Expr.call f (EL.cons (Expr.call u EL.nil) EL.nil) => strEq f "pure" && strEq u "Unit.unit"
+  | _ => false
+
+
 mutual
 partial def dsE (o : Bool) (fname : String) (sc : SL) (e : Expr) : DE :=
   match e with
@@ -5349,13 +5552,14 @@ partial def dsStmt (o : Bool) (fname : String) (sc : SL) (st : St) (rest : StL) 
   match st with
   | St.sexp e => (match rest with
     | StL.nil => dsE o fname sc e
-    | StL.cons _ _ => if ifNeedsDup e sc then dsIfDup o fname sc e rest else (match dsE o fname sc e with
+    | StL.cons _ _ => if isPureUnit e then dsStmts o fname sc rest else if ifNeedsDup e sc then dsIfDup o fname sc e rest else (match dsE o fname sc e with
       | DE.mk e1 d1 => (match dsStmts o fname sc rest with
         | DE.mk rd d2 => DE.mk (bindOpt o e1 "_" rd) (appendDL d1 d2))))
   | St.sret e => if isJmp e then dsE o fname sc (jmpArg e) else (match rest with
       | StL.nil => (match dsE o fname sc e with
         | DE.mk e1 d => DE.mk (if o then Expr.call "pure" (EL.cons e1 EL.nil) else e1) d)
-      | StL.cons _ _ => dsE o fname sc e)
+      | StL.cons _ _ => (match dsE o fname sc e with
+        | DE.mk e1 d => DE.mk (if o then Expr.call "pure" (EL.cons e1 EL.nil) else e1) d))
   | St.smut x e => dsStmt o fname sc (St.slet x e) rest
   | St.slet x e => (match dsE o fname sc e with
     | DE.mk e1 d1 => (match dsStmts o fname (SL.cons x sc) rest with
@@ -5368,13 +5572,13 @@ partial def dsStmt (o : Bool) (fname : String) (sc : SL) (st : St) (rest : StL) 
       | DE.mk rd d2 => DE.mk (bindOpt o e1 x rd) (appendDL d1 d2)))
   | St.sfor x a b body => (match dsForLoop o fname sc x a b body with
     | DE2.mk callE vs dl => (match dsStmts o fname sc rest with
-      | DE.mk rd d2 => DE.mk (letLoopX (loopRB o body) vs (loopNameOf fname x vs ++ "_st") callE (loopTail rest rd)) (appendDL dl d2)))
+      | DE.mk rd d2 => DE.mk (letLoopO o body vs (loopNameOf fname x vs ++ "_st") callE (loopTail rest rd)) (appendDL dl d2)))
   | St.sforl x e body => (match dsForLoopList o fname sc x e body with
     | DE2.mk callE vs dl => (match dsStmts o fname sc rest with
-      | DE.mk rd d2 => DE.mk (letLoopX (loopRB o body) vs (loopNameOf fname x vs ++ "_st") callE (loopTail rest rd)) (appendDL dl d2)))
+      | DE.mk rd d2 => DE.mk (letLoopO o body vs (loopNameOf fname x vs ++ "_st") callE (loopTail rest rd)) (appendDL dl d2)))
   | St.swhile c body => (match dsWhileLoop o fname sc c body with
     | DE2.mk callE vs dl => (match dsStmts o fname sc rest with
-      | DE.mk rd d2 => DE.mk (letLoopX (loopRB o body) vs (loopNameOfW fname vs ++ "_st") callE (loopTail rest rd)) (appendDL dl d2)))
+      | DE.mk rd d2 => DE.mk (letLoopO o body vs (loopNameOfW fname vs ++ "_st") callE (loopTail rest rd)) (appendDL dl d2)))
 
 partial def letLoopX (rb : Bool) (vs : SL) (sname : String) (callE : Expr) (rd : Expr) : Expr :=
   if rb then letLoopR vs sname callE rd else letLoopK vs sname callE rd
@@ -5429,6 +5633,22 @@ partial def dsDupA (o : Bool) (fname : String) (sc : SL) (arms : AL) (rest : StL
 
 partial def loopRB (o : Bool) (body : StL) : Bool := !o && stlHasRetDeep body
 
+-- v2.11 Option／Except 的 do 裡、本體有 ← 或 return 的迴圈（單子迴圈）：
+-- 迴圈函式回傳 M (DoR 回傳值 狀態)：正常結束 pure (DoR.cont 狀態)、return v → pure (DoR.ret v)、
+-- ← 失敗直接傳出 none／error。呼叫端用 #bindM 接，DoR.ret 再往外傳（#reraiseM）。
+partial def loopMo (o : Bool) (body : StL) : Bool := o && (stlHasRetDeep body || stlHasBindDeep body)
+
+partial def loopExitM (mo : Bool) (rb : Bool) (vs : SL) (sname : String) : Expr :=
+  if mo then Expr.call "pure" (EL.cons (loopExit true vs sname) EL.nil) else loopExit rb vs sname
+
+partial def letLoopM (vs : SL) (sname : String) (callE : Expr) (rd : Expr) : Expr :=
+  Expr.call "#bindM" (EL.cons callE (EL.cons (Expr.lam (SL.cons "_lmr" SL.nil)
+    (Expr.mat (Expr.var "_lmr") (AL.cons "DoR.ret" (SL.cons "_rv" SL.nil) (Expr.call "#reraiseM" (EL.cons (Expr.var "_rv") EL.nil))
+      (AL.cons "DoR.cont" (SL.cons "_lst" SL.nil) (letLoopK vs sname (Expr.var "_lst") rd) AL.nil)))) EL.nil))
+
+partial def letLoopO (o : Bool) (body : StL) (vs : SL) (sname : String) (callE : Expr) (rd : Expr) : Expr :=
+  if loopMo o body then letLoopM vs sname callE rd else letLoopX (loopRB o body) vs sname callE rd
+
 partial def loopExit (rb : Bool) (vs : SL) (sname : String) : Expr :=
   if rb then Expr.call "DoR.cont" (EL.cons (ctorVal vs sname) EL.nil) else ctorVal vs sname
 
@@ -5449,31 +5669,31 @@ partial def dsForLoop (o : Bool) (fname : String) (sc : SL) (x : String) (a : Ex
   match dedupSL (slAppend sc (SL.cons x (SL.cons "_stop" SL.nil))) SL.nil with
   | ps => (match carriedL body sc with
     | vs => (match loopNameOf fname x vs with
-      | lname => (match loopRB o body with
-        | rb => (match dsStmts o fname ps (appendStL (jmpSts (if rb then retToDoR body else body) (Expr.call lname (argsRec ps x)) (loopExit rb vs (lname ++ "_st"))) (StL.cons (St.sexp (Expr.call lname (argsRec ps x))) StL.nil)) with
+      | lname0 => (match (if loopMo o body then lname0 ++ "_M" else lname0) with | lname => (match loopRB o body with
+        | rb => (match dsStmts o fname ps (appendStL (jmpSts (if rb || loopMo o body then retToDoR body else body) (Expr.call lname (argsRec ps x)) (loopExitM (loopMo o body) rb vs (lname0 ++ "_st"))) (StL.cons (St.sexp (Expr.call lname (argsRec ps x))) StL.nil)) with
         | DE.mk lb d1 => DE2.mk (Expr.call lname (argsInit ps x a b)) vs
-          (appendDL (loopStructs vs (lname ++ "_st")) (DL.cons (Decl.funcD lname ps (anyTysL ps) anyTy
-            (Expr.ifE (Expr.bin "<" (Expr.var x) (Expr.var "_stop")) (subRer lb rb) (loopExit rb vs (lname ++ "_st")))) d1))))))
+          (appendDL (loopStructs vs (lname0 ++ "_st")) (DL.cons (Decl.funcD lname ps (anyTysL ps) anyTy
+            (Expr.ifE (Expr.bin "<" (Expr.var x) (Expr.var "_stop")) (subRer lb (rb || loopMo o body)) (loopExitM (loopMo o body) rb vs (lname0 ++ "_st")))) d1)))))))
 
 partial def dsForLoopList (o : Bool) (fname : String) (sc : SL) (x : String) (e : Expr) (body : StL) : DE2 :=
   match dedupSL (slAppend sc (SL.cons x SL.nil)) SL.nil with
   | ps => (match carriedL body sc with
     | vs => (match loopNameOf fname x vs with
-      | lname => (match loopRB o body with
-        | rb => (match dsStmts o fname ps (appendStL (jmpSts (if rb then retToDoR body else body) (Expr.call lname (argsRecL ps x)) (loopExit rb vs (lname ++ "_st"))) (StL.cons (St.sexp (Expr.call lname (argsRecL ps x))) StL.nil)) with
+      | lname0 => (match (if loopMo o body then lname0 ++ "_M" else lname0) with | lname => (match loopRB o body with
+        | rb => (match dsStmts o fname ps (appendStL (jmpSts (if rb || loopMo o body then retToDoR body else body) (Expr.call lname (argsRecL ps x)) (loopExitM (loopMo o body) rb vs (lname0 ++ "_st"))) (StL.cons (St.sexp (Expr.call lname (argsRecL ps x))) StL.nil)) with
         | DE.mk lb d1 => DE2.mk (Expr.call lname (argsInitL ps x (Expr.call "forInL" (EL.cons e EL.nil)))) vs
-          (appendDL (loopStructs vs (lname ++ "_st")) (DL.cons (Decl.funcD lname ps (anyTysL ps) anyTy
-            (Expr.mat (Expr.var x) (AL.cons "List.cons" (SL.cons x (SL.cons "_tl" SL.nil)) (subRer lb rb)
-              (AL.cons "List.nil" SL.nil (loopExit rb vs (lname ++ "_st")) AL.nil)))) d1))))))
+          (appendDL (loopStructs vs (lname0 ++ "_st")) (DL.cons (Decl.funcD lname ps (anyTysL ps) anyTy
+            (Expr.mat (Expr.var x) (AL.cons "List.cons" (SL.cons x (SL.cons "_tl" SL.nil)) (subRer lb (rb || loopMo o body))
+              (AL.cons "List.nil" SL.nil (loopExitM (loopMo o body) rb vs (lname0 ++ "_st")) AL.nil)))) d1)))))))
 
 partial def dsWhileLoop (o : Bool) (fname : String) (sc : SL) (c : Expr) (body : StL) : DE2 :=
   match dedupSL sc SL.nil with
   | ps => (match carriedL body sc with
     | vs => (match loopNameOfW fname vs with
-      | lname => (match dsE o fname ps c with
+      | lname0 => (match (if loopMo o body then lname0 ++ "_M" else lname0) with | lname => (match dsE o fname ps c with
         | DE.mk ce d0 => (match loopRB o body with
-          | rb => (match dsStmts o fname ps (appendStL (jmpSts (if rb then retToDoR body else body) (Expr.call lname (varsEL ps)) (loopExit rb vs (lname ++ "_st"))) (StL.cons (St.sexp (Expr.call lname (varsEL ps))) StL.nil)) with
-          | DE.mk lb d1 => DE2.mk (Expr.call lname (varsEL ps)) vs (appendDL (loopStructs vs (lname ++ "_st")) (appendDL d0 (DL.cons (Decl.funcD lname ps (anyTysL ps) anyTy (Expr.ifE ce (subRer lb rb) (loopExit rb vs (lname ++ "_st")))) d1))))))))
+          | rb => (match dsStmts o fname ps (appendStL (jmpSts (if rb || loopMo o body then retToDoR body else body) (Expr.call lname (varsEL ps)) (loopExitM (loopMo o body) rb vs (lname0 ++ "_st"))) (StL.cons (St.sexp (Expr.call lname (varsEL ps))) StL.nil)) with
+          | DE.mk lb d1 => DE2.mk (Expr.call lname (varsEL ps)) vs (appendDL (loopStructs vs (lname0 ++ "_st")) (appendDL d0 (DL.cons (Decl.funcD lname ps (anyTysL ps) anyTy (Expr.ifE ce (subRer lb (rb || loopMo o body)) (loopExitM (loopMo o body) rb vs (lname0 ++ "_st")))) d1)))))))))
 end
 
 partial def isOptTy (t : Ty) : Bool :=
@@ -5481,12 +5701,28 @@ partial def isOptTy (t : Ty) : Bool :=
   | Ty.con n _ => strEq n "Option" || strEq n "Except"
   | _ => false
 
+partial def monadOf (t : Ty) : Ty :=
+  match t with
+  | Ty.con n args => if strEq n "Option" then Ty.con "Option" (TyL.cons anyTy TyL.nil)
+    else (match args with
+      | TyL.cons e _ => Ty.con n (TyL.cons e (TyL.cons anyTy TyL.nil))
+      | TyL.nil => t)
+  | _ => t
+
+-- v2.11 單子迴圈函式（名稱結尾 _M）的回傳型別：與父函式同一個單子（Option ? 或 Except E ?）
+partial def monoLoopRet (ret : Ty) (dx : DL) : DL :=
+  match dx with
+  | DL.nil => DL.nil
+  | DL.cons d r => (match d with
+    | Decl.funcD n ps ptys _ body => if endsWithS n "_M" then DL.cons (Decl.funcD n ps ptys (monadOf ret) body) (monoLoopRet ret r) else DL.cons d (monoLoopRet ret r)
+    | _ => DL.cons d (monoLoopRet ret r))
+
 partial def desugarProg (cur : DL) : DL :=
   match cur with
   | DL.nil => DL.nil
   | DL.cons d r => (match d with
     | Decl.funcD n ps ptys ret body => (match dsE (isOptTy ret) n ps body with
-      | DE.mk b2 dx => DL.cons (Decl.funcD n ps ptys ret (subRer b2 false)) (appendDL dx (desugarProg r)))
+      | DE.mk b2 dx => DL.cons (Decl.funcD n ps ptys ret (subRer b2 false)) (appendDL (monoLoopRet ret dx) (desugarProg r)))
     | _ => DL.cons d (desugarProg r))
 
 partial def expandProg (ds : DL) (cur : DL) (n : Nat) : DL :=
@@ -6919,6 +7155,8 @@ def preludeSrc : String := "inductive List (a : Type) where\n  | nil\n  | cons (
 "  | List.cons h t => (match t with\n" ++
 "    | List.nil => h\n" ++
 "    | List.cons _ _ => List.getLast! t)\n" ++
+"def max [Ord a] (x y : a) : a := if y < x then x else y\n" ++
+"def min [Ord a] (x y : a) : a := if y < x then y else x\n" ++
 "def List.maximum? [Ord a] (xs : List a) : Option a :=\n" ++
 "  match xs with\n" ++
 "  | List.nil => Option.none\n" ++
@@ -7683,6 +7921,37 @@ partial def firstErrLine (ds : DL) : String :=
     | Decl.localD v => if isMk v "#err:" then mkArg v "#err:" else firstErrLine r
     | _ => firstErrLine r)
 
+partial def countDL (ds : DL) : Nat :=
+  match ds with
+  | DL.nil => 0
+  | DL.cons _ r => 1 + countDL r
+
+partial def dropDL (ds : DL) (k : Nat) : DL :=
+  match ds with
+  | DL.nil => DL.nil
+  | DL.cons _ r => if natEq k 0 then ds else dropDL r (k - 1)
+
+-- v2.11 重複的頂層名稱（真實 Lean 會報 "has already been declared"）
+def declName (d : Decl) : String :=
+  match d with
+  | Decl.funcD n _ _ _ _ => n
+  | Decl.structD n _ _ _ => n
+  | Decl.inductiveD n _ _ => n
+  | Decl.classD n _ _ _ => n
+  | _ => ""
+
+partial def dupDeclGo (ds : DL) (seen : SL) : String :=
+  match ds with
+  | DL.nil => ""
+  | DL.cons d r => (let n := declName d;
+      if strEq n "" then dupDeclGo r seen
+      else if slHas seen n then n
+      else dupDeclGo r (SL.cons n seen))
+
+def dupDeclErr (rn : DL) (pn : Nat) : String :=
+  (let n := dupDeclGo (dropDL rn pn) SL.nil;
+   if strEq n "" then "" else "重複定義的名稱 " ++ n)
+
 def compileDL (ds0 : DL) : String :=
   if hasErrD ds0 then
     (let l := firstErrLine ds0;
@@ -7690,13 +7959,11 @@ def compileDL (ds0 : DL) : String :=
      else
        (let off := countNL preludeSrc 0 (strLen preludeSrc);
         "#error syntax error (行 " ++ natToStr (strToNat l 0 0 - off + 1) ++ ")\n"))
-  else if strEq (mutProgErr ds0) "" then compileExp (desugarProg (expandAll (resolveNs ds0)))
+  else if strEq (mutProgErr ds0) "" then
+    (let rn := resolveNs ds0;
+     let de := dupDeclErr rn (countDL (parseSrc (lexFrom preludeSrc 0)));
+     if strEq de "" then compileExp (desugarProg (expandAll rn)) else "#error " ++ de ++ "\n")
   else "#error " ++ mutProgErr ds0 ++ "\n"
-
-partial def countDL (ds : DL) : Nat :=
-  match ds with
-  | DL.nil => 0
-  | DL.cons _ r => 1 + countDL r
 
 -- ============ 5c. 多模組編譯（v2.0 分檔） ============
 -- 三種模式（由 opts 選擇，deps 為依賴介面（.i0）內容）：
@@ -7712,11 +7979,6 @@ partial def takeDL (ds : DL) (k : Nat) : DL :=
   match ds with
   | DL.nil => DL.nil
   | DL.cons d r => if natEq k 0 then DL.nil else DL.cons d (takeDL r (k - 1))
-
-partial def dropDL (ds : DL) (k : Nat) : DL :=
-  match ds with
-  | DL.nil => DL.nil
-  | DL.cons _ r => if natEq k 0 then ds else dropDL r (k - 1)
 
 -- 型別的「可解析」印出（與 showTy 不同：Ty.gen 不加 ' 前綴，供 .i0 使用）
 mutual
@@ -7809,7 +8071,9 @@ def compileDLM (src deps opts : String) : String :=
      let rnAll := resolveNs (appendDL ext own);
      let rnExt := takeDL rnAll ek;
      let rnOwn := dropDL rnAll ek;
-     if strEq opts "--interface" then sigOfDecls rnOwn
+     let de := dupDeclErr rnOwn 0;
+     if !(strEq de "") then "#error " ++ de ++ "\n"
+     else if strEq opts "--interface" then sigOfDecls rnOwn
      else
       (let dsg := desugarProg (appendDL (expandProg rnAll rnOwn 0) (dispatchAll rnOwn rnOwn));
        compileExpM rnExt dsg))
@@ -7889,7 +8153,7 @@ def usageMsg : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v2.10"
+    IO.println "lean0 v2.11"
     return 0
   if args.contains "--help" then
     IO.println usageMsg
