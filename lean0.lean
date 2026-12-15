@@ -15759,6 +15759,7 @@ partial def qTac1b (s : QS) (gs : List QG) (it : TL) : QTR :=
      else if strEq w "show" then qTacShow s g rest (qpTerm a).px
      else if strEq w "exfalso" then qTacExfalso s g rest
      else if strEq w "trivial" then qTacTriv s g rest
+     else if strEq w "decide" then qTacDecide s g rest
      else if strEq w "cases" then qTacElim s g rest a false
      else if strEq w "·" || strEq w "." then
        (let o := qTacSeq s [g] (qTacItems a);
@@ -16069,6 +16070,30 @@ partial def qTacExfalso (s : QS) (g : QG) (rest : List QG) : QTR :=
    let gid := s1.nx;
    let s2 := qNewMv s1 (QE.cn "False" QLs.nil);
    QTR.mk { (qGAsg s2 g.gm (qeMkApp (QE.cn "False.elim" (qlsOf [l])) [gt, QE.mv gid])) with ctx := s.ctx } (QG.mk gid g.gctx (QE.cn "False" QLs.nil) :: rest))
+
+-- decide：合成 Decidable p，把 Decidable.decide p inst 化簡成 true；證明項 of_decide_eq_true p inst (id (… = true) rfl)
+partial def qTacDecide (s : QS) (g : QG) (rest : List QG) : QTR :=
+  (let s1 := qSynthFinal { s with ctx := g.gctx };
+   let p := qeIM s1 g.gty;
+   if qeAnyFv p then QTR.mk (qErr s "decide：目標裡有區域變數") (g :: rest)
+   else
+     (let i := s1.nx;
+      let s2 := qNewMv s1 (QE.app (QE.cn "Decidable" QLs.nil) p);
+      let s3 := qSynthFinal { s2 with pend := s2.pend ++ [i] };
+      match qAsgLook s3.asg i with
+      | none => QTR.mk (qErr s ("decide：找不到 Decidable 實例 " ++ qeDbg p)) (g :: rest)
+      | some _ =>
+        (let inst := qeIM s3 (QE.mv i);
+         let dec := qeMkApp (QE.cn "Decidable.decide" QLs.nil) [p, inst];
+         let tt := QE.cn "Bool.true" QLs.nil;
+         let b := qDefEq s3 dec tt;
+         if !b.ok then QTR.mk (qErr s ("decide 失敗：命題化簡成 false 或卡住 " ++ qeDbg p)) (g :: rest)
+         else
+           (let bt := QE.cn "Bool" QLs.nil;
+            let pf := qeMkApp (QE.cn "of_decide_eq_true" QLs.nil) [p, inst,
+              qeMkApp (QE.cn "id" (qlsOf [QL.zero])) [qeMkApp (QE.cn "Eq" (qlsOf [QL.succ QL.zero])) [bt, dec, tt],
+                qeMkApp (QE.cn "Eq.refl" (qlsOf [QL.succ QL.zero])) [bt, tt]]];
+            QTR.mk { (qGAsg b.st g.gm pf) with ctx := s.ctx } rest))))
 
 -- trivial：True.intro、rfl、assumption
 partial def qTacTriv (s : QS) (g : QG) (rest : List QG) : QTR :=
