@@ -8,7 +8,7 @@ trap 'rm -rf "$T"' EXIT
 G="git -c user.email=ci@lean0 -c user.name=ci"
 fail() { echo "  lake_git_test 失敗：$*" >&2; exit 1; }
 # v2.10：建置失敗時把 lake0 的輸出印出來（macOS CI 原本靜默失敗，看不到原因）
-run() { local log; log=$(mktemp); if "$L" "$@" > "$log" 2>&1; then cat "$log"; rm -f "$log"; else echo "  lake_git_test：lake0 $* 失敗（目錄 $PWD）：" >&2; sed 's/^/    | /' "$log" >&2; rm -f "$log"; exit 1; fi; }
+run() { local log; log=$(mktemp); if "$L" "$@" > "$log" 2>&1; then cat "$log"; rm -f "$log"; else echo "  lake_git_test：lake0 $* 失敗（目錄 ${PWD}）：" >&2; sed 's/^/    | /' "$log" >&2; rm -f "$log"; exit 1; fi; }
 
 cd "$T"
 mkdir -p base/src && ( cd base && git init -q -b main \
