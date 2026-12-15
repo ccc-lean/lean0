@@ -13003,10 +13003,46 @@ partial def qSortPrio (xs : List (String × (Nat × List Nat))) (acc : List (Str
   | [] => acc
   | x :: r => qSortPrio r (qInsPrio x acc)
 
+-- DiscrTree 的鍵（v3.10）：instance 結論的引數依前序，綁定變數是 * (0)，其他是具體的鍵 (1)。
+-- 真 Lean 的 getUnify 先走 * 子樹再走具體的子樹，同優先序時從結果的尾端試，所以鍵比較具體的先試。
+partial def qKeyPath (e : QE) (acc : List Nat) : List Nat :=
+  match qeHead e with
+  | QE.bv _ => acc ++ [0]
+  | QE.mv _ => acc ++ [0]
+  | QE.cn n _ => if strEq n "outParam" || strEq n "semiOutParam" then acc ++ [0] else (qeArgs e).foldl (fun a x => qKeyPath x a) (acc ++ [1])
+  | _ => acc ++ [1]
+
+partial def qPiConcl (t : QE) : QE :=
+  match t with
+  | QE.pi _ _ _ b => qPiConcl b
+  | _ => t
+
+def qInstPath (env : QEnv) (n : String) : List Nat :=
+  (let c := qFind env n;
+   if c.qok then (qeArgs (qPiConcl (qCType c))).foldl (fun a x => qKeyPath x a) [] else [])
+
+partial def qPathGt (a : List Nat) (b : List Nat) : Bool :=
+  match a with
+  | [] => false
+  | x :: r => (match b with
+    | [] => false
+    | y :: q => if x > y then true else if x < y then false else qPathGt r q)
+
+-- 同優先序內依鍵排（穩定）
+partial def qInsKey (x : (List Nat × (String × (Nat × List Nat)))) (ys : List (List Nat × (String × (Nat × List Nat)))) : List (List Nat × (String × (Nat × List Nat))) :=
+  match ys with
+  | [] => [x]
+  | y :: r => (match x with
+    | (kx, (_, (px, _))) => (match y with
+      | (ky, (_, (py, _))) => if px > py || (px == py && qPathGt kx ky) then x :: ys else y :: qInsKey x r))
+
 def qInstsOf (env : QEnv) (c : String) : List (String × (Nat × List Nat)) :=
-  qSortPrio ((env.insts.filter (fun p => (match p with
-    | (k, _) => strEq k c))).map (fun p => (match p with
-    | (_, v) => v))) []
+  (let xs := (env.insts.filter (fun p => (match p with
+     | (k, _) => strEq k c))).map (fun p => (match p with
+     | (_, v) => v));
+   (xs.foldl (fun acc x => qInsKey (match x with
+       | (n, _) => (qInstPath env n, x)) acc) []).map (fun p => (match p with
+     | (_, v) => v)))
 
 def qMvType (s : QS) (m : Nat) : QE :=
   match qAsgLook s.mty m with
@@ -13466,6 +13502,52 @@ partial def qAnalyze (s : QS) (x : QX) (a : QAn) : QAn :=
             else { a with aunc := true }))
      | _ => a)
 
+-- v3.10：期望型別的傳播（Lean 的 ElabAppArgs.propagateExpectedType）：遇到第一個要 elaborate 的明確引數前，
+-- 跳過剩下的明確參數得到結果型別；它不依賴這些參數、沒有 optParam／autoParam、頭部不是 metavariable 時，先與期望型別 unify
+partial def qConsts (e : QE) (acc : List String) : List String :=
+  match e with
+  | QE.cn n _ => if acc.any (fun x => strEq x n) then acc else n :: acc
+  | QE.app f a => qConsts a (qConsts f acc)
+  | QE.lam _ _ t b => qConsts b (qConsts t acc)
+  | QE.pi _ _ t b => qConsts b (qConsts t acc)
+  | QE.lete _ t v b => qConsts b (qConsts v (qConsts t acc))
+  | QE.proj _ _ x => qConsts x acc
+  | _ => acc
+
+def qPropOk (a : QX) : Bool :=
+  match a with
+  | QX.hole => false
+  | QX.pre _ _ => false
+  | _ => true
+
+partial def qForallBody (t : QE) (n : Nat) (expl : Bool) : Option QE :=
+  if n == 0 then some t
+  else (match t with
+    | QE.pi _ bi _ b => if bi == 0 || expl then qForallBody b (n - 1) expl else qForallBody b n expl
+    | _ => none)
+
+partial def qLoose (e : QE) (d : Nat) : Bool :=
+  match e with
+  | QE.bv i => i >= d
+  | QE.app f a => qLoose f d || qLoose a d
+  | QE.lam _ _ t b => qLoose t d || qLoose b (d + 1)
+  | QE.pi _ _ t b => qLoose t d || qLoose b (d + 1)
+  | QE.lete _ t v b => qLoose t d || qLoose v d || qLoose b (d + 1)
+  | QE.proj _ _ x => qLoose x d
+  | _ => false
+
+def qPropagate (s : QS) (fty : QE) (n : Nat) (expl : Bool) (et : QE) : Option QS :=
+  match qForallBody (qeIM s fty) n expl with
+  | some body =>
+    if qLoose body 0 then none
+    else
+      (let cs := qConsts body [];
+       if cs.any (fun c => strEq c "optParam" || strEq c "autoParam") then none
+       else (match qeHead body with
+         | QE.mv _ => some s
+         | _ => (let b := qDefEq s (qeIM s et) body; some (if b.ok then b.st else s))))
+  | none => none
+
 mutual
 -- level 語法裡的 _ 換成新的 level metavariable
 structure QLFl where
@@ -13748,7 +13830,7 @@ partial def qElabApp1 (s : QS) (h : QX) (args : List QX) (exp : Option QE) : QER
      | QX.id _ b => b
      | _ => false);
    let hr := qElabHead s h;
-   let r := qElabArgs hr args expl;
+   let r := qElabArgs hr args expl exp;
    let r2 := if expl then r else qFillOpt (qInsImpl r);
    let r3 := qUnify r2 exp;
    QER.mk r3.ee r3.et (qSynthLoop r3.es))
@@ -13765,20 +13847,29 @@ partial def qFillOpt (r : QER) : QER :=
     else r
   | _ => r
 
-partial def qElabArgs (r : QER) (args : List QX) (expl : Bool) : QER :=
+partial def qElabArgs (r : QER) (args : List QX) (expl : Bool) (pe : Option QE) : QER :=
   match args with
   | [] => r
   | a :: rest =>
     (match qWhnf r.es r.et with
      | QE.pi _ bi t b =>
        if bi != 0 && !expl then
-         (let m := if bi == 3 then qMkPendMv r.es t else qMkMv r.es t; qElabArgs (QER.mk (QE.app r.ee m.ee) (qeInst b 0 m.ee) m.es) args expl)
+         (let m := if bi == 3 then qMkPendMv r.es t else qMkMv r.es t; qElabArgs (QER.mk (QE.app r.ee m.ee) (qeInst b 0 m.ee) m.es) args expl pe)
        else if bi == 3 && qIsHole a then
-         (let m := qMkPendMv r.es t; qElabArgs (QER.mk (QE.app r.ee m.ee) (qeInst b 0 m.ee) m.es) rest expl)
+         (let m := qMkPendMv r.es t; qElabArgs (QER.mk (QE.app r.ee m.ee) (qeInst b 0 m.ee) m.es) rest expl pe)
        else
-         (let ar := qElab r.es a (some t);
+         (let pp := (match pe with
+            | some et => if qPropOk a then qPropagate r.es r.et (args.length) expl et else none
+            | none => none);
+          let s1 := (match pp with
+            | some x => x
+            | none => r.es);
+          let pe2 := (match pp with
+            | some _ => none
+            | none => pe);
+          let ar := qElab s1 a (some (qeIM s1 t));
           let av := qeIM ar.es ar.ee;
-          qElabArgs (QER.mk (QE.app r.ee av) (qeInst b 0 av) ar.es) rest expl)
+          qElabArgs (QER.mk (QE.app r.ee av) (qeInst b 0 av) ar.es) rest expl pe2)
      | _ => QER.mk r.ee r.et (qErr r.es "太多引數"))
 
 end
@@ -14970,7 +15061,9 @@ partial def kOfL (l : QL) : KL :=
   | _ => KL.mk kLvlZero 2221
 
 -- 綁定子名稱去掉 lean0 內部的標記（⁂ mdata、⁑ have、✝ 無法存取）
-def kBName (n : String) : String := ((n.replace "⁂" "").replace "⁑" "").replace "✝" ""
+def kBName (md : String) (n : String) : String :=
+  (let m := (n.replace "⁂" "").replace "⁑" "";
+   if endsWithS m "✝" then m.replace "✝" "" ++ "._@." ++ md ++ "._hyg.1" else m)
 
 def kLet (x : String) (t v b : KE) (nonDep : Bool) : KE :=
   (let dep := kMax (kMax (kDep t.kd) (kDep v.kd)) (kDep b.kd) + 1;
@@ -14978,31 +15071,21 @@ def kLet (x : String) (t v b : KE) (nonDep : Bool) : KE :=
    let d := kPack (olMix dep (olMix (kH32 t.kd) (olMix (kH32 v.kd) (kH32 b.kd)))) (kMax (kMax (kRng t.kd) (kRng v.kd)) (if rb == 0 then 0 else rb - 1)) dep (kFlg (t.kd ||| v.kd ||| b.kd));
    KE.mk (OV.ctor 8 (olList [(olName x).nv, t.kv, v.kv, b.kv]) ((kSc d).push (if nonDep then 1 else 0))) d)
 
-partial def kOfE (e : QE) : KE :=
+partial def kOfE (md : String) (e : QE) : KE :=
   match e with
   | QE.bv i => kBVar i
   | QE.sort l => kSortK (kOfL l)
   | QE.cn n ls => kConstLs n ((qlsL ls).map kOfL)
-  | QE.app f a => kApp (kOfE f) (kOfE a)
-  | QE.lam n bi t b => kBindI 6 (kBName n) (kOfE t) (kOfE b) bi
-  | QE.pi n bi t b => kBindI 7 (kBName n) (kOfE t) (kOfE b) bi
-  | QE.lete n t v b => kLet (kBName n) (kOfE t) (kOfE v) (kOfE b) (endsWithS n "⁑")
+  | QE.app f a => kApp (kOfE md f) (kOfE md a)
+  | QE.lam n bi t b => kBindI 6 (kBName md n) (kOfE md t) (kOfE md b) bi
+  | QE.pi n bi t b => kBindI 7 (kBName md n) (kOfE md t) (kOfE md b) bi
+  | QE.lete n t v b => kLet (kBName md n) (kOfE md t) (kOfE md v) (kOfE md b) (endsWithS n "⁑")
   | QE.lit n => kNatLit n
   | QE.lstr x => kStrLit x
-  | QE.proj sn i x => kProj sn i (kOfE x)
+  | QE.proj sn i x => kProj sn i (kOfE md x)
   | _ => kBVar 0
 
 -- 定義的高度（ReducibilityHints.regular）：值裡用到的 regular 定義的最大高度 + 1
-partial def qConsts (e : QE) (acc : List String) : List String :=
-  match e with
-  | QE.cn n _ => if acc.any (fun x => strEq x n) then acc else n :: acc
-  | QE.app f a => qConsts a (qConsts f acc)
-  | QE.lam _ _ t b => qConsts b (qConsts t acc)
-  | QE.pi _ _ t b => qConsts b (qConsts t acc)
-  | QE.lete _ t v b => qConsts b (qConsts v (qConsts t acc))
-  | QE.proj _ _ x => qConsts x acc
-  | _ => acc
-
 def qInitHeight (c : QC) : Nat :=
   if !c.qok || qCKind c != 1 then 0
   else
@@ -15024,19 +15107,19 @@ def qHeightOf (env : QEnv) (hs : List (String × Nat)) (e : QE) : Nat :=
         | [] => qInitHeight (qFind env n)));
     if h > m then h else m)) 0 + 1
 
-def kCInfo (env : QEnv) (hs : List (String × Nat)) (d : QLD) : OV :=
-  (let cv := kCVal d.ldn d.ldps (kOfE d.ldt);
+def kCInfo (md : String) (env : QEnv) (hs : List (String × Nat)) (d : QLD) : OV :=
+  (let cv := kCVal d.ldn d.ldps (kOfE md d.ldt);
    let all := kNames [d.ldn];
-   if d.ldk == 2 then OV.ctor 2 (olList [OV.ctor 0 (olList [cv, (kOfE d.ldv).kv, all]) ByteArray.empty]) ByteArray.empty
+   if d.ldk == 2 then OV.ctor 2 (olList [OV.ctor 0 (olList [cv, (kOfE md d.ldv).kv, all]) ByteArray.empty]) ByteArray.empty
    else
      (let hint := if qIsRed env d.ldn then OV.sc 1
         else OV.ctor 2 OVL.nil (olPushU32 ByteArray.empty (qHeightOf env hs d.ldv).toUInt32);
-      OV.ctor 1 (olList [OV.ctor 0 (olList [cv, (kOfE d.ldv).kv, hint, all]) (olBytes [1])]) ByteArray.empty))
+      OV.ctor 1 (olList [OV.ctor 0 (olList [cv, (kOfE md d.ldv).kv, hint, all]) (olBytes [1])]) ByteArray.empty))
 
-partial def kCInfos (env : QEnv) (hs : List (String × Nat)) (ds : List QLD) : List OV :=
+partial def kCInfos (md : String) (env : QEnv) (hs : List (String × Nat)) (ds : List QLD) : List OV :=
   match ds with
   | [] => []
-  | d :: r => kCInfo env hs d :: kCInfos env ((d.ldn, (if d.ldk == 1 && !(qIsRed env d.ldn) then qHeightOf env hs d.ldv else 0)) :: hs) r
+  | d :: r => kCInfo md env hs d :: kCInfos md env ((d.ldn, (if d.ldk == 1 && !(qIsRed env d.ldn) then qHeightOf env hs d.ldv else 0)) :: hs) r
 
 -- 跑完整個檔案的命令，回傳最後的狀態
 partial def qCmdsS (s : QS) (cs : List String) : QS :=
@@ -15047,7 +15130,7 @@ partial def qCmdsS (s : QS) (cs : List String) : QS :=
 def qElabOlean (lib : String) (modName : String) (src : String) : ByteArray :=
   (let s := qCmdsS (qFreshS (qEnvLoad lib)) (qCmdSplit (src.splitOn "\n") "" false []);
    let ds := s.env.locs.reverse;
-   olFile modName (olModuleDataK (ds.map (fun d => (olName d.ldn).nv)) (kCInfos s.env [] ds) [] []))
+   olFile modName (olModuleDataK (ds.map (fun d => (olName d.ldn).nv)) (kCInfos modName s.env [] ds) [] []))
 
 -- LEAN0_OPTS=--insts=LIB：列出檔案裡每一行（類別名稱）的 instance，依嘗試的順序
 def qInstsInfo (lib : String) (src : String) : String :=
