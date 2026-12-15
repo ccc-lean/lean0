@@ -38,20 +38,21 @@
 | v3.4 ✅ | kernel 常數 II | 使用者的 `inductive`／`structure` 寫成 `inductInfo`／`ctorInfo`／`recInfo`（含遞迴子規則，mutual 區塊依相依關係分組），另寫 `casesOn`、`below`／`brecOn`、投影函式與 `_flat_ctor`；編譯器快取（mono／impure 型別、trivial 結構、建構子 layout）與 `structureExt`；參數或回傳是使用者型別的函式（與真 Lean 表示法相同者）也匯出 | 真 Lean `import` 後對使用者型別 `match`、結構遞迴、`{ x := … }`、`#eval`；`leanchecker` 通過；常數與快取和真 Lean 編同一檔案的結果逐項相同（含 lean0 自己的 625 個常數） |
 | v3.5 ✅ | IR 完整性 | 多型函式匯出（隱式型別參數、函式型別參數）；mutual 型別的 `below`／`brecOn`；建構子欄位名稱；UTF-8 字串三種後端一致；`@[extern]` FFI 寫成 IR 的 `Decl.extern`（ruolean `--native`、真 Lean `--ffi-glue`＋`--load-dynlib`） | 真 Lean `import` 後呼叫多型函式與高階函式；含 `@[extern]` 的測試在 ruolean 與真 Lean 都執行正確；mutual 型別的常數與真 Lean 逐項相同 |
 | v3.6 ✅ | 讀真 `Init` | lean0 讀真 Lean 的 `.olean`（compacted region 讀取器、import 閉包、kernel 型別、IR 簽名）；型別與 `Init` 相同的 prelude 函式（`List.map`、`String.append`、`Array.push`…共 79 個）改呼叫真 `Init` 的 IR；匯出函式帶 universe 參數（`u_1`…，`Sort`／`Type` 判斷與真 Lean 相同） | `--init=LIB` 下 92 個黃金測試在 ruolean 上輸出不變；這樣編的 lean0 在 ruolean 上讀真 `Init` 自我編譯，C 與 IR `.olean` 都與原生逐位元相同；匯出函式的型別（含 universe）與真 Lean 逐項相同 |
-| v3.7 | Elab I | 依值型別 `Expr`、universe、metavariable、一階 pattern unification；`--check` | 依值型別小語料 `#check` 結果與真 Lean 一致 |
-| v3.8 | Elab II | 型別類合成（tabled resolution）、隱式參數、coercion、`do` 記法完整版 | `Init` 中非 tactic 檔案可由 lean0 elaborate 並產出 olean，真 Lean kernel 接受 |
-| v3.9 | 巨集與語法擴充 | `syntax`／`macro_rules`／`notation`、可擴充 parser（Pratt＋token table） | `Init/Prelude.lean`、`Init/Core.lean` 剖析與展開結果與真 Lean 一致 |
-| v3.10 | Tactic I | `intro`/`exact`/`apply`/`rfl`/`rw`/`cases`/`induction`，證明由 kernel 驗證 | `Init` 中簡單引理（`Nat.add_comm` 量級）可證 |
-| v3.11 | Tactic II | `simp`（含 simp set、`@[simp]` 屬性）、`omega`、`decide` | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用） |
-| v3.12 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
+| v3.7 ✅ | Elab I | 依值型別 `Expr`（直接用真 `Init` 的常數）、universe 與 level metavariable、一階 unification（δ／β／ζ／η、結構相等）、隱式參數插入、`--check=LIB`：`#check` 的 elaborate 與照 Lean 預設選項的 delaborator（記法、欄位記號、list／tuple 字面值、綁定子分組、簽名模式、120 字換行） | 114 條手寫 `#check` 與真 Lean 逐字相同；`Init` 抽樣 1810 個常數中 889 條（49%）逐字相同，列為不可退步的門檻 |
+| v3.8 | 印出 | 真正的排版器（Lean 的 `Format`：group／nest／fill、寬度 120）、更多記法與 unexpander（`∃`、`{ x // p }`、`xs[i]`、`#[…]`、`if then else`、`↑` coercion、位元運算、結構實例 `{ x := … }`、`⟨…⟩`）、`pp.proofs` 的 `⋯`、optParam 預設值省略、未用綁定子的命名 | `Init` 抽樣 ≥ 95% 與真 Lean 逐字相同 |
+| v3.9 | Elab II | 型別類合成（tabled resolution）、隱式參數、coercion、`do` 記法完整版 | `Init` 中非 tactic 檔案可由 lean0 elaborate 並產出 olean，真 Lean kernel 接受 |
+| v3.10 | 巨集與語法擴充 | `syntax`／`macro_rules`／`notation`、可擴充 parser（Pratt＋token table） | `Init/Prelude.lean`、`Init/Core.lean` 剖析與展開結果與真 Lean 一致 |
+| v3.11 | Tactic I | `intro`/`exact`/`apply`/`rfl`/`rw`/`cases`/`induction`，證明由 kernel 驗證 | `Init` 中簡單引理（`Nat.add_comm` 量級）可證 |
+| v3.12 | Tactic II | `simp`（含 simp set、`@[simp]` 屬性）、`omega`、`decide` | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用） |
+| v3.13 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
 | v4.x | Mathlib | 補齊 Mathlib 用到的 tactic 與 elaborator 功能；平行建置 | Mathlib 全部建置；時間與真 Lean 比較 |
 
 ## 3. 速度目標
 
 - v3.1 起每版記錄三個數字：lean0 自舉時間、`ruolean run` 執行 lean0 產物的
   時間、與真 Lean 編譯同一份程式的時間。
-- v3.8 起 elaboration 速度與真 Lean 比較（同一檔案、同一台機器）；目標是
-  v3.12 時在 `Init` 建置上不慢於真 Lean 的 1.5 倍，v4.x 追平或更快。
+- v3.9 起 elaboration 速度與真 Lean 比較（同一檔案、同一台機器）；目標是
+  v3.13 時在 `Init` 建置上不慢於真 Lean 的 1.5 倍，v4.x 追平或更快。
 - 加速手段：平行 elaborate（每個宣告獨立）、olean 以 mmap 載入、符號表
   雜湊化（v2.8 進行）、ruolean 的 JIT 機器碼快取。
 
@@ -120,3 +121,14 @@
   也比對匯出函式的型別。順帶修正兩個與真 Lean 不同的地方：list 樣式在不同分支用同一組名稱（`[x, y]` 與 `[a, x, y]`、`[y, x, a]`）
   時變數被錯誤代換；`!` 的運算元優先序（`!a :: b` 是 `!(a :: b)`、`!n == 3 && b` 是 `(!(n == 3)) && b`）。
   讓 `import Init` 的使用者程式直接用 `Init` 的型別與 instance（取代整個 prelude）需要型別類別與 elaborator，移到 v3.7／v3.8。
+
+- 2026-12-15（v3.7）：Elab I。新的第 13 節直接用真 `Init` 的常數做依值型別的 elaboration：`Expr`／`Level` 從 `.olean` 讀出
+  （依 `Name` 雜湊分 65536 桶，略過 `mdata`），有 universe 與 level metavariable、δ／β／ζ 化簡、一階 unification（含 η 與結構相等）、
+  型別推導；`#check` 的語法有 `fun`／`∀`／依值箭頭、綁定子群 `(x y : A)`／`{}`／`[]`／`⦃⦄`、`=`、`×`、`@`、`_`、型別標註、
+  list 與 tuple 字面值、欄位記號 `e.f`（`[1].length`、`n.succ`、`Nat.zero.succ`），隱式參數自動補 metavariable，數字是
+  `OfNat.ofNat Nat n (instOfNatNat n)`（其他型別的數字要型別類別，留到 v3.9）。delaborator 照 Lean 的預設選項：中綴記法與優先序、
+  `@` 的時機、欄位記號、list／tuple 字面值、`∀` 與箭頭、綁定子分組（`@&` 的 `mdata` 不合併，跟 Lean 一樣）、單一名稱時的簽名模式
+  （`List.map.{u, v} {α : Type u} … : …`，遇到不依值的無名綁定子就停）、剩下的 level metavariable 改名 `u_1`…、超過 120 字時型別換行。
+  新的 `tools/check_test.sh`：`tests/check/basic.lean` 的 114 條與真 Lean 逐字相同；`Init` 抽樣 1810 條中 889 條相同，當作門檻。
+  順帶修正 lean0 的一個舊錯誤：樣式中的 `true`／`false` 被當成變數（`| X.a n false => …` 會吻合任何 Bool），以及 `!f x` 的剖析
+  （現在跟 Lean 一樣是 `!(f x)`）。剩下的差異大多是排版器與記法，獨立成 v3.8，型別類別以後各版順延一號。

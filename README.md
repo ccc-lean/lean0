@@ -99,6 +99,20 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.7 变更（Elab I：`#check`）
+
+- `LEAN0_OPTS=--check=LIB lean0 X.lean`：读真 Lean 4.36 的 `Init`（`LIB` 是 `lib/lean`），对 `X.lean` 里每一行 `#check …`
+  做依值型别的 elaboration 并照 Lean 的预设选项印出，例如 `#check List.map` 印出
+  `List.map.{u, v} {α : Type u} {β : Type v} (f : α → β) (l : List α) : List β`，`#check fun (n : Nat) => n.succ` 印出
+  `fun n => n.succ : Nat → Nat`。
+- 内容：`Init` 的 kernel `Expr`／`Level`、universe 与 level metavariable、δ／β／ζ 化简、一阶 unification、型别推导、
+  隐式参数插入、`fun`／`∀`／依值箭头、list 与 tuple 字面值、栏位记号 `e.f`；delaborator 有中缀记法、`@`、栏位记号、
+  binder 分组、签名模式与 120 字换行。数字目前只有 `Nat`（其他型别要型别类别，v3.9）。
+- 测试：`tools/check_test.sh`（有 `Init.olean` 才跑）：`tests/check/basic.lean` 的 114 条与真 Lean 逐字相同；
+  `Init` 抽样 1810 条中 889 条相同，作为不可退步的门槛（v3.8 的目标是 95%）。
+- 修正：样式中的 `true`／`false` 以前被当成变数（`| X.a n false => …` 会吻合任何 Bool），现在是建构子；
+  `!f x` 与 Lean 一样是 `!(f x)`。新测试 `tests/io_bool_pat.lean`。
+
 ## v3.6 变更（读真 Init）
 
 - 新的 `.olean` 读取器：读真 Lean 4.36 的 compacted region（`Name`、`Array`、`String`、建构子栏位），

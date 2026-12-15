@@ -209,7 +209,7 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   `ruolean inspect` 讀得懂。程式裡的定義：IR 見第 10 節（v3.1），常數（kernel `Expr`）在 v3.3。
 
 
-## 10. Lean IR 輸出（v3.1–v3.6）
+## 10. Lean IR 輸出（v3.1–v3.7）
 
 - `LEAN0_OPTS=--olean-ir=<模組名> lean0 X.lean > X.olean`，或 `lean0 X.lean -o X.olean` 搭配同一個 `LEAN0_OPTS`。
   產生的 `.olean` 在 `Lean.IR.declMapExt` 裡放 Lean 4.36 的 `IR.Decl`，可用
@@ -283,6 +283,14 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   - 讀檔：`baRead` 在真 Lean 下由 `unsafe def baReadImpl`（`@[implemented_by]`）實作；lean0 的剖析器略過 `unsafe` 宣告。
   - 語法修正：`!` 的運算元與 Lean 一樣在優先序 40 解析（含 `==`、`::`、`++`，不含 `&&`、`||`）；list 樣式在不同分支重用
     變數名稱時改為同時代換並避開捕捉。
+- v3.7：
+  - `#check`：`LEAN0_OPTS=--check=LIB lean0 X.lean` 讀 `Init` 的常數，對每一行 `#check e` elaborate 後印出 `e : T`；
+    `e` 是單一常數名稱時印簽名（`名稱.{universe} 綁定子 : 型別`），跟 Lean 一樣。語法：`fun x => e`、`fun (x : A) => e`、
+    `∀ x, p`、`(x : A) → B`、`A → B`、`A × B`、`a = b`、`@f`、`_`、`(e : T)`、`[a, b]`、`(a, b)`、`e.f`、`Type n`、`Sort n`、`Prop`、
+    數字（`Nat`）與字串字面值。名稱照 `export` 的別名解析（`some` 是 `Option.some`）。
+  - 樣式中的 `true`／`false` 是 `Bool` 的建構子（以前誤當成變數）。
+  - 測試：`tools/check_test.sh`（有 `Init.olean` 才跑）：`tests/check/basic.lean` 與真 Lean 逐字相同；`tests/check/init_sample.lean`
+    （`Init` 抽樣 1810 個常數）相同的條數不能低於 `init_sample.min`。`CHECK_DIFF=檔案` 會寫出不同的條目。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean

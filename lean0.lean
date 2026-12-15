@@ -12587,6 +12587,11 @@ def qLastComp (n : String) : String :=
   | x :: _ => x
   | [] => n
 
+def qStrOf (e : QE) : String :=
+  match e with
+  | QE.lstr x => x
+  | _ => ""
+
 mutual
 -- tuple 的其餘部分：(a, b, c) 是 Prod.mk a (Prod.mk b c)
 partial def qPPTup (s : QS) (e : QE) : String :=
@@ -12682,11 +12687,6 @@ partial def qGroup (s : QS) (e : QE) (bi : Nat) (t : QE) (ns : List String) (sig
        qGroup s2 (qeInst b 0 (QE.fv x)) bi t (n :: ns) sig)
     else QER.mk e (QE.lstr (qBdStr bi (ns.reverse.map qDispName) (qPP s t 0))) s
   | _ => QER.mk e (QE.lstr (qBdStr bi (ns.reverse.map qDispName) (qPP s t 0))) s
-
-def qStrOf (e : QE) : String :=
-  match e with
-  | QE.lstr x => x
-  | _ => ""
 
 -- ∀ 的綁定子：連續的依值或非明確綁定子
 partial def qForallBs (s : QS) (e : QE) (acc : List String) : QER :=
@@ -12878,12 +12878,13 @@ def usageMsg : String :=
 "  LEAN0_OPTS=--ffi-glue: print C glue so real Lean (--load-dynlib) finds @[extern] functions of an IR .olean (v3.5)\n" ++
 "  LEAN0_OPTS=\"--olean-ir=<Mod> --init=<lean/lib/lean>\": call real Init's IR for prelude functions whose type matches Init (v3.6)\n" ++
 "  LEAN0_OPTS=--init-repl=<lib> | --init-diff=<lib>:<name> | --init-sigs=<lib> | --olean-info=<file>: inspect real .olean files (v3.6)\n" ++
+"  LEAN0_OPTS=--check=<lean/lib/lean>: elaborate each `#check e` line against real Init and print it like Lean (v3.7)\n" ++
 "  --version   print version\n" ++
 "  --help      show this help"
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v3.6"
+    IO.println "lean0 v3.7"
     return 0
   if args.contains "--help" then
     IO.println usageMsg

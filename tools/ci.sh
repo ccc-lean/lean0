@@ -37,6 +37,8 @@ echo "  ir（v3.1–v3.2）：黃金測試編成 Lean IR 在 ruolean 上執行�
 L0=build/stage2 bash tools/ir_test.sh
 echo "  import（v3.3）：真 Lean import lean0 產出的 .olean，#eval main 與匯出的純函式，leanchecker 重新檢查（有 Lean 4.36 才跑）"
 L0=build/stage2 bash tools/import_test.sh
+echo "  check（v3.7）：#check 讀 Init 的 .olean，推導型別並照 Lean 的格式印出，與真 Lean 比對（有 Init.olean 才跑）"
+L0=build/stage2 bash tools/check_test.sh
 
 echo "[ci 3/3] 效能門檻（stage2 編譯 fib / lean0）"
 tools/bench.sh --check 3
