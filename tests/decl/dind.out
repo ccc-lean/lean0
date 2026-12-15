@@ -1,0 +1,12 @@
+@Sig.mk : {α : Type u_1} → {β : α → Type u_2} → (fst : α) → β fst → Sig α β
+@Sig.snd : {α : Type u_1} → {β : α → Type u_2} → (self : Sig α β) → β self.fst
+@Sig.rec : {α : Type u_2} →
+  {β : α → Type u_3} →
+    {motive : Sig α β → Sort u_1} →
+      ((fst : α) → (snd : β fst) → motive { fst := fst, snd := snd }) → (t : Sig α β) → motive t
+@T2.casesOn : {α : Type u_2} →
+  {β : Type u_3} →
+    {motive : T2 α β → Sort u_1} →
+      (t : T2 α β) → ((a : α) → motive (T2.a a)) → ((a : β) → (a_1 : T2 α β) → motive (T2.b a a_1)) → motive t
+@Bt.brecOn : {α : Type u_2} → {motive : Bt α → Sort u_1} → (t : Bt α) → ((t : Bt α) → Bt.below t → motive t) → motive t
+Dp.mk.injEq : ∀ (n : Nat) (v : Fin n) (n_1 : Nat) (v_1 : Fin n_1), (Dp.mk n v = Dp.mk n_1 v_1) = (n = n_1 ∧ v ≍ v_1)

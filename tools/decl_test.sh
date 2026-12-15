@@ -33,7 +33,7 @@ if [ -z "$LEAN" ] || [ -z "$LC" ] || ! "$LEAN" --version 2>/dev/null | grep -q "
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 fail=0
-for f in tests/decl/*.lean; do
+for f in ${DECL_FILES:-tests/decl/*.lean}; do
   b=$(basename "$f" .lean)
   LEAN0_OPTS="--check=$LIB" timeout 120 "$L0" "$f" > "$T/$b.out" 2>&1
   if diff -q "tests/decl/$b.out" "$T/$b.out" > /dev/null; then

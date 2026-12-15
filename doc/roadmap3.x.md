@@ -47,8 +47,8 @@
 | v3.13 ✓ | 巨集與語法擴充 | `infixl`／`infixr`／`infix`／`prefix`／`postfix`／`notation`、`syntax`＋`macro_rules`、`macro`（樣板形式：右手邊是 `` `(…) ``），可擴充的 Pratt parser（詞法前把使用者符號換成佔位記號，前置／後置節點帶優先序）、照 Lean 產生 `ParserDescr` 常數與 app unexpander（`#check` 印出記法）；quotation 編譯出的 `_aux_…_macroRules_…`／`_unexpand_…` 常數與一般的 macro 程式移到 v4.1 | 記法、`syntax`／`macro_rules`／`macro` 的展開結果與 `ParserDescr` 常數與真 Lean 相同，`#check` 印出相同 |
 | v3.14 ✓ | Tactic I | `intro`/`exact`/`apply`/`rfl`/`rw`/`cases`/`induction`（加上 `constructor`、`have`、`show`、`exfalso`、`trivial`、`assumption`、`<;>`），證明項照 Lean 的形狀產生、由 kernel 驗證 | `Init` 中簡單引理（`Nat.add_comm` 量級）可證，證明項與真 Lean 相同 |
 | v3.15 ✓ | Tactic II | `decide`、`simp`（全域 simp set 的 DiscrTree 查詢、`simp only`、`simp [h, f, ←e]`、`simp at h`／`at *`、Nat 的 simproc、`ite`／`dite` 化簡、交換律類引理照 `acLt` 排序、使用者 `@[simp]`、`simp [f]` 產生 `f.eq_1`）、`defeqAttr` 標記；`omega` 與 simp 剩下的部分移到 v4.2，「`Init` 全部建置」併入 v3.16 | `simp`／`decide` 的測試檔產出的證明項與 olean 擴充項目與真 Lean 相同，`leanchecker` 接受 |
-| v3.16 | Elab VI：依值 inductive | `inductive`／`structure`／`class` 改走依值 elaborator：任意型別的參數與 index、universe 多型與 `Prop`、結果 universe 的推斷、`extends`；kernel 的 `InductiveVal`／`ConstructorVal`／`RecursorVal`（含 rule、大消去判定）與輔助常數（`casesOn`、`recOn`、`noConfusionType`、`noConfusion`、`ctorIdx`、`injEq`／`inj`、`sizeOf`、`below`／`brecOn`、投影）照 Lean 產生；檔頭（`module`、`prelude`、`import`）只載入 import 閉包 | 依值型別的 inductive 測試檔產出的常數與擴充項目與真 Lean 相同；真 `Init` 檔案裡「無法產生 inductive」的錯誤消失 |
-| v3.17 | Init 逐檔 | 逐一以 lean0 elaborate 真 `Init` 的 667 個檔案，依錯誤統計補齊：`instance`、記法與 `macro_rules` 的其他形式、`where`／`termination_by`、模組系統（`public`／`private`、`@[expose]`）等 | `Init` 的檔案 elaborate 沒有錯誤的比例 ≥ 80%（v3.15 時是 185／667）；產出的 olean 抽樣與真 Lean 相同 |
+| v3.16 ✓ | Elab VI：依值 inductive | `inductive`／`structure`／`class` 改走依值 elaborator：任意型別的參數與 index、universe 多型與 `Prop`、結果 universe 的推斷；kernel 的 `InductiveVal`／`ConstructorVal`／`RecursorVal`（含 rule、大消去判定）與輔助常數（`casesOn`、`recOn`、`noConfusionType`、`noConfusion`、`ctorIdx`、`injEq`／`inj`、`sizeOf`、`below`／`brecOn`、投影、`_flat_ctor`）照 Lean 產生；檔頭（`module`、`prelude`、`import`）只載入 import 閉包；修好 C 後端 `match` 的列順序錯誤。`extends`、有 index 的型別的輔助常數（`noConfusion`／`inj`／`sizeOf`）、`Prop` 遞迴型別的 `below` 移到 v3.17 | `tests/decl/dind.lean`（依值、universe 多型、遞迴）產出的 101 個常數與 185 筆擴充項目與真 Lean 相同；真 `Init` 裡「無法產生 inductive」的檔案從 90 個降到 0 個 |
+| v3.17 | Init 逐檔 | 逐一以 lean0 elaborate 真 `Init` 的 667 個檔案，依錯誤統計補齊：`structure … extends`（16 個檔案）、有 index 的型別的輔助常數、`instance`、記法與 `macro_rules` 的其他形式、`where`／`termination_by`、模組系統（`public`／`private`、`@[expose]`）等 | `Init` 的檔案 elaborate 沒有錯誤的比例 ≥ 80%（v3.15 時是 157／667，v3.16 時是 173／667）；產出的 olean 抽樣與真 Lean 相同 |
 | v3.18 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用）；lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
 | v4.x | Mathlib 與速度 | 見 [roadmap4.x.md](roadmap4.x.md)：平行建置、`Std`／`Lean` 套件、Batteries／Aesop、Mathlib 的 tactic、全量建置與速度追平 | Mathlib 全部建置；時間與真 Lean 比較 |
 
@@ -244,3 +244,15 @@
 - 2026-12-15（規劃調整）：v3.15 之後用 lean0 逐一 elaborate 真 `Init` 的 667 個檔案，185 個沒有錯誤；最多的錯誤是
   「無法產生 inductive 的常數」（67 個檔案）：v3.4 的 inductive 產生器只認得非依值的 `Ty` 與固定的幾個 `Init` 型別。
   因此原本的 v3.16（自舉）拆成三版：v3.16 依值 inductive、v3.17 `Init` 逐檔、v3.18 自舉。
+- 2026-12-15（v3.16）：Elab VI，依值 inductive。新的產生器先把 `inductive`／`structure`／`class` 的參數、index 與建構子
+  elaborate 成依值的型別（universe 參數照宣告順序，結果 universe 從欄位推斷），再照 `Lean.Meta.mkRecFor` 產生 recursor
+  （rule、大消去判定、`Prop` 型別只消去到 `Prop`）。v3.11 的輔助常數產生器改成通用版：參數任意型別、universe 多型
+  （層級照 Lean 的 `mkLevelMax'`／`mkLevelIMax'` 化簡），`noConfusion` 對參數逐一 `Eq.ndrec`（依賴的後續 binder 一起
+  revert），`ctorElimType` 的 `PULift` 層級、`sizeOf` instance 只給型別建構子參數、`injEq` 對依賴前面欄位的欄位用
+  `HEq`；新產生 `below`、`brecOn.go`、`brecOn`（`PProd` 右巢狀）與結構的 `_flat_ctor`。`casesOn` 與投影不再標成
+  reducible（與 Lean 相同）。檔頭照 `module`／`prelude`／`import` 只載入 import 閉包。順便修好 C 後端的 `match` 錯誤：
+  `[(v, w)]` 這種「_」列寫在 `(v, (t, l)) :: r` 之前時，舊的分組把「_」列接到建構子組的最後，長度 2 的串列會配到第二列；
+  現在分組時保持由上到下的順序（新測試 `tests/match_order.lean`）。新測試 `tests/decl/dind.lean`：101 個常數與 185 筆
+  擴充項目與真 Lean 相同。真 `Init` 逐檔：沒有錯誤的檔案 157 → 173，「無法產生 inductive」的檔案 90 → 0。還沒做：
+  `structure … extends`（16 個檔案）、有 index 的型別只產生 `rec`／`casesOn`／`recOn`（缺 `noConfusion`、`inj`、`sizeOf`、
+  `ctorIdx`、`below`），`Prop` 遞迴型別的 `below`，都移到 v3.17。

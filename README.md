@@ -99,6 +99,16 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.16 变更（依值 inductive）
+
+- `inductive`／`structure`／`class` 改走依值 elaborator：参数与 index 可以是任意类型，universe 多型、`Prop`，结果 universe 自动推断。
+- recursor 与辅助常数（`casesOn`、`recOn`、`noConfusionType`、`noConfusion`、`ctorIdx`、`injEq`／`inj`、`sizeOf`、
+  `below`、`brecOn.go`、`brecOn`、投影、`_flat_ctor`）照 Lean 产生，层级照 `mkLevelMax'`／`mkLevelIMax'` 化简。
+- 文件头照 `module`／`prelude`／`import` 只载入 import 闭包。
+- 修好 C 后端 `match` 的列顺序错误（`[(v, w)]` 写在 `(v, (t, l)) :: r` 之前时会配错）。
+- 测试：新增 `tests/decl/dind.lean`（101 个常数、185 笔扩充项目与真 Lean 相同）、`tests/match_order.lean`。
+- 真 `Init` 逐档：没有错误的档案 157 → 173，「无法产生 inductive」90 → 0。`extends`、有 index 的类型的辅助常数移到 v3.17。
+
 ## v3.15 变更（Tactic II）
 
 - `decide`：合成 `Decidable p` 实例，kernel 化简到 `isTrue`，产生 `of_decide_eq_true`。

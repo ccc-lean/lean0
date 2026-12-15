@@ -346,6 +346,12 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
     `if … then … else` 條件已知時化簡、交換律類引理照 Lean 的順序只往「較小」的方向重寫）。
   - `@[simp] theorem …`（結論是等式）加進 simp set 並寫進 olean；`theorem … := rfl` 照 Lean 標記為 defeq。
   - 還不支援：`omega`（v4.2）、非等式的 `@[simp]`、遞迴或 `match` 定義的 `simp [f]`、`simp_all`、`simp?`。
+- v3.16：
+  - `inductive`／`structure`／`class`：參數與 index 可以是任意型別（含依值型別、函數型別、`Sort u`），universe 多型、`Prop`，
+    結果 universe 會推斷；產生的 recursor 與輔助常數（`casesOn`、`recOn`、`noConfusion`、`ctorIdx`、`injEq`、`sizeOf`、
+    `below`／`brecOn`、投影、`_flat_ctor`）與真 Lean 相同。
+  - 還不支援：`structure … extends`；有 index 的型別只有 `rec`／`casesOn`／`recOn`；`Prop` 遞迴型別的 `below`。
+  - `match`：「_」或變數列寫在建構子列之前時保持由上到下的順序（v3.16 之前 C 後端在這種情形會配錯列）。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean
