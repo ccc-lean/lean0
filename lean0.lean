@@ -11850,30 +11850,175 @@ partial def qlEqS (a : QL) (b : QL) : Bool :=
   | QL.param n => (match b with | QL.param m => strEq n m | _ => false)
   | QL.mv i => (match b with | QL.mv j => i == j | _ => false)
 
--- 化簡：max 0 a = a、max a a = a、imax a 0 = 0、imax a (succ b) = max a (succ b)、imax 0 a = a
+-- ---- Lean 的 level 化簡與正規化（Level.lean：mkLevelMax'、mkLevelIMax'、normalize） ----
+partial def qlOff (l : QL) : Nat :=
+  match l with
+  | QL.succ a => qlOff a + 1
+  | _ => 0
+
+partial def qlBase (l : QL) : QL :=
+  match l with
+  | QL.succ a => qlBase a
+  | _ => l
+
+def qlIsZ (l : QL) : Bool :=
+  match l with
+  | QL.zero => true
+  | _ => false
+
+def qlIsExpl (l : QL) : Bool := qlIsZ (qlBase l)
+
+partial def qlNZ (l : QL) : Bool :=
+  match l with
+  | QL.succ _ => true
+  | QL.max a b => qlNZ a || qlNZ b
+  | QL.imax _ b => qlNZ b
+  | _ => false
+
+partial def qlAddOff (l : QL) (k : Nat) : QL := if k == 0 then l else qlAddOff (QL.succ l) (k - 1)
+
+def qlSubsumes (u : QL) (v : QL) : Bool :=
+  if qlIsExpl v && qlOff u >= qlOff v then true
+  else (match u with
+    | QL.max u1 u2 => qlEqS v u1 || qlEqS v u2
+    | _ => false)
+
+def qlMax2 (u : QL) (v : QL) : QL :=
+  if qlEqS u v then u
+  else if qlIsZ u then v
+  else if qlIsZ v then u
+  else if qlSubsumes u v then u
+  else if qlSubsumes v u then v
+  else if qlEqS (qlBase u) (qlBase v) then (if qlOff u >= qlOff v then u else v)
+  else QL.max u v
+
+def qlIMax2 (u : QL) (v : QL) : QL :=
+  if qlNZ v then qlMax2 u v
+  else if qlIsZ v then v
+  else if qlIsZ u then v
+  else if qlEqS u v then u
+  else QL.imax u v
+
+-- instantiateLevelMVars 的化簡：由下而上套 mkLevelMax'、mkLevelIMax'
 partial def qlSimp (l : QL) : QL :=
   match l with
   | QL.succ a => QL.succ (qlSimp a)
-  | QL.max a b =>
-    (let x := qlSimp a; let y := qlSimp b;
-     match x with
-     | QL.zero => y
-     | QL.succ x1 => (match y with
-       | QL.zero => x
-       | QL.succ y1 => QL.succ (qlSimp (QL.max x1 y1))
-       | _ => if qlEqS x y then x else QL.max x y)
-     | _ => (match y with
-       | QL.zero => x
-       | _ => if qlEqS x y then x else QL.max x y))
-  | QL.imax a b =>
-    (let x := qlSimp a; let y := qlSimp b;
-     match y with
-     | QL.zero => QL.zero
-     | QL.succ _ => qlSimp (QL.max x y)
-     | _ => (match x with
-       | QL.zero => y
-       | _ => if qlEqS x y then x else QL.imax x y))
+  | QL.max a b => qlMax2 (qlSimp a) (qlSimp b)
+  | QL.imax a b => qlIMax2 (qlSimp a) (qlSimp b)
   | _ => l
+
+partial def qStrLtGo (a : String) (b : String) (i : Nat) : Bool :=
+  if i >= strLen b then false
+  else if i >= strLen a then true
+  else if strByte a i < strByte b i then true
+  else if strByte a i > strByte b i then false
+  else qStrLtGo a b (i + 1)
+
+def qStrLt (a : String) (b : String) : Bool := qStrLtGo a b 0
+
+def qlCtorN (l : QL) : Nat :=
+  match l with
+  | QL.zero => 0
+  | QL.param _ => 1
+  | QL.mv _ => 2
+  | QL.succ _ => 3
+  | QL.max _ _ => 4
+  | QL.imax _ _ => 5
+
+partial def qlNormLt (a : QL) (k1 : Nat) (b : QL) (k2 : Nat) : Bool :=
+  match a with
+  | QL.succ a1 => qlNormLt a1 (k1 + 1) b k2
+  | _ => (match b with
+    | QL.succ b1 => qlNormLt a k1 b1 (k2 + 1)
+    | QL.max b1 b2 => (match a with
+      | QL.max a1 a2 => if qlEqS a b then k1 < k2 else if !(qlEqS a1 b1) then qlNormLt a1 0 b1 0 else qlNormLt a2 0 b2 0
+      | _ => if qlEqS a b then k1 < k2 else qlCtorN a < qlCtorN b)
+    | QL.imax b1 b2 => (match a with
+      | QL.imax a1 a2 => if qlEqS a b then k1 < k2 else if !(qlEqS a1 b1) then qlNormLt a1 0 b1 0 else qlNormLt a2 0 b2 0
+      | _ => if qlEqS a b then k1 < k2 else qlCtorN a < qlCtorN b)
+    | QL.param m => (match a with
+      | QL.param n => if strEq n m then k1 < k2 else qStrLt n m
+      | _ => if qlEqS a b then k1 < k2 else qlCtorN a < qlCtorN b)
+    | QL.mv j => (match a with
+      | QL.mv i => if i == j then k1 < k2 else i < j
+      | _ => if qlEqS a b then k1 < k2 else qlCtorN a < qlCtorN b)
+    | _ => if qlEqS a b then k1 < k2 else qlCtorN a < qlCtorN b)
+
+partial def qlInsS (x : QL) (l : List QL) : List QL :=
+  match l with
+  | [] => [x]
+  | y :: r => if qlNormLt y 0 x 0 then y :: qlInsS x r else x :: l
+
+partial def qlSortS (l : List QL) (acc : List QL) : List QL :=
+  match l with
+  | [] => acc
+  | x :: r => qlSortS r (qlInsS x acc)
+
+partial def qlCheapN (l : QL) : Bool :=
+  match l with
+  | QL.zero => true
+  | QL.param _ => true
+  | QL.mv _ => true
+  | QL.succ a => qlCheapN a
+  | _ => false
+
+def qlNthL (l : List QL) (i : Nat) : QL :=
+  match l.drop i with
+  | x :: _ => x
+  | [] => QL.zero
+
+def qlAccMax (res : QL) (prev : QL) (k : Nat) : QL :=
+  if qlIsZ res then qlAddOff prev k else QL.max res (qlAddOff prev k)
+
+partial def qlMkMaxAux (ls : List QL) (ek : Nat) (prev : QL) (pk : Nat) (res : QL) : QL :=
+  match ls with
+  | [] => qlAccMax res prev (ek + pk)
+  | x :: r =>
+    (let cur := qlBase x; let ck := qlOff x;
+     if qlEqS cur prev then qlMkMaxAux r ek cur ck res
+     else qlMkMaxAux r ek cur ck (qlAccMax res prev (ek + pk)))
+
+partial def qlSkipExpl (ls : List QL) (i : Nat) : Nat :=
+  match ls with
+  | [] => i
+  | x :: r => if qlIsZ (qlBase x) then qlSkipExpl r (i + 1) else i
+
+def qlExplSub (ls : List QL) (fne : Nat) : Bool :=
+  if fne == 0 then false
+  else (let mx := qlOff (qlNthL ls (fne - 1)); (ls.drop fne).any (fun x => qlOff x >= mx))
+
+def qlIMaxAux (u : QL) (v : QL) : QL :=
+  if qlIsZ v then QL.zero
+  else if qlIsZ u then v
+  else if qlEqS u (QL.succ QL.zero) then v
+  else if qlEqS u v then u
+  else QL.imax u v
+
+mutual
+partial def qlNorm (l : QL) : QL :=
+  if qlCheapN l then l
+  else
+    (let k := qlOff l;
+     match qlBase l with
+     | QL.max a b =>
+       (let ls := qlSortS (qlMaxArgs b false (qlMaxArgs a false [])).reverse [];
+        let fne := qlSkipExpl ls 0;
+        let i := if qlExplSub ls fne then fne else fne - 1;
+        let l1 := qlNthL ls i;
+        qlMkMaxAux (ls.drop (i + 1)) k (qlBase l1) (qlOff l1) QL.zero)
+     | QL.imax a b =>
+       if qlNZ b then qlAddOff (qlNorm (QL.max a b)) k
+       else qlAddOff (qlIMaxAux (qlNorm a) (qlNorm b)) k
+     | _ => l)
+
+-- acc 是反序累積
+partial def qlMaxArgs (l : QL) (nd : Bool) (acc : List QL) : List QL :=
+  match l with
+  | QL.max a b => qlMaxArgs b nd (qlMaxArgs a nd acc)
+  | _ => if nd then l :: acc else qlMaxArgs (qlNorm l) true acc
+end
+
+def qlEquiv (a : QL) (b : QL) : Bool := qlEqS a b || qlEqS (qlNorm a) (qlNorm b)
 
 -- ---- Expr 的基本運算 ----
 partial def qeInstL (e : QE) (ps : List String) (us : List QL) : QE :=
@@ -11941,7 +12086,7 @@ partial def qeEqS (a : QE) (b : QE) : Bool :=
   | QE.bv i => (match b with | QE.bv j => i == j | _ => false)
   | QE.fv i => (match b with | QE.fv j => i == j | _ => false)
   | QE.mv i => (match b with | QE.mv j => i == j | _ => false)
-  | QE.sort l => (match b with | QE.sort m => qlEqS (qlSimp l) (qlSimp m) | _ => false)
+  | QE.sort l => (match b with | QE.sort m => qlEquiv l m | _ => false)
   | QE.cn n ls => (match b with | QE.cn m ms => strEq n m && qlsEqS (qlsL ls) (qlsL ms) | _ => false)
   | QE.app f x => (match b with | QE.app g y => qeEqS f g && qeEqS x y | _ => false)
   | QE.lam _ bi t c => (match b with | QE.lam _ bj u d => bi == bj && qeEqS t u && qeEqS c d | _ => false)
@@ -12112,13 +12257,33 @@ partial def qlIM (s : QS) (l : QL) : QL :=
   | QL.imax a b => QL.imax (qlIM s a) (qlIM s b)
   | _ => l
 
+partial def qlHasMv (l : QL) : Bool :=
+  match l with
+  | QL.mv _ => true
+  | QL.succ a => qlHasMv a
+  | QL.max a b => qlHasMv a || qlHasMv b
+  | QL.imax a b => qlHasMv a || qlHasMv b
+  | _ => false
+
+-- Lean 的 instantiateLevelMVars：沒有 metavariable 就原樣傳回，否則由下而上化簡
+partial def qlIMS (s : QS) (l : QL) : QL :=
+  if !(qlHasMv l) then l
+  else (match l with
+    | QL.mv i => (match qLAsgLook s.lasg i with
+      | some v => qlIMS s v
+      | none => l)
+    | QL.succ a => QL.succ (qlIMS s a)
+    | QL.max a b => qlMax2 (qlIMS s a) (qlIMS s b)
+    | QL.imax a b => qlIMax2 (qlIMS s a) (qlIMS s b)
+    | _ => l)
+
 partial def qeIM (s : QS) (e : QE) : QE :=
   match e with
   | QE.mv i => (match qAsgLook s.asg i with
     | some v => qeIM s v
     | none => e)
-  | QE.sort l => QE.sort (qlSimp (qlIM s l))
-  | QE.cn n ls => QE.cn n (qlsOf ((qlsL ls).map (fun l => qlSimp (qlIM s l))))
+  | QE.sort l => QE.sort (qlIMS s l)
+  | QE.cn n ls => QE.cn n (qlsOf ((qlsL ls).map (fun l => qlIMS s l)))
   | QE.app f a => (let f2 := qeIM s f; let a2 := qeIM s a;
     match f with
     | QE.lam _ _ _ _ => QE.app f2 a2
@@ -12280,6 +12445,7 @@ def qSortOf (s : QS) (t : QE) : QL :=
   | _ => QL.zero
 
 -- 型別推導（不產生新的 metavariable）
+mutual
 partial def qInfer (s : QS) (e : QE) : QE :=
   match e with
   | QE.fv i => (qCtxLook s.ctx i).dty
@@ -12295,14 +12461,21 @@ partial def qInfer (s : QS) (e : QE) : QE :=
     (let x := s.nx;
      let s2 := qAddLocal s n bi t;
      QE.pi n bi t (qeAbst (qeIM s2 (qInfer s2 (qeInst b 0 (QE.fv x)))) x 0))
-  | QE.pi n bi t b =>
-    (let x := s.nx;
-     let s2 := qAddLocal s n bi t;
-     QE.sort (qlSimp (QL.imax (qSortOf s (qInfer s t)) (qSortOf s2 (qInfer s2 (qeInst b 0 (QE.fv x)))))))
+  | QE.pi _ _ _ _ => QE.sort (qlNorm (qPiLvl s e))
   | QE.lit _ => QE.cn "Nat" QLs.nil
   | QE.lstr _ => QE.cn "String" QLs.nil
   | QE.lete _ _ v b => qInfer s (qeInst b 0 v)
   | _ => QE.sort QL.zero
+
+-- Lean 的 inferForallType：由內而外 mkLevelIMax'，最後才正規化
+partial def qPiLvl (s : QS) (e : QE) : QL :=
+  match e with
+  | QE.pi n bi t b =>
+    (let x := s.nx;
+     let s2 := qAddLocal s n bi t;
+     qlIMax2 (qSortOf s (qInfer s t)) (qPiLvl s2 (qeInst b 0 (QE.fv x))))
+  | _ => qSortOf s (qInfer s e)
+end
 
 -- ---- definitional equality（一階 unification） ----
 structure QB where
@@ -12312,31 +12485,127 @@ structure QB where
 
 def qKeepStk (s : QS) (t : QS) : QS := if t.stk then { s with stk := true } else s
 
--- x 是唯讀的 level metavariable：y 可指派就指派 y，否則卡住
-def qlDefEqR (s : QS) (x : QL) (y : QL) : QB :=
-  match y with
-  | QL.mv j => if j >= s.ro then QB.mk true { s with lasg := (j, x) :: s.lasg } else QB.mk false { s with stk := true }
-  | _ => QB.mk false { s with stk := true }
+partial def qlOccurs (u : QL) (v : QL) : Bool :=
+  if qlEqS u v then true
+  else (match v with
+    | QL.succ a => qlOccurs u a
+    | QL.max a b => qlOccurs u a || qlOccurs u b
+    | QL.imax a b => qlOccurs u a || qlOccurs u b
+    | _ => false)
 
+def qlMvId (l : QL) : Nat :=
+  match l with
+  | QL.mv i => i
+  | _ => 0
+
+-- 兩邊都是 level metavariable 時指派較新的那個（lean0 的 unification 順序和 Lean 不同，這樣 normalize 的排序才會和 Lean 一樣）
+def qlIsMv (l : QL) : Bool :=
+  match l with
+  | QL.mv _ => true
+  | _ => false
+
+partial def qlHasAMv (s : QS) (l : QL) : Bool :=
+  match l with
+  | QL.mv i => i >= s.ro
+  | QL.succ a => qlHasAMv s a
+  | QL.max a b => qlHasAMv s a || qlHasAMv s b
+  | QL.imax a b => qlHasAMv s a || qlHasAMv s b
+  | _ => false
+
+structure QLDc where
+  dok : Bool
+  dl : QL
+  dst : QS
+  deriving Inhabited
+
+-- Lean 的 decLevel?：ca 為真時可把 ?m 指派成 ?n+1
+partial def qlDec (s : QS) (ca : Bool) (l : QL) : QLDc :=
+  match l with
+  | QL.mv i => (match qLAsgLook s.lasg i with
+    | some v => qlDec s ca v
+    | none =>
+      if !ca || i < s.ro then QLDc.mk false l s
+      else (let n := s.nx; let s1 := qNewLMv s;
+        QLDc.mk true (QL.mv n) { s1 with lasg := (i, QL.succ (QL.mv n)) :: s1.lasg }))
+  | QL.succ a => QLDc.mk true a s
+  | QL.max a b =>
+    (let r1 := qlDec s false a;
+     if !r1.dok then QLDc.mk false l s
+     else (let r2 := qlDec r1.dst false b;
+       if !r2.dok then QLDc.mk false l s else QLDc.mk true (qlMax2 r1.dl r2.dl) r2.dst))
+  | QL.imax a b =>
+    (let r1 := qlDec s false a;
+     if !r1.dok then QLDc.mk false l s
+     else (let r2 := qlDec r1.dst false b;
+       if !r2.dok then QLDc.mk false l s else QLDc.mk true (qlMax2 r1.dl r2.dl) r2.dst))
+  | _ => QLDc.mk false l s
+
+-- solve 的結果：0 未定、1 成功、2 失敗
+structure QLSv where
+  sr : Nat
+  sst : QS
+  deriving Inhabited
+
+def qlSvOf (b : QB) : QLSv := QLSv.mk (if b.ok then 1 else 2) b.st
+
+-- Lean 的 isLevelDefEqAux（LevelDefEq.lean）；無法決定又有可指派的 metavariable 時（Lean 會延後），退回逐項比對
+mutual
 partial def qlDefEq (s : QS) (a : QL) (b : QL) : QB :=
-  (let x := qlSimp (qlIM s a); let y := qlSimp (qlIM s b);
-   if qlEqS x y then QB.mk true s
-   else (match x with
-     | QL.mv i => if i >= s.ro then QB.mk true { s with lasg := (i, y) :: s.lasg } else qlDefEqR s x y
-     | _ => (match y with
-       | QL.mv j => if j >= s.ro then QB.mk true { s with lasg := (j, x) :: s.lasg } else QB.mk false { s with stk := true }
-       | _ => (match x with
-         | QL.succ x1 => (match y with
-           | QL.succ y1 => qlDefEq s x1 y1
-           | _ => QB.mk false s)
-         | QL.max x1 x2 => (match y with
-           | QL.max y1 y2 => (let r := qlDefEq s x1 y1; if r.ok then qlDefEq r.st x2 y2 else QB.mk false (qKeepStk s r.st))
-           | QL.zero => (let r := qlDefEq s x1 QL.zero; if r.ok then qlDefEq r.st x2 QL.zero else QB.mk false (qKeepStk s r.st))
-           | _ => QB.mk false s)
-         | QL.zero => (match y with
-           | QL.max y1 y2 => (let r := qlDefEq s QL.zero y1; if r.ok then qlDefEq r.st QL.zero y2 else QB.mk false (qKeepStk s r.st))
-           | _ => QB.mk false s)
-         | _ => QB.mk false s))))
+  match a with
+  | QL.succ a1 => (match b with
+    | QL.succ b1 => qlDefEq s a1 b1
+    | _ => qlDefEqG s a b)
+  | _ => qlDefEqG s a b
+
+partial def qlDefEqG (s : QS) (a : QL) (b : QL) : QB :=
+  if qlEqS (qlBase a) (qlBase b) then QB.mk (qlOff a == qlOff b) s
+  else
+    (let a1 := qlNorm (qlIMS s a); let b1 := qlNorm (qlIMS s b);
+     if !(qlEqS a a1) || !(qlEqS b b1) then qlDefEq s a1 b1
+     else (let r := qlSolve s a b;
+       if r.sr != 0 then QB.mk (r.sr == 1) r.sst
+       else (let r2 := qlSolve s b a;
+         if r2.sr != 0 then QB.mk (r2.sr == 1) r2.sst
+         else if !(qlHasAMv s a) && !(qlHasAMv s b) then
+           QB.mk false (if qlIsMv a || qlIsMv b then { s with stk := true } else s)
+         else qlDefEqSt s a b)))
+
+partial def qlSolve (s : QS) (u : QL) (v : QL) : QLSv :=
+  match u with
+  | QL.mv i =>
+    if i < s.ro then QLSv.mk 0 s
+    else if (match v with | QL.mv j => j > i | _ => false) then QLSv.mk 1 { s with lasg := (qlMvId v, u) :: s.lasg }
+    else if !(qlOccurs u v) then QLSv.mk 1 { s with lasg := (i, v) :: s.lasg }
+    else QLSv.mk 0 s
+  | _ => (match v with
+    | QL.mv _ => QLSv.mk 0 s
+    | _ => (match u with
+      | QL.zero => (match v with
+        | QL.max v1 v2 => (let r := qlDefEq s QL.zero v1; if r.ok then qlSvOf (qlDefEq r.st QL.zero v2) else QLSv.mk 2 r.st)
+        | QL.imax _ v2 => qlSvOf (qlDefEq s QL.zero v2)
+        | QL.succ _ => QLSv.mk 2 s
+        | _ => QLSv.mk 0 s)
+      | QL.succ u1 => (match v with
+        | QL.param _ => QLSv.mk 2 s
+        | _ =>
+          if qlIsMv u1 && qlOccurs u1 v then QLSv.mk 0 s
+          else (let d := qlDec s true v; if d.dok then qlSvOf (qlDefEq d.dst u1 d.dl) else QLSv.mk 0 s))
+      | _ => QLSv.mk 0 s))
+
+-- 逐項比對（代替 Lean 的延後）
+partial def qlDefEqSt (s : QS) (x : QL) (y : QL) : QB :=
+  match x with
+  | QL.max x1 x2 => (match y with
+    | QL.max y1 y2 => (let r := qlDefEq s x1 y1; if r.ok then qlDefEq r.st x2 y2 else QB.mk false (qKeepStk s r.st))
+    | _ => QB.mk false s)
+  | QL.imax x1 x2 => (match y with
+    | QL.imax y1 y2 => (let r := qlDefEq s x1 y1; if r.ok then qlDefEq r.st x2 y2 else QB.mk false (qKeepStk s r.st))
+    | _ => QB.mk false s)
+  | QL.succ x1 => (match y with
+    | QL.succ y1 => qlDefEq s x1 y1
+    | _ => QB.mk false s)
+  | _ => QB.mk false s
+end
 
 partial def qlsDefEq (s : QS) (a : List QL) (b : List QL) : QB :=
   match a with
@@ -13074,10 +13343,10 @@ structure QER where
   es : QS
   deriving Inhabited
 
--- 常數：每個 universe 參數一個新的 level metavariable
+-- 常數：每個 universe 參數一個新的 level metavariable（同 Lean 的 mkFreshLevelMVars，最後一個參數的編號最小）
 partial def qFreshLs (s : QS) (ps : List String) (acc : List QL) : QER :=
   match ps with
-  | [] => QER.mk (QE.cn "" (qlsOf acc.reverse)) (QE.sort QL.zero) s
+  | [] => QER.mk (QE.cn "" (qlsOf acc)) (QE.sort QL.zero) s
   | _ :: r => qFreshLs (qNewLMv s) r (QL.mv s.nx :: acc)
 
 def qLsOf (e : QE) : QLs :=
@@ -13406,7 +13675,7 @@ partial def qFreshLv (s : QS) (ls : List QL) (acc : List QL) (ps : List (QL × Q
   match ls with
   | [] => QLF.mk s acc.reverse ps
   | l :: r =>
-    (let l1 := qlSimp (qlIM s l);
+    (let l1 := qlIMS s l;
      match l1 with
      | QL.mv _ => (let u := s.nx; qFreshLv (qNewLMv s) r (QL.mv u :: acc) ((l1, QL.mv u) :: ps))
      | _ => qFreshLv s r (l1 :: acc) ps)
@@ -14065,6 +14334,21 @@ def qMcFilt (s : QS) (c : String) (np : Nat) (vid : Nat) (cap : QE) (fes : List 
      else acc)) []
 
 -- 決策樹（Lean 的 Match.process：變數、自然數值展開、值、建構子）
+partial def qMcFirstRef (ps : List QE) (i : Nat) : Nat :=
+  match ps with
+  | [] => i
+  | p :: r => if qIsFvE p then qMcFirstRef r (i + 1) else i
+
+def qMoveFrontE (xs : List QE) (i : Nat) : List QE :=
+  match xs.drop i with
+  | x :: r => x :: (xs.take i ++ r)
+  | [] => xs
+
+def qMoveFrontD (xs : List QD) (i : Nat) : List QD :=
+  match xs.drop i with
+  | x :: r => x :: (xs.take i ++ r)
+  | [] => xs
+
 mutual
 partial def qMcComp (s : QS) (vs : List QD) (cur : List QE) (mot : QE) (ulv : QL) (alts : List QMa) (hs : List QE) (avs : List (List Nat)) : QNr :=
   match vs with
@@ -14082,6 +14366,18 @@ partial def qMcComp (s : QS) (vs : List QD) (cur : List QE) (mot : QE) (ulv : QL
        qMcComp s vs cur mot ulv (alts.map (fun a => QMa.mk a.mai (qNatExpand (qMaHd a) :: qMaTl a) a.masb)) hs avs
      else if hds.all qIsFvE then
        qMcComp s vr cur mot ulv (alts.map (fun a => QMa.mk a.mai (qMaTl a) ((qFvId (qMaHd a), QE.fv v.did) :: a.masb))) hs avs
+     -- Lean 的 backward.match.rowMajor：先拆第一個情況的第一個可反駁 pattern；第一個情況全是變數時其餘情況都丟掉
+     else if (match alts with
+       | a :: _ :: _ => qMcFirstRef a.maps 0 == a.maps.length
+       | _ => false) then
+       qMcComp s vs cur mot ulv (alts.take 1) hs avs
+     else if (match alts with
+       | a :: _ => (let i := qMcFirstRef a.maps 0; i > 0 && i < a.maps.length)
+       | [] => false) then
+       (let i := (match alts with
+          | a :: _ => qMcFirstRef a.maps 0
+          | [] => 0);
+        qMcComp s (qMoveFrontD vs i) cur mot ulv (alts.map (fun a => QMa.mk a.mai (qMoveFrontE a.maps i) a.masb)) hs avs)
      else if hasLit && hds.all (fun p => qIsFvE p || qIsLitP p) then qMcVal s v vr cur mot ulv alts hs avs
      else if hds.all (fun p => qIsFvE p || !(strEq (qPatCtorOf s p) "")) then qMcCtor s v vr cur mot ulv alts hs avs
      else QNr.mk (QE.sort QL.zero) (qErr s "不支援的 pattern"))
@@ -14248,7 +14544,7 @@ def qMkMatcher (s : QS) (ds : List QE) (dts : List QE) (pats : List (List QE)) (
          (let h := (olName nm).nh.toNat;
           { s2 with env := { env with locs := QLD.mk nm 1 lps ty val :: env.locs, reds := env.reds.set! (h % 4096) (h :: qRedGet env.reds (h % 4096)), mats := (nm, ([pds.length, nd] ++ avd.map (fun vds => if vds.isEmpty then 1 else vds.length), ds.map (fun _ => ""))) :: env.mats }, mcnt := s2.mcnt + 1 })
         else s2);
-      let lvls := olds.map (fun n => qLmBack lms n) ++ (if prop then [] else [rl]);
+      let lvls := olds.map (fun n => qLmBack lms n) ++ (if prop then [] else [qlNorm (qlIMS s2 rl)]);
       let motT := qLamFv xds (qReplAll ret ds xes);
       QMk.mk (qeMkApp (QE.cn nm (qlsOf lvls)) (pds.map (fun d => QE.fv d.did) ++ [motT] ++ ds ++ altEs)) s3))
 
@@ -14322,7 +14618,11 @@ partial def qElab (s : QS) (x : QX) (exp : Option QE) : QER :=
        | QX.hole => (match dom with
          | some d => QER.mk d (QE.sort QL.zero) s
          | none => (let tm := qMkTyMv s; QER.mk tm.ee (QE.sort QL.zero) tm.es))
-       | _ => qElabType s t);
+       | _ => (let te := qElabType s t;
+         -- 和 Lean 的 elabFunBinders 一樣，先讓綁定子型別和預期的定義域一致
+         match dom with
+         | some d => (let u := qDefEq te.es te.ee d; if u.ok then QER.mk te.ee te.et u.st else te)
+         | none => te));
      let bexp := (match exp with
        | some et => (match qWhnf tr.es et with
          | QE.pi _ _ _ cb => some cb
@@ -14344,7 +14644,7 @@ partial def qElab (s : QS) (x : QX) (exp : Option QE) : QER :=
      let br := qElabType s2 b;
      let s3 := { br.es with ctx := tr.es.ctx };
      let body := qeAbst (qeIM s3 br.ee) xid 0;
-     let l := qlSimp (QL.imax (qSortOf s3 tr.et) (qSortOf br.es br.et));
+     let l := qlNorm (qlIMax2 (qlIMS s3 (qSortOf s3 tr.et)) (qlIMS br.es (qSortOf br.es br.et)));
      qUnify (QER.mk (QE.pi (if strEq n "" then "a✝" else n) bi (qeIM s3 tr.ee) body) (QE.sort l) s3) exp)
   | QX.dot _ _ => qElabApp s x [] exp
   | QX.pre e t => qUnify (QER.mk e t s) exp
@@ -15602,7 +15902,7 @@ partial def qBdTy (s : QS) (t : QE) (sig : Bool) (bi : Nat) : QF :=
 -- 型別 t 本身是命題（t : Prop）
 partial def qIsPropTy (s : QS) (t : QE) : Bool :=
   match qWhnf s (qInfer s t) with
-  | QE.sort l => (match qlSimp (qlIM s l) with
+  | QE.sort l => (match qlNorm (qlIMS s l) with
     | QL.zero => true
     | _ => false)
   | _ => false
@@ -15621,7 +15921,7 @@ partial def qPPPi (s : QS) (e : QE) (p : Nat) : QF :=
   match e with
   | QE.pi n bi t b =>
     (let isProp := (match qWhnf s (qInfer s e) with
-       | QE.sort l => (match qlSimp (qlIM s l) with
+       | QE.sort l => (match qlNorm (qlIMS s l) with
          | QL.zero => true
          | _ => false)
        | _ => false);
@@ -15795,6 +16095,55 @@ def qOrderLps (univs : List String) (used : List String) : List String :=
   univs.filter (fun u => qMem used u) ++ used.filter (fun u => !(qMem univs u))
 
 -- def／theorem／abbrev／example：標頭（binders : 型別）與值一起 elaborate，加進環境
+-- ---- Lean 的 Meta.letToHave：本體不必展開 x 就能通過型別檢查的 let 改成 have ----
+-- 檢查 e 的型別是否正確（區域變數沒有值，所以 let x 不會被展開；內層的 let 直接代入）
+mutual
+partial def qChk (s : QS) (e : QE) : Bool :=
+  match e with
+  | QE.app _ _ =>
+    (let h := qeHead e; let args := qeArgs e;
+     qChk s h && args.all (fun a => qChk s a) && qChkArgs s (qInfer s h) args)
+  | QE.lam n bi t b => qChk s t && (let x := s.nx; qChk (qAddLocal s n bi t) (qeInst b 0 (QE.fv x)))
+  | QE.pi n bi t b => qChk s t && (let x := s.nx; qChk (qAddLocal s n bi t) (qeInst b 0 (QE.fv x)))
+  | QE.lete _ t v b => qChk s t && qChk s v && qDefEqRO s (qInfer s v) t && qChk s (qeInst b 0 v)
+  | QE.proj _ _ x => qChk s x
+  | _ => true
+
+partial def qChkArgs (s : QS) (fty : QE) (args : List QE) : Bool :=
+  match args with
+  | [] => true
+  | a :: r => (match qWhnf s fty with
+    | QE.pi _ _ d b => qDefEqRO s (qInfer s a) d && qChkArgs s (qeInstB b 0 a) r
+    | _ => false)
+end
+
+def qHaveNm (n : String) : String := if endsWithS n "⁑" then n else n ++ "⁑"
+
+partial def qL2H (s : QS) (e : QE) : QE :=
+  match e with
+  | QE.lete n t v b =>
+    (let x := s.nx;
+     let s2 := qAddLocal s (if endsWithS n "⁑" then strSub n 0 (strLen n - 3) else n) 0 t;
+     let bi := qeInst b 0 (QE.fv x);
+     let nd := qChk s2 bi;
+     QE.lete (if nd then qHaveNm n else n) t (qL2H s v) (qeAbst (qL2H s2 bi) x 0))
+  | QE.lam n bi t b => (let x := s.nx; let s2 := qAddLocal s n bi t; QE.lam n bi (qL2H s t) (qeAbst (qL2H s2 (qeInst b 0 (QE.fv x))) x 0))
+  | QE.pi n bi t b => (let x := s.nx; let s2 := qAddLocal s n bi t; QE.pi n bi (qL2H s t) (qeAbst (qL2H s2 (qeInst b 0 (QE.fv x))) x 0))
+  | QE.app f a => QE.app (qL2H s f) (qL2H s a)
+  | QE.proj n i x => QE.proj n i (qL2H s x)
+  | _ => e
+
+partial def qeHasLet (e : QE) : Bool :=
+  match e with
+  | QE.lete _ _ _ _ => true
+  | QE.app f a => qeHasLet f || qeHasLet a
+  | QE.lam _ _ t b => qeHasLet t || qeHasLet b
+  | QE.pi _ _ t b => qeHasLet t || qeHasLet b
+  | QE.proj _ _ x => qeHasLet x
+  | _ => false
+
+def qLetToHave (s : QS) (e : QE) : QE := if qeHasLet e then qL2H s e else e
+
 -- ---- v3.12：結構遞迴（照真 Lean 的 Elab.PreDefinition.Structural）----
 -- def f 的值裡呼叫了 f 自己時，產生 f._f（abbrev，對 below 的轉換）、f := I.brecOn … (f._f 固定參數)、
 -- f._unsafe_rec（opaque、partial，執行用）、f._sunfold（smart unfolding 的 mdata 標記），以及 recExt、eqnInfoExt。
@@ -16104,7 +16453,7 @@ partial def qSrAddArg (c : QSrC) (s : QS) (bl : QE) (mn : String) (lvs : List QL
          let mc := qFind s1.env mn;
          let mlps := qCLps mc;
          let lvs1 := (match qSrUElim (qCType mc) np mlps with
-           | some p => qSrSetL lvs p (qlSimp (qSortOf s1 (qInfer s1 nb)))
+           | some p => qSrSetL lvs p (qSortOf s1 (qInfer s1 nb))
            | none => lvs);
          let mot1 := qLamFv mo.ods nb;
          match qSrInstPis (qeInstL (qCType mc) mlps lvs1) (ps ++ [mot1] ++ ds) with
@@ -16253,7 +16602,7 @@ def qSrTry (s : QS) (nm : String) (lps : List String) (t : QE) (e : QE) (ds : Li
            if ni != 0 || nall != 1 || ips.any (fun p => (qeFvs p []).any (fun j => qMemN vids j)) then qSrBad ""
            else
              (let ot := qPiFv os rt;
-              let u := qlSimp (qSortOf s (qInfer s ot));
+              let u := qSortOf s (qInfer s ot);
               if qlEqS u QL.zero then qSrBad "結構遞迴：結果是命題的函式還不支援"
               else
                 (let mot := qLamFv [dr] ot;
@@ -16269,7 +16618,7 @@ def qSrTry (s : QS) (nm : String) (lps : List String) (t : QE) (e : QE) (ds : Li
                     let bs := fs ++ [dr, QD.mk bid "f" 0 blw] ++ os;
                     let fvs := fs.map (fun d => QE.fv d.did);
                     let mainV := qLamFv ds (qeMkApp (QE.cn (ind ++ ".brecOn") lv) (ips ++ [mot, QE.fv dr.did, qeMkApp (QE.cn fn ls) fvs] ++ os.map (fun d => QE.fv d.did)));
-                    let su := qSuVisit c (qFreshS s.env) e;
+                    let su := qSuVisit c (qFreshS s.env) (qLetToHave { s with env := { s.env with locs := QLD.mk nm 0 lps t (QE.sort QL.zero) :: s.env.locs } } e);
                     let inf := QSRI.mk nm lps t e ri fs.length (qSrPerm fx 0) deps;
                     QSrOut.mk true "" [QLD.mk fn 1 lps (qPiFv bs rt) (qLamFv bs r.re), QLD.mk nm 1 lps t mainV,
                       QLD.mk (nm ++ "._unsafe_rec") 1 lps t (qeRenCn e nm (nm ++ "._unsafe_rec") ls), QLD.mk (nm ++ "._sunfold") 1 lps t su.re] inf)))))
@@ -16347,7 +16696,9 @@ def qDeclElab (s0 : QS) (kind : Nat) (red : Bool) (nm0 : String) (bs0 : List QBd
                else
                  (let fh := (olName (nm ++ "._f")).nh.toNat;
                   QCO.mk (qFreshS { env with locs := o.sds.reverse ++ env.locs, reds := rds.set! (fh % 4096) (fh :: qRedGet rds (fh % 4096)), srecs := o.sinf :: env.srecs }) "" vs stk))
-            else QCO.mk (qFreshS { env with locs := QLD.mk nm kind lps t e :: env.locs, reds := rds }) "" vs stk))))
+            else
+              (let e2 := if kind == 1 && !(qIsPropTy (qFreshS env) t) then qLetToHave (qFreshS env) e else e;
+               QCO.mk (qFreshS { env with locs := QLD.mk nm kind lps t e2 :: env.locs, reds := rds }) "" vs stk)))))
 
 def qTokW (ts : TL) (w : String) : Bool := isKw (tokOf ts) w || isSym (tokOf ts) w
 

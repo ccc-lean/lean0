@@ -1,0 +1,10 @@
+f : Nat → Nat
+@len : {α : Type} → List α → Nat
+@app : {α : Type} → List α → List α → List α
+@zip2 : {α : Type u_1} → {β : Type u_2} → List α → List β → List (α × β)
+Tree.count : (Nat → Bool) → Tree → Nat
+fib : Nat → Nat
+@map2 : {α β : Type} → (α → β) → List α → List β
+@len3 : {α : Type u_1} → List α → Nat
+dbl : Nat → Nat
+@t3 : {α : Type u_1} → {β : Type u_2} → List α → List β → List (α × β)
