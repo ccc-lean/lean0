@@ -2988,11 +2988,17 @@ partial def capsGo (sc : SL) (acc : SL) (ps : SL) : SL :=
 def capsOf (sc : SL) (ps : SL) : SL := capsGo sc SL.nil ps
 
 -- v3.2 閉包只捕捉本體真的用到的變數（過去捕捉整個作用域，會讓不相干的值多一個參照、失去原地更新）
+-- d.dn、xs.length 這類點號名稱的開頭（區域變數 d、xs）也算被引用
+def lfvHead (x : String) : String :=
+  match x.splitOn "." with
+  | h :: _ => h
+  | [] => x
+
 mutual
 partial def lfvE (e : Expr) (acc : SL) : SL :=
   match e with
-  | Expr.var x => SL.cons x acc
-  | Expr.call f xs => lfvL xs (SL.cons f acc)
+  | Expr.var x => SL.cons x (SL.cons (lfvHead x) acc)
+  | Expr.call f xs => lfvL xs (SL.cons f (SL.cons (lfvHead f) acc))
   | Expr.bin _ a b => lfvE a (lfvE b acc)
   | Expr.bnot a => lfvE a acc
   | Expr.ifE c t f => lfvE c (lfvE t (lfvE f acc))
