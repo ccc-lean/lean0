@@ -6617,7 +6617,7 @@ def prelude : String := "#include <stdio.h>\n" ++
 "#define RT_SMALLMAX 4096\n" ++
 "#define RT_NCLS 48\n" ++
 "#define RT_HB 16384\n" ++
-"#define RT_MINGC 33554432\n" ++
+"#define RT_MINGC 67108864\n" ++
 "typedef struct RtChunk { struct RtChunk *next; char *start; char *end; size_t osz; size_t nobj; int cls; int ns; int large; unsigned char lmark; unsigned char *mark; } RtChunk;\n" ++
 "typedef struct RtSE { uintptr_t seg; RtChunk *c; struct RtSE *next; } RtSE;\n" ++
 "typedef struct { const char *k; Str *s; } RtLit;\n" ++

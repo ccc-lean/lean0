@@ -41,7 +41,7 @@ for f in tests/decl/*.lean; do
   else
     fail=1; echo "  decl：$b.lean 的 #check 與真 Lean 不同"; diff "tests/decl/$b.out" "$T/$b.out" | head -20; continue
   fi
-  if [ "$OLEAN" = "0" ]; then echo "  decl：$b：$msg（沒有 lean／leanchecker，跳過 olean）"; continue; fi
+  if [ "$OLEAN" = "0" ]; then echo "  decl：${b}：${msg}（沒有 lean／leanchecker，跳過 olean）"; continue; fi
   mkdir -p "$T/l0_$b" "$T/ref_$b"
   LEAN0_OPTS="--check=$LIB --elab-olean=$b" timeout 120 "$L0" "$f" > "$T/l0_$b/$b.olean" 2>/dev/null
   if ! (cd "$T/l0_$b" && LEAN_PATH="$T/l0_$b" timeout 300 "$LC" "$b" > "$T/lc.txt" 2>&1); then
@@ -57,7 +57,7 @@ for f in tests/decl/*.lean; do
       fail=1; echo "  decl：$b 的環境擴充項目與真 Lean 不同："; diff "$T/ents_ref.txt" "$T/ents_l0.txt" | head -10; continue
     fi
     m=$(wc -l < "$T/ents_ref.txt" | tr -d ' ')
-    echo "  decl：$b：$msg；寫出的 .olean 通過 leanchecker，$n 個常數的型別與值、$m 筆環境擴充項目與真 Lean 相同"
+    echo "  decl：${b}：${msg}；寫出的 .olean 通過 leanchecker，${n} 個常數的型別與值、${m} 筆環境擴充項目與真 Lean 相同"
   else
     fail=1; echo "  decl：$b 的常數與真 Lean 不同：$(echo "$out" | head -6 | cut -c1-200)"
   fi
