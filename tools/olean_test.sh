@@ -13,14 +13,14 @@ printf 'def main : IO Unit := pure ()\n' > "$T/src.lean"
 fail=0
 for m in $MODS; do
   LEAN0_OPTS="--olean=$m" "$L0" "$T/src.lean" > "$T/$m.olean"
-  if cmp -s "$T/$m.olean" "tests/olean/$m.olean"; then echo "  $m：與真 Lean 逐位元相同"
-  else echo "  $m：不同！"; fail=1; fi
+  if cmp -s "$T/$m.olean" "tests/olean/$m.olean"; then echo "  ${m}：與真 Lean 逐位元相同"
+  else echo "  ${m}：不同！"; fail=1; fi
 done
 if [ "${FULL:-0}" = "1" ] && command -v lean > /dev/null; then
   for m in $MODS; do
     d="$T/real"; f="$d/$(echo "$m" | tr . /).lean"; mkdir -p "$(dirname "$f")"; : > "$f"
     (cd "$d" && lean -R . -o "$T/real_$m.olean" "${f#$d/}")
-    cmp -s "$T/real_$m.olean" "tests/olean/$m.olean" || { echo "  $m：tests/olean 與真 Lean 不同"; fail=1; }
+    cmp -s "$T/real_$m.olean" "tests/olean/$m.olean" || { echo "  ${m}：tests/olean 與真 Lean 不同"; fail=1; }
   done
   mkdir -p "$T/lib/Foo"
   cp "$T/Foo.Bar.olean" "$T/lib/Foo/Bar.olean"
