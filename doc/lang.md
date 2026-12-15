@@ -209,7 +209,7 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   `ruolean inspect` 讀得懂。程式裡的定義：IR 見第 10 節（v3.1），常數（kernel `Expr`）在 v3.3。
 
 
-## 10. Lean IR 輸出（v3.1–v3.5）
+## 10. Lean IR 輸出（v3.1–v3.6）
 
 - `LEAN0_OPTS=--olean-ir=<模組名> lean0 X.lean > X.olean`，或 `lean0 X.lean -o X.olean` 搭配同一個 `LEAN0_OPTS`。
   產生的 `.olean` 在 `Lean.IR.declMapExt` 裡放 Lean 4.36 的 `IR.Decl`，可用
@@ -272,6 +272,17 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
     多出 `lean0_dec`）。ruolean：連進 lean.h 相容層 `leanffi` 後 `ruolean run --native lib.so X.olean main`。
     真 Lean：直譯器用名稱編碼（`l___lean0_f`）找原生實作，`LEAN0_OPTS=--ffi-glue lean0 X.lean > glue.c` 產生轉接函式，
     與 C 檔一起編成 `.so`，`lean --load-dynlib=lib.so` 後 `import` 執行（`tests/ffi/`）。
+- v3.6：
+  - 匯出函式的 universe 參數：自動繫結的型別變數依出現順序取 `u_1`、`u_2`…；用在 `List`／`Option`／`Array`／`Prod` 等
+    型別引數裡的是 `{α : Type u_1}`，用在使用者型別引數裡的固定是 `Type`，其餘是 `{α : Sort u_1}`；明寫的 `{α : Type}` 是
+    `Type`，`{α : Type u}` 照真 Lean 也寫成 `u_1`。型別裡的常數帶 level 引數（`List.{u_1}`、`Prod.{u_2, u_1}` 化成 `max`）。
+  - 讀真 `Init`：`LEAN0_OPTS="--olean-ir=M --init=LIB"`（`LIB` 是 Lean 4.36 的 `lib/lean`）讀 `Init` 的 `.olean` 與 `.ir`，
+    prelude 中名稱與 kernel 型別都與 `Init` 相同的函式（`--init-repl=LIB` 列出）在完整套用時改呼叫 `Init` 的 IR，
+    依 IR 簽名補 `◾`、unbox 純量引數、box 純量結果，借用參數不消耗。其他除錯選項：`--olean-info=FILE`、`--init-sigs=LIB`、
+    `--init-diff=LIB:名稱`、`--init-cands`。`LEAN0_OPTS` 可用空白分隔多個選項。
+  - 讀檔：`baRead` 在真 Lean 下由 `unsafe def baReadImpl`（`@[implemented_by]`）實作；lean0 的剖析器略過 `unsafe` 宣告。
+  - 語法修正：`!` 的運算元與 Lean 一樣在優先序 40 解析（含 `==`、`::`、`++`，不含 `&&`、`||`）；list 樣式在不同分支重用
+    變數名稱時改為同時代換並避開捕捉。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean

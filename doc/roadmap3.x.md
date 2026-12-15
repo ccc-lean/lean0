@@ -37,7 +37,7 @@
 | v3.3 ✅ | kernel 常數 I | 寫出 kernel `Expr`（data 欄位照 Lean 4.36 公式算雜湊）與 `ConstantInfo`：`main` 與一階純函式（`Nat`/`String`/`Bool`/`Char` 及其 `List`/`Option`/`Array`）成為 `opaque` 常數，IR 接到別名宣告；寫出 LCNF 的 impure 簽名與 `extraConstNames` | 真 Lean `import` lean0 產出的 olean 後 `#check`／`#eval main` 與匯出函式成功（86 個黃金測試）；`leanchecker` 重新檢查全部通過；lean0 自己的 IR olean 也能被 import 並呼叫 |
 | v3.4 ✅ | kernel 常數 II | 使用者的 `inductive`／`structure` 寫成 `inductInfo`／`ctorInfo`／`recInfo`（含遞迴子規則，mutual 區塊依相依關係分組），另寫 `casesOn`、`below`／`brecOn`、投影函式與 `_flat_ctor`；編譯器快取（mono／impure 型別、trivial 結構、建構子 layout）與 `structureExt`；參數或回傳是使用者型別的函式（與真 Lean 表示法相同者）也匯出 | 真 Lean `import` 後對使用者型別 `match`、結構遞迴、`{ x := … }`、`#eval`；`leanchecker` 通過；常數與快取和真 Lean 編同一檔案的結果逐項相同（含 lean0 自己的 625 個常數） |
 | v3.5 ✅ | IR 完整性 | 多型函式匯出（隱式型別參數、函式型別參數）；mutual 型別的 `below`／`brecOn`；建構子欄位名稱；UTF-8 字串三種後端一致；`@[extern]` FFI 寫成 IR 的 `Decl.extern`（ruolean `--native`、真 Lean `--ffi-glue`＋`--load-dynlib`） | 真 Lean `import` 後呼叫多型函式與高階函式；含 `@[extern]` 的測試在 ruolean 與真 Lean 都執行正確；mutual 型別的常數與真 Lean 逐項相同 |
-| v3.6 | 讀真 `Init` | lean0 讀真 Lean 的 `Init` olean（名稱、型別、IR），用真 `Nat`/`List`/`String`/`Array` 取代自帶 prelude | lean0 程式 `import Init` 後編譯，連結真 Lean 的 runtime（或在 ruolean 執行） |
+| v3.6 ✅ | 讀真 `Init` | lean0 讀真 Lean 的 `.olean`（compacted region 讀取器、import 閉包、kernel 型別、IR 簽名）；型別與 `Init` 相同的 prelude 函式（`List.map`、`String.append`、`Array.push`…共 79 個）改呼叫真 `Init` 的 IR；匯出函式帶 universe 參數（`u_1`…，`Sort`／`Type` 判斷與真 Lean 相同） | `--init=LIB` 下 92 個黃金測試在 ruolean 上輸出不變；這樣編的 lean0 在 ruolean 上讀真 `Init` 自我編譯，C 與 IR `.olean` 都與原生逐位元相同；匯出函式的型別（含 universe）與真 Lean 逐項相同 |
 | v3.7 | Elab I | 依值型別 `Expr`、universe、metavariable、一階 pattern unification；`--check` | 依值型別小語料 `#check` 結果與真 Lean 一致 |
 | v3.8 | Elab II | 型別類合成（tabled resolution）、隱式參數、coercion、`do` 記法完整版 | `Init` 中非 tactic 檔案可由 lean0 elaborate 並產出 olean，真 Lean kernel 接受 |
 | v3.9 | 巨集與語法擴充 | `syntax`／`macro_rules`／`notation`、可擴充 parser（Pratt＋token table） | `Init/Prelude.lean`、`Init/Core.lean` 剖析與展開結果與真 Lean 一致 |
@@ -110,3 +110,13 @@
   `Decl.extern`：ruolean 讀 `ExternAttrData` 的 C 名稱，真 Lean 的直譯器卻用名稱編碼（`l___lean0_f`）找符號，所以新增
   `--ffi-glue` 產生轉接函式；`runtime/lean0_ffi.h` 以 `-DLEAN0_FFI_LEAN_H` 切到 lean.h 的 ABI，同一份 C 檔兩邊共用。
   universe 參數（`{α : Type u}`）沒有做：lean0 的使用者型別都在 `Type`，留到 v3.6 讀真 `Init` 時一起處理。
+- 2026-12-15（v3.6）：讀真 `Init`。新的 `.olean` 讀取器（第 11c 節）照 Lean 4.36 的 compacted region 格式讀物件（`Name`、
+  `Array`、`String`、`List`、建構子欄位與純量區），算 `Init` 的 import 閉包（約 1000 個模組），讀 kernel 常數與 `.ir` 裡的
+  `declMapExt`，整理出 38568 個 IR 簽名（0.2 秒）。第 11d 節把 prelude 的函式依名稱雜湊找到 `Init` 的常數，比對 kernel 型別
+  （universe 參數依位置對應、略過 `@&` 留下的 `mdata`），相同而且 IR 簽名 lean0 能呼叫的（物件、`u8`／`u32`／`u64`／`float`
+  與 `◾`）共 79 個：`LEAN0_OPTS="--olean-ir=M --init=LIB"` 時這些呼叫改成 `Init` 的 IR 函式，引數依簽名 unbox、借用參數照簽名
+  不消耗。lean0 原本的 `IR prelude` 實作仍保留給部分套用與沒對上的函式。匯出函式加上 universe 參數：自動繫結的型別變數照真 Lean
+  取 `u_1`…，用在 `List`／`Option` 等裡面的是 `Type u_1`，其餘是 `Sort u_1`，明寫 `{α : Type}` 的是 `Type`；`olean_cmp` 改為
+  也比對匯出函式的型別。順帶修正兩個與真 Lean 不同的地方：list 樣式在不同分支用同一組名稱（`[x, y]` 與 `[a, x, y]`、`[y, x, a]`）
+  時變數被錯誤代換；`!` 的運算元優先序（`!a :: b` 是 `!(a :: b)`、`!n == 3 && b` 是 `(!(n == 3)) && b`）。
+  讓 `import Init` 的使用者程式直接用 `Init` 的型別與 instance（取代整個 prelude）需要型別類別與 elaborator，移到 v3.7／v3.8。

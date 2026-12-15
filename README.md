@@ -99,6 +99,21 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.6 变更（读真 Init）
+
+- 新的 `.olean` 读取器：读真 Lean 4.36 的 compacted region（`Name`、`Array`、`String`、建构子栏位），
+  算出 `Init` 的 import 闭包，读 kernel 常数与 `.ir` 的 IR 宣告。`LEAN0_OPTS=--olean-info=FILE` 印出摘要，
+  `--init-sigs=LIB` 列出 38568 个 IR 签名。
+- `LEAN0_OPTS="--olean-ir=M --init=LIB"`：型别与真 `Init` 相同的 79 个 prelude 函数（`List.map`、`List.length`、
+  `String.append`、`Array.push`…）改呼叫 `Init` 的 IR，在 ruolean 上执行；`--init-repl=LIB` 列出这些函数，
+  `--init-diff=LIB:名称` 印出两边的型别。92 个黄金测试输出不变；这样编的 lean0 在 ruolean 上读真 `Init` 自我编译，
+  C 与 IR `.olean` 都与原生逐位元相同。
+- 汇出函数带 universe 参数：自动系结的型别变数照真 Lean 取 `u_1`…（`Type u_1` 或 `Sort u_1`），明写 `{α : Type}` 的是 `Type`；
+  `tools/olean_cmp.lean` 也比对汇出函数的型别（`io_univ`、`io_polyexp`、`io_export` 与真 Lean 相同）。
+- 修正：list 样式在不同分支重用变数名称时代换错误；`!` 的运算元优先序与 Lean 相同。
+- 新测试：`tests/io_univ.lean`＋`tests/import/io_univ.use.lean`、`tests/io_match_names.lean`、`tests/io_bang_prec.lean`；
+  `tools/ir_test.sh` 加上 `--init` 的黄金测试与自我编译。
+
 ## v3.5 变更（IR 完整性）
 
 - 多型函数汇出：型别变数变成隐式参数 `{α : Type}`，IR 别名宣告前面多出 `◾` 参数（与真 Lean 的呼叫惯例相同）；

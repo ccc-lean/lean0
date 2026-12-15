@@ -35,6 +35,20 @@ for f in tests/*.lean; do
   else fail=$((fail+1)); echo "  ir 輸出不同 ${b}：$(echo "$out" | head -3 | cut -c1-150)"; fi
 done
 echo "  ir：$pass 個黃金測試在 ruolean 上輸出正確，$fail 個失敗"
+# v3.6 --init=LIB：型別與真 Init 相同的 prelude 函式改呼叫 Init 的 IR（List.map、String.append…），輸出必須不變
+nrep=$(LEAN0_OPTS="--init-repl=$LEAN_LIB" "$L0" /dev/null | wc -l)
+if [ "$nrep" -lt 60 ]; then fail=$((fail+1)); echo "  ir：--init-repl 只找到 $nrep 個可換成 Init 的函式"; fi
+ipass=0
+for f in tests/*.lean; do
+  b=$(basename "$f" .lean); exp=tests/expected/$b.out
+  [ -f "$exp" ] || continue
+  m=T_${b//[^A-Za-z0-9]/_}
+  LEAN0_OPTS="--olean-ir=$m --init=$LEAN_LIB" "$L0" "$f" > "$T/$m.i.olean" 2>/dev/null
+  out=$(timeout 60 "$R" run "$T/$m.i.olean" main 2>&1)
+  if [ "$out" == "$(cat "$exp")" ]; then ipass=$((ipass+1))
+  else fail=$((fail+1)); echo "  ir --init 輸出不同 ${b}：$(echo "$out" | head -3 | cut -c1-150)"; fi
+done
+echo "  ir：--init（$nrep 個 prelude 函式改用真 Init）下 $ipass 個黃金測試輸出正確"
 # v3.5 @[extern] FFI：tests/ffi/*.lean 的 extern 宣告寫成 IR 的 Decl.extern；C 實作以 -DLEAN0_FFI_LEAN_H（lean.h ABI）
 # 連進 ruolean 的 lean.h 相容層（leanffi，需要 cargo 與 ruolean 原始碼），用 --native 載入執行
 RSRC=${RUOLEAN_SRC:-$(cd "$(dirname "$R")/../.." 2>/dev/null && pwd)}
@@ -63,6 +77,14 @@ if [ "${SELF:-0}" = "1" ]; then
   LEAN0_OPTS=--olean-ir=Lean0 timeout 900 "$R" run "$T/Lean0.olean" main -o "$T/Lean0.ruo.olean" lean0.lean > /dev/null 2>&1
   if cmp -s "$T/Lean0.olean" "$T/Lean0.ruo.olean"; then echo "  ir：ruolean 上的 lean0 把自己編成 IR .olean，與原生產生的逐位元相同（不動點）"
   else echo "  ir：ruolean 上的 lean0 把自己編成的 IR .olean 與原生不同"; fail=$((fail+1)); fi
+  # v3.6：用 --init 編的 lean0（呼叫 Init 的 List／String／Array 函式）自我編譯與 IR 不動點
+  LEAN0_OPTS="--olean-ir=Lean0 --init=$LEAN_LIB" "$L0" lean0.lean > "$T/Lean0i.olean"
+  timeout 300 "$R" run "$T/Lean0i.olean" main lean0.lean > "$T/ruoi.c"
+  if cmp -s "$T/native.c" "$T/ruoi.c"; then echo "  ir：--init 版 lean0 在 ruolean 上自我編譯，C 輸出與原生逐位元相同"
+  else echo "  ir：--init 版自我編譯輸出不同"; fail=$((fail+1)); fi
+  LEAN0_OPTS="--olean-ir=Lean0 --init=$LEAN_LIB" timeout 1500 "$R" run "$T/Lean0i.olean" main -o "$T/Lean0i.ruo.olean" lean0.lean > /dev/null 2>&1
+  if cmp -s "$T/Lean0i.olean" "$T/Lean0i.ruo.olean"; then echo "  ir：--init 版 lean0 在 ruolean 上讀真 Init 的 .olean、把自己編成 IR，與原生逐位元相同（不動點）"
+  else echo "  ir：--init 版的 IR 不動點不同"; fail=$((fail+1)); fi
   for b in io_hello io_int io_num io_prod io_rc_prog1; do
     f=tests/$b.lean; [ -f "$f" ] || continue
     m=T_${b//[^A-Za-z0-9]/_}
