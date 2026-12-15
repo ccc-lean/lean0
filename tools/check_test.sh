@@ -1,7 +1,8 @@
 #!/bin/bash
-# v3.7 #check 測試（需要 Lean 4.36 的 lib/lean，也就是 Init 的 .olean；沒有就跳過）：
+# v3.7／v3.8 #check 測試（需要 Lean 4.36 的 lib/lean，也就是 Init 的 .olean；沒有就跳過）：
 #   1. tests/check/basic.lean：lean0 的 `LEAN0_OPTS=--check=LIB` 輸出必須與真 Lean 的輸出（basic.out）完全相同。
-#   2. tests/check/init_sample.lean：從 Init 每 23 個常數取一個（共 1810 個）的 #check，
+#   2. tests/check/notation.lean（v3.8）：記法、排版器、match、結構實例等 96 條，也必須完全相同。
+#   3. tests/check/init_sample.lean：從 Init 每 23 個常數取一個（共 1810 個）的 #check，
 #      與真 Lean 的輸出逐條比對，相同的條數不能低於 init_sample.min（只能往上調）。
 # 環境變數：LEAN_LIB=Lean 4.36 的 lib/lean（預設用 PATH 上 lean 的 --print-libdir）。
 set -u
@@ -18,6 +19,12 @@ if diff -q tests/check/basic.out "$T/basic.out" > /dev/null; then
   echo "  check：basic.lean 的 $(grep -c '^#check' tests/check/basic.lean) 條 #check 與真 Lean 完全相同"
 else
   fail=1; echo "  check：basic.lean 與真 Lean 不同"; diff tests/check/basic.out "$T/basic.out" | head -20
+fi
+LEAN0_OPTS="--check=$LIB" "$L0" tests/check/notation.lean > "$T/notation.out" 2>&1
+if diff -q tests/check/notation.out "$T/notation.out" > /dev/null; then
+  echo "  check：notation.lean 的 $(grep -c '^#check' tests/check/notation.lean) 條 #check（記法、排版、match…）與真 Lean 完全相同"
+else
+  fail=1; echo "  check：notation.lean 與真 Lean 不同"; diff tests/check/notation.out "$T/notation.out" | head -20
 fi
 LEAN0_OPTS="--check=$LIB" "$L0" tests/check/init_sample.lean > "$T/init.out" 2>&1
 read ok total < <(python3 tools/check_cmp.py tests/check/init_sample.out "$T/init.out" "${CHECK_DIFF:-/dev/null}")

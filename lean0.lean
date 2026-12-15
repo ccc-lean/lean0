@@ -13079,6 +13079,14 @@ def qIsCoeApp (s : QS) (e : QE) : Bool :=
     | _ => false)
   | _ => false
 
+-- 範圍記法 a...=b 等（名稱 → [左符號, 中符號]，"" 表示沒有那一邊）
+def qRangeSyms (n : String) : List String :=
+  if strEq n "Std.Rcc.mk" then ["", "...="] else if strEq n "Std.Rco.mk" then ["", "..."]
+  else if strEq n "Std.Roc.mk" then ["", "<...="] else if strEq n "Std.Roo.mk" then ["", "<..."]
+  else if strEq n "Std.Rci.mk" then ["", "...*"] else if strEq n "Std.Roi.mk" then ["", "<...*"]
+  else if strEq n "Std.Ric.mk" then ["*...=", ""] else if strEq n "Std.Rio.mk" then ["*...", ""]
+  else if strEq n "Std.Rii.mk" then ["*...*", ""] else []
+
 mutual
 -- tuple 的其餘部分：(a, b, c) 是 Prod.mk a (Prod.mk b c)
 partial def qPPTup (s : QS) (e : QE) : List QF :=
@@ -13102,9 +13110,9 @@ partial def qPP0 (s : QS) (e : QE) (p0 : Nat) : QF :=
     (match qPPUnexp s n [] p with
      | some uf => uf
      | none =>
-    (match qWhnf s (qInfer s e) with
-     | QE.pi _ bi _ _ => if bi != 0 then qfN (qfT ("@" ++ qCName s n)) else qfT (qCName s n)
-     | _ => qfT (qCName s n)))
+      (match qWhnf s (qInfer s e) with
+       | QE.pi _ bi _ _ => if bi != 0 then qfN (qfT ("@" ++ qCName s n)) else qfT (qCName s n)
+       | _ => qfT (qCName s n)))
   | QE.app _ _ => qPPApp s e p
   | QE.lam _ _ _ _ => QF.opn (qfCat [qfT "fun", qfN (qPPLamBs s e), QF.line, qPPLamBody s e])
   | QE.pi _ _ _ _ => qPPPi s e p
@@ -13168,16 +13176,16 @@ partial def qPPApp1 (s : QS) (n : String) (h : QE) (ags : List QE) (p : Nat) : Q
                 let sym := if strEq pr.psym "-" && startsWith (qfFirst af) "-" then "- " else pr.psym;
                 qfParen (qPr p > pr.pp || (!(qRm p) && qPr p > pr.parg)) (qfN (qfCat [qfT sym, af])))
              | none =>
-            match (match qInfixLook qInfixG n with
-              | some v => if ags.length == qPiCount s (qInfer s h) 0 then
-                  (let xs := qExplArgs ags (qBisGo s (qInfer s h) ags []);
-                   if xs.length == 2 then some (v, xs) else none)
-                else none
-              | none => none) with
-            | some ((sym, [pr, lp, rp]), [a, b]) => qfParen (qPr p > pr) (qfInfix (qPP s a lp) sym (qPP s b (rp + 10000)))
-            | _ =>
-            if strEq n "Prod.mk" && ags.length == 4 then qfN (qfCat [qfT "(", qfCommas (qPP s (qNth ags 2) 10000 :: qPPTup s (qNth ags 3)), qfT ")"])
-            else qPPConstApp s n h ags p))
+              match (match qInfixLook qInfixG n with
+                | some v => if ags.length == qPiCount s (qInfer s h) 0 then
+                    (let xs := qExplArgs ags (qBisGo s (qInfer s h) ags []);
+                     if xs.length == 2 then some (v, xs) else none)
+                  else none
+                | none => none) with
+              | some ((sym, [pr, lp, rp]), [a, b]) => qfParen (qPr p > pr) (qfInfix (qPP s a lp) sym (qPP s b (rp + 10000)))
+              | _ =>
+              if strEq n "Prod.mk" && ags.length == 4 then qfN (qfCat [qfT "(", qfCommas (qPP s (qNth ags 2) 10000 :: qPPTup s (qNth ags 3)), qfT ")"])
+              else qPPConstApp s n h ags p))
 
 -- 欄位記法／[i] 的左邊：↑x 要加括號
 partial def qPPLhs (s : QS) (x : QE) : QF :=
@@ -13197,18 +13205,10 @@ partial def qStFields (s : QS) (fs : List (String × String)) (vs : List QE) : L
      | some xs => xs ++ rest
      | none => qfN (qfCat [qfT (fnm ++ " :="), QF.line, qPP s v 10000]) :: rest)
 
--- 範圍記法 a...=b 等（名稱 → [左符號, 中符號]，"" 表示沒有那一邊）
-def qRangeSyms (n : String) : List String :=
-  if strEq n "Std.Rcc.mk" then ["", "...="] else if strEq n "Std.Rco.mk" then ["", "..."]
-  else if strEq n "Std.Roc.mk" then ["", "<...="] else if strEq n "Std.Roo.mk" then ["", "<..."]
-  else if strEq n "Std.Rci.mk" then ["", "...*"] else if strEq n "Std.Roi.mk" then ["", "<...*"]
-  else if strEq n "Std.Ric.mk" then ["*...=", ""] else if strEq n "Std.Rio.mk" then ["*...", ""]
-  else if strEq n "Std.Rii.mk" then ["*...*", ""] else []
-
 partial def qPPStruct (s : QS) (n : String) (h : QE) (ags : List QE) : Option QF :=
-  if !(qRangeSyms n).isEmpty then none else qPPStruct0 s n h ags
+  if !(qRangeSyms n).isEmpty then none else qPPStruct0 s h ags
 
-partial def qPPStruct0 (s : QS) (n : String) (h : QE) (ags : List QE) : Option QF :=
+partial def qPPStruct0 (s : QS) (h : QE) (ags : List QE) : Option QF :=
   match qStructApp s (qeMkApp h ags) with
   | some (sn, (fs, np)) =>
     if s.env.anons.any (fun a => strEq a sn) then
@@ -13637,7 +13637,7 @@ def usageMsg : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v3.7"
+    IO.println "lean0 v3.8"
     return 0
   if args.contains "--help" then
     IO.println usageMsg

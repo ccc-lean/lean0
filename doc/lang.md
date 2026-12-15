@@ -209,7 +209,7 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   `ruolean inspect` 讀得懂。程式裡的定義：IR 見第 10 節（v3.1），常數（kernel `Expr`）在 v3.3。
 
 
-## 10. Lean IR 輸出（v3.1–v3.7）
+## 10. Lean IR 輸出（v3.1–v3.8）
 
 - `LEAN0_OPTS=--olean-ir=<模組名> lean0 X.lean > X.olean`，或 `lean0 X.lean -o X.olean` 搭配同一個 `LEAN0_OPTS`。
   產生的 `.olean` 在 `Lean.IR.declMapExt` 裡放 Lean 4.36 的 `IR.Decl`，可用
@@ -291,6 +291,11 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   - 樣式中的 `true`／`false` 是 `Bool` 的建構子（以前誤當成變數）。
   - 測試：`tools/check_test.sh`（有 `Init.olean` 才跑）：`tests/check/basic.lean` 與真 Lean 逐字相同；`tests/check/init_sample.lean`
     （`Init` 抽樣 1810 個常數）相同的條數不能低於 `init_sample.min`。`CHECK_DIFF=檔案` 會寫出不同的條目。
+- v3.8：
+  - `#check` 的印出照 Lean 的 `Format` 排版（寬度 120），支援 coercion `↑x`、結構實例 `{ x := … }`／`⟨…⟩`、`match`、
+    `if then else`、`xs[i]`、`∃`、`{ x // p }`、範圍、`#[…]`、`h ▸ m`、`have`／`let`、位元運算與更多中綴／前綴記法；
+    證明印 `⋯`，等於預設值的 optParam 省略，綁定子命名與 Lean 相同。`tests/check/notation.lean` 與真 Lean 逐字相同。
+  - 樣式比對修正：字面值群組（如 `(0, true)`）沒有吻合時會落到 `_` 分支（以前會誤吻合）。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean

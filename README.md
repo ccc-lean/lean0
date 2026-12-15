@@ -99,6 +99,15 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.8 变更（印出）
+
+- `#check` 的印出改用 Lean 的 `Format` 排版（group／nest／fill，宽度 120），并读 `Init` 的 coercion、结构与 `match` 资讯：
+  `↑x`、`{ x := a, … }`、`⟨…⟩`、`match x with | … => …`。新增记法：位元运算、`&&`／`||`、`¬`／`!`／`-` 前缀、`<$>`、`!=`、`⊆`、
+  `>>=`…、`if then else`、`xs[i]`、`∃`、`{ x // p }`、范围 `a...=b`、`#[…]`、`h ▸ m`、`have`／`let`；证明印成 `⋯`；
+  等于预设值的 optParam 省略；绑定子命名与 Lean 相同（`a✝`、`[T]`）。
+- 测试：`Init` 抽样 1810 条中 1738 条（96%）与真 Lean 逐字相同（门槛）；新增 `tests/check/notation.lean`（96 条逐字相同）。
+- 修正：字面值样式群组缺少 `_` 后备列，`(0, true) | _` 会吻合 `(0, false)`。新测试 `tests/io_lit_tuple_pat.lean`。
+
 ## v3.7 变更（Elab I：`#check`）
 
 - `LEAN0_OPTS=--check=LIB lean0 X.lean`：读真 Lean 4.36 的 `Init`（`LIB` 是 `lib/lean`），对 `X.lean` 里每一行 `#check …`

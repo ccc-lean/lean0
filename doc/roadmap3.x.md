@@ -39,7 +39,7 @@
 | v3.5 ✅ | IR 完整性 | 多型函式匯出（隱式型別參數、函式型別參數）；mutual 型別的 `below`／`brecOn`；建構子欄位名稱；UTF-8 字串三種後端一致；`@[extern]` FFI 寫成 IR 的 `Decl.extern`（ruolean `--native`、真 Lean `--ffi-glue`＋`--load-dynlib`） | 真 Lean `import` 後呼叫多型函式與高階函式；含 `@[extern]` 的測試在 ruolean 與真 Lean 都執行正確；mutual 型別的常數與真 Lean 逐項相同 |
 | v3.6 ✅ | 讀真 `Init` | lean0 讀真 Lean 的 `.olean`（compacted region 讀取器、import 閉包、kernel 型別、IR 簽名）；型別與 `Init` 相同的 prelude 函式（`List.map`、`String.append`、`Array.push`…共 79 個）改呼叫真 `Init` 的 IR；匯出函式帶 universe 參數（`u_1`…，`Sort`／`Type` 判斷與真 Lean 相同） | `--init=LIB` 下 92 個黃金測試在 ruolean 上輸出不變；這樣編的 lean0 在 ruolean 上讀真 `Init` 自我編譯，C 與 IR `.olean` 都與原生逐位元相同；匯出函式的型別（含 universe）與真 Lean 逐項相同 |
 | v3.7 ✅ | Elab I | 依值型別 `Expr`（直接用真 `Init` 的常數）、universe 與 level metavariable、一階 unification（δ／β／ζ／η、結構相等）、隱式參數插入、`--check=LIB`：`#check` 的 elaborate 與照 Lean 預設選項的 delaborator（記法、欄位記號、list／tuple 字面值、綁定子分組、簽名模式、120 字換行） | 114 條手寫 `#check` 與真 Lean 逐字相同；`Init` 抽樣 1810 個常數中 889 條（49%）逐字相同，列為不可退步的門檻 |
-| v3.8 | 印出 | 真正的排版器（Lean 的 `Format`：group／nest／fill、寬度 120）、更多記法與 unexpander（`∃`、`{ x // p }`、`xs[i]`、`#[…]`、`if then else`、`↑` coercion、位元運算、結構實例 `{ x := … }`、`⟨…⟩`）、`pp.proofs` 的 `⋯`、optParam 預設值省略、未用綁定子的命名 | `Init` 抽樣 ≥ 95% 與真 Lean 逐字相同 |
+| v3.8 ✅ | 印出 | 真正的排版器（Lean 的 `Format`：group／nest／fill、寬度 120）、更多記法與 unexpander（`∃`、`{ x // p }`、`xs[i]`、`#[…]`、`if then else`、`↑` coercion、位元運算、結構實例 `{ x := … }`、`⟨…⟩`）、`pp.proofs` 的 `⋯`、optParam 預設值省略、未用綁定子的命名 | `Init` 抽樣 1810 條中 1738 條（96%）與真 Lean 逐字相同；另有 96 條記法 `#check` 逐字相同 |
 | v3.9 | Elab II | 型別類合成（tabled resolution）、隱式參數、coercion、`do` 記法完整版 | `Init` 中非 tactic 檔案可由 lean0 elaborate 並產出 olean，真 Lean kernel 接受 |
 | v3.10 | 巨集與語法擴充 | `syntax`／`macro_rules`／`notation`、可擴充 parser（Pratt＋token table） | `Init/Prelude.lean`、`Init/Core.lean` 剖析與展開結果與真 Lean 一致 |
 | v3.11 | Tactic I | `intro`/`exact`/`apply`/`rfl`/`rw`/`cases`/`induction`，證明由 kernel 驗證 | `Init` 中簡單引理（`Nat.add_comm` 量級）可證 |
@@ -132,3 +132,15 @@
   新的 `tools/check_test.sh`：`tests/check/basic.lean` 的 114 條與真 Lean 逐字相同；`Init` 抽樣 1810 條中 889 條相同，當作門檻。
   順帶修正 lean0 的一個舊錯誤：樣式中的 `true`／`false` 被當成變數（`| X.a n false => …` 會吻合任何 Bool），以及 `!f x` 的剖析
   （現在跟 Lean 一樣是 `!(f x)`）。剩下的差異大多是排版器與記法，獨立成 v3.8，型別類別以後各版順延一號。
+
+- 2026-12-15（v3.8）：印出。delaborator 改用 Lean 的 `Std.Format`（group／nest／fill，寬度 120），各語法類別照 Lean 是
+  `fill(nest 2 …)`，括號用 `ppDedentIfGrouped`，右端開放的項（`fun`、`∀`、`if`、`have`）不在最右邊時加括號。從 `Init` 的 `.olean`
+  讀四個環境擴充：`coeExt`（印 `↑x`／`⇑f`／`↥S`）、`structureExt`（結構實例 `{ x := a, … }`，含展平的父結構；有
+  `pp_using_anonymous_constructor` 屬性的印 `⟨…⟩`）、`Match.Extension`（`match` 記法，模式取自 matcher 的型別）。新記法與
+  unexpander：位元運算、`&&`／`||`／`^^`、`¬`／`!`／`-`／`~~~` 前綴、`<$>`、`•`、一般中綴表（`!=`、`⊆`、`∪`、`<+:`、`>>=`、`<|>`…）、
+  `if then else`／`if h : c`、`xs[i]`／`xs[i]?`／`xs[i]!`、`∃`（合併巢狀）、`{ x // p }`、範圍 `a...=b`、`()`、`#[…]`、`h ▸ m`、字元字面值、
+  `n#w`、`a⁻¹`、`have`／`let`。`pp.proofs` 的 `⋯`；尾端等於預設值的 optParam 引數省略，簽名印 `(x : T := d)`；綁定子命名照 Lean 的
+  `getUnusedName`（衛生名稱印 `a✝`、`a✝¹`，簽名中與前面撞名的印 `n✝`，未用的 inst 綁定子印 `[T]`）；短名稱撞到區域變數時加 `_root_.`。
+  抽樣從 889 升到 1738 條（96%），新增 `tests/check/notation.lean`（96 條，與真 Lean 逐字相同）。剩下的差異：簽名中的 autoParam
+  （`:= by tac`）、`do` 記法、motive 回傳函式型別時的 `(motive := …)`、`{x | p}`、private 名稱、少數縮排。
+  順帶修正編譯器的樣式比對錯誤：字面值群組沒有 `_` 的後備列，`(0, true) | _` 會吻合 `(0, false)`。新測試 `tests/io_lit_tuple_pat.lean`。

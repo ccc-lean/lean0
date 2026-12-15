@@ -1,0 +1,253 @@
+Acc.wfRel.{u_1} {α : Sort u_1} {r : α → α → Prop} : WellFoundedRelation { val // Acc r val }
+And.casesOn.{u} {a b : Prop} {motive : a ∧ b → Sort u} (t : a ∧ b) (intro : (left : a) → (right : b) → motive ⋯) :
+  motive t
+AndThen.andThen_eq_hAndThen.{u_1} {α : Type u_1} [AndThen α] : AndThen.andThen = HAndThen.hAndThen
+Applicative.noConfusion.{u_1, u, v} {P : Sort u_1} {f : Type u → Type v} {t : Applicative f} {f' : Type u → Type v}
+  {t' : Applicative f'} (eq_1 : f = f') (eq_2 : t ≍ t') : Applicative.noConfusionType P t t'
+Array.all_eq.{u_1} {α : Type u_1} {xs : Array α} {p : α → Bool} :
+  xs.all p = decide (∀ (i : Nat) (x : i < xs.size), p xs[i] = true)
+Array.all_reverse'.{u_1} {α : Type u_1} {stop : Nat} {f : α → Bool} {xs : Array α} (w : stop = xs.size) :
+  xs.reverse.all f 0 stop = xs.all f
+Array.anyM_toList.{u_1, u_2} {m : Type → Type u_1} {α : Type u_2} [Monad m] {p : α → m Bool} {as : Array α} :
+  List.anyM p as.toList = Array.anyM p as
+Array.append_eq_append_iff.{u_1} {α : Type u_1} {ws xs ys zs : Array α} :
+  ws ++ xs = ys ++ zs ↔ (∃ as, ys = ws ++ as ∧ xs = as ++ zs) ∨ ∃ cs, ws = ys ++ cs ∧ zs = cs ++ xs
+Array.attach.{u_1} {α : Type u_1} (xs : Array α) : Array { x // x ∈ xs }
+Array.attach_map.{u_1, u_2} {α : Type u_1} {β : Type u_2} {xs : Array α} {f : α → β} :
+  (Array.map f xs).attach =
+    Array.map
+      (fun x =>
+        match x with
+        | ⟨x, h⟩ => ⟨f x, ⋯⟩)
+      xs.attach
+Array.back?_eq_none_iff.{u_1} {α : Type u_1} {xs : Array α} : xs.back? = none ↔ xs = #[]
+Array.compareLex_flatMap_flatMap.{u_1, u_2} {α : Type u_2} {cmp : α → α → Ordering} {β : Type u_1}
+  {cmp' : β → β → Ordering} [Std.LawfulEqCmp cmp'] (f : α → Array β)
+  (hf : ∀ (a b : α), Array.compareLex cmp' (f a) (f b) = cmp a b)
+  (hp : ∀ (a b : α) (zs : Array β), f a ++ zs = f b → a = b) (hx : ∀ (a : α), f a ≠ #[]) {xs ys : Array α} :
+  Array.compareLex cmp' (Array.flatMap f xs) (Array.flatMap f ys) = Array.compareLex cmp xs ys
+Array.countP_pmap.{u_1, u_2} {α : Type u_1} {β : Type u_2} {p : α → Prop} {g : (a : α) → p a → β} {f : β → Bool}
+  {xs : Array α} (H₁ : ∀ (a : α), a ∈ xs → p a) :
+  Array.countP f (Array.pmap g xs H₁) =
+    Array.countP
+      (fun x =>
+        match x with
+        | ⟨a, m⟩ => f (g a ⋯))
+      xs.attach
+Array.eq_empty_iff_forall_not_mem.{u_1} {α : Type u_1} {xs : Array α} : xs = #[] ↔ ∀ (a : α), ¬a ∈ xs
+Array.eraseIdx_append.{u_1} {α : Type u_1} {k : Nat} {xs ys : Array α} (h : k < (xs ++ ys).size) :
+  (xs ++ ys).eraseIdx k h = if h' : k < xs.size then xs.eraseIdx k h' ++ ys else xs ++ ys.eraseIdx (k - xs.size) ⋯
+Array.eraseP_filterMap.{u_1, u_2} {α : Type u_1} {β : Type u_2} {p : β → Bool} {f : α → Option β} {xs : Array α} :
+  (Array.filterMap f xs).eraseP p =
+    Array.filterMap f
+      (xs.eraseP fun x =>
+        match f x with
+        | some y => p y
+        | none => false)
+Array.erase_range {n i : Nat} : (Array.range n).erase i = Array.range (min n i) ++ Array.range' (i + 1) (n - (i + 1))
+Array.exists_push_of_size_pos.{u_1} {α : Type u_1} {xs : Array α} (h : 0 < xs.size) : ∃ ys a, xs = ys.push a
+Array.extract_zipWith.{u_1, u_2, u_3} {α✝ : Type u_1} {α✝¹ : Type u_2} {α✝² : Type u_3} {f : α✝ → α✝¹ → α✝²}
+  {as : Array α✝} {bs : Array α✝¹} {i j : Nat} :
+  (Array.zipWith f as bs).extract i j = Array.zipWith f (as.extract i j) (bs.extract i j)
+Array.filterMap_filter.{u_1, u_2} {α : Type u_1} {β : Type u_2} {p : α → Bool} {f : α → Option β} {xs : Array α} :
+  Array.filterMap f (Array.filter p xs) = Array.filterMap (fun x => if p x = true then f x else none) xs
+Array.find?_eq_getElem?_findIdx.{u_1} {α : Type u_1} {xs : Array α} {p : α → Bool} :
+  Array.find? p xs = xs[Array.findIdx p xs]?
+Array.find?_replicate_eq_none_iff.{u_1} {α : Type u_1} {n : Nat} {a : α} {p : α → Bool} :
+  Array.find? p (Array.replicate n a) = none ↔ n = 0 ∨ (!p a) = true
+Array.findIdx?_push.{u_1} {α : Type u_1} {xs : Array α} {a : α} {p : α → Bool} :
+  Array.findIdx? p (xs.push a) = (Array.findIdx? p xs).or (if p a = true then some xs.size else none)
+Array.findIdx_subtype.{u_1} {α : Type u_1} {p : α → Prop} {xs : Array { x // p x }} {f : { x // p x } → Bool}
+  {g : α → Bool} (hf : ∀ (x : α) (h : p x), f ⟨x, h⟩ = g x) : Array.findIdx f xs = Array.findIdx g xs.unattach
+Array.findSome?_replicate_of_isSome.{u_1, u_2} {α✝ : Type u_1} {α✝¹ : Type u_2} {f : α✝ → Option α✝¹} {n : Nat}
+  {a : α✝} : (f a).isSome = true → Array.findSome? f (Array.replicate n a) = if n = 0 then none else f a
+Array.flatMapM_unattach.{u_1, u_2, u_3} {m : Type u_1 → Type u_2} {α : Type u_3} {β : Type u_1} [Monad m]
+  [LawfulMonad m] {P : α → Prop} {xs : Array (Subtype P)} {f : α → m (Array β)} :
+  Array.flatMapM f xs.unattach =
+    Array.flatMapM
+      (fun x =>
+        match x with
+        | ⟨x, h⟩ => binderNameHint x f (binderNameHint h () (f (wfParam x))))
+      xs
+Array.foldl.{u, v} {α : Type u} {β : Type v} (f : β → α → β) (init : β) (as : Array α) (start : Nat := 0)
+  (stop : Nat := as.size) : β
+Array.foldl_push_eq_append.{u_1, u_2} {α : Type u_1} {β : Type u_2} {stop : Nat} {as : Array α} {bs : Array β}
+  {f : α → β} (w : stop = as.size) : Array.foldl (fun acc a => acc.push (f a)) bs as 0 stop = bs ++ Array.map f as
+Array.foldr_attach.{u_1, u_2} {α : Type u_1} {β : Type u_2} {xs : Array α} {f : α → β → β} {b : β} :
+  Array.foldr (fun t acc => f t.val acc) b xs.attach = Array.foldr f b xs
+Array.forIn'_eq_foldlM.{u_1, u_2, u_3} {m : Type u_1 → Type u_2} {α : Type u_3} {β : Type u_1} [Monad m] [LawfulMonad m]
+  {xs : Array α} (f : (a : α) → a ∈ xs → β → m (ForInStep β)) (init : β) :
+  forIn' xs init f =
+    ForInStep.value <$>
+      Array.foldlM
+        (fun b x =>
+          match x with
+          | ⟨a, m_1⟩ =>
+            match b with
+            | ForInStep.yield b => f a m_1 b
+            | ForInStep.done b => pure (ForInStep.done b))
+        (ForInStep.yield init) xs.attach
+Array.getElem!_set!_self.{u_1} {α : Type u_1} [Inhabited α] (xs : Array α) (i : Nat) (x : α) (hi : i < xs.size) :
+  (xs.set! i x)[i]! = x
+Array.getElem?_insertIdx_of_ge.{u} {α : Type u} {xs : Array α} {x : α} {i k : Nat} (w : i < k) (h : k ≤ xs.size) :
+  (xs.insertIdx i x ⋯)[k]? = xs[k - 1]?
+Array.getElem?_setIfInBounds.{u_1} {α : Type u_1} {xs : Array α} {i j : Nat} {a : α} :
+  (xs.setIfInBounds i a)[j]? = if i = j then if i < xs.size then some a else none else xs[j]?
+Array.get_min?.{u_1} {α : Type u_1} [Min α] {xs : Array α} {h : xs.min?.isSome = true} : xs.min?.get h = xs.min ⋯
+Array.isEmpty_iff.{u_1} {α : Type u_1} {xs : Array α} : xs.isEmpty = true ↔ xs = #[]
+Array.le_min_iff.{u_1} {α : Type u_1} [Min α] [LE α] [Std.LawfulOrderInf α] {xs : Array α} (h : xs ≠ #[]) {x : α} :
+  x ≤ xs.min h ↔ ∀ (b : α), b ∈ xs → x ≤ b
+Array.lex_eq_true_iff_lt.{u_1} {α : Type u_1} [BEq α] [LawfulBEq α] [LT α] [DecidableLT α] {xs ys : Array α} :
+  (xs.lex ys fun x1 x2 => decide (x1 < x2)) = true ↔ xs < ys
+Array.mapFinIdx_ne_empty_iff.{u_1, u_2} {α : Type u_1} {β : Type u_2} {xs : Array α}
+  {f : (i : Nat) → α → i < xs.size → β} : xs.mapFinIdx f ≠ #[] ↔ xs ≠ #[]
+Array.mapIdx_push.{u_1, u_2} {α : Type u_1} {α✝ : Type u_2} {f : Nat → α → α✝} {xs : Array α} {a : α} :
+  Array.mapIdx f (xs.push a) = (Array.mapIdx f xs).push (f xs.size a)
+Array.mapM_unattach.{u_1, u_2, u_3} {m : Type u_1 → Type u_2} {α : Type u_3} {β : Type u_1} [Monad m] [LawfulMonad m]
+  {P : α → Prop} {xs : Array (Subtype P)} {f : α → m β} :
+  Array.mapM f xs.unattach =
+    Array.mapM
+      (fun x =>
+        match x with
+        | ⟨x, h⟩ => binderNameHint x f (binderNameHint h () (f (wfParam x))))
+      xs
+Array.mkSlice_roc_eq_mkSlice_roo.{u_1} {α : Type u_1} {xs : Array α} {lo hi : Nat} :
+  Std.Roc.Sliceable.mkSlice xs (lo<...=hi) = Std.Roo.Sliceable.mkSlice xs (lo<...hi + 1)
+Array.range' (start size : Nat) (step : Nat := 1) : Array Nat
+Array.recOn.{u_1, u} {α : Type u} {motive : Array α → Sort u_1} (t : Array α)
+  (mk : (toList : List α) → motive { toList := toList }) : motive t
+Array.toArray_mkSlice_rci.{u_1} {α : Type u_1} {xs : Array α} {lo : Nat} :
+  Std.Slice.toArray (Std.Rci.Sliceable.mkSlice xs (lo...*)) = xs.extract lo
+BitVec.allOnes_shiftLeft_and_shiftLeft {w : Nat} {x : BitVec w} {n : Nat} : BitVec.allOnes w <<< n &&& x <<< n = x <<< n
+BitVec.fill.eq_1 (w : Nat) (b : Bool) : BitVec.fill w b = bif b then -1 else 0
+BitVec.getElem?_eq_none_iff {w n : Nat} {l : BitVec w} : l[n]? = none ↔ w ≤ n
+BitVec.getElem_ushiftRight_eq_decide_getElem {w : Nat} (x : BitVec w) (i n : Nat) (h : i < w) :
+  (x >>> n)[i] = decide (∃ h, x[n + i] = true)
+BitVec.getLsbD_shiftConcat {w : Nat} (x : BitVec w) (b : Bool) (i : Nat) :
+  (x.shiftConcat b).getLsbD i = (decide (i < w) && if i = 0 then b else x.getLsbD (i - 1))
+BitVec.hash.eq_def {n : Nat} (bv : BitVec n) :
+  bv.hash =
+    if n ≤ 64 then (↑bv.toFin).toUInt64 else mixHash (↑bv.toFin).toUInt64 (BitVec.setWidth (n - 64) (bv >>> 64)).hash
+BitVec.not_eq_neg_add {w : Nat} (x : BitVec w) : ~~~x = -x - 1#w
+BitVec.ofFin_lt {n : Nat} {x : Fin (2 ^ n)} {y : BitVec n} : { toFin := x } < y ↔ x < y.toFin
+BitVec.or_allOnes {w : Nat} {x : BitVec w} : x ||| BitVec.allOnes w = BitVec.allOnes w
+BitVec.sdivOverflow_eq {w : Nat} (x y : BitVec w) :
+  x.sdivOverflow y = (decide (0 < w) && decide (x = BitVec.intMin w) && decide (y = BitVec.allOnes w))
+BitVec.setWidth_or {w k : Nat} {x y : BitVec w} :
+  BitVec.setWidth k (x ||| y) = BitVec.setWidth k x ||| BitVec.setWidth k y
+BitVec.sle_eq_slt_or_eq {w : Nat} {x y : BitVec w} : x.sle y = (x.slt y || x == y)
+BitVec.sub_add_bmod_cancel {w : Nat} {x y : BitVec w} :
+  (↑(2 ^ w) - ↑y.toNat + ↑x.toNat).bmod (2 ^ w) = (↑x.toNat - ↑y.toNat).bmod (2 ^ w)
+Bool.and_eq_false_imp {x y : Bool} : (x && y) = false ↔ x = true → y = false
+Bool.apply_cond.{u_1, u_2} {α : Sort u_1} {β : Sort u_2} (f : α → β) {b : Bool} {a a' : α} :
+  f (bif b then a else a') = bif b then f a else f a'
+Bool.cond_self.{u_1} {α : Sort u_1} (c : Bool) (t : α) : (bif c then t else t) = t
+Bool.not_or_eq_left_iff_and {a b : Bool} : (!a || b) = a ↔ a = true ∧ b = true
+Bool.or_not_eq_right_iff_and {a b : Bool} : (a || !b) = b ↔ a = true ∧ b = true
+Dyadic.toRat_ofOdd_eq_mkRat {n k : Int} {hn : n % 2 = 1} :
+  (Dyadic.ofOdd n k hn).toRat = mkRat (n <<< (-k).toNat) (1 <<< k.toNat)
+Fin.instGetElem?FinVal.{u_1, u_2} {cont : Type u_1} {elem : Type u_2} {dom : cont → Nat → Prop} {n : Nat}
+  [GetElem? cont Nat elem dom] : GetElem? cont (Fin n) elem fun xs i => dom xs ↑i
+Fin.or_val_of_two_pow {w : Nat} (a b : Fin (2 ^ w)) : ↑(a ||| b) = ↑a ||| ↑b
+Fin.reverseInduction.go.eq_def.{u_1} {n : Nat} {motive : Fin (n + 1) → Sort u_1}
+  (cast : (i : Fin n) → motive i.succ → motive i.castSucc) (i : Fin (n + 1)) (j : Nat) (h : j < n + 1) (h2 : ↑i ≤ j)
+  (x : motive ⟨j, h⟩) :
+  Fin.reverseInduction.go cast i j h h2 x =
+    if hi : ↑i = j then _root_.cast ⋯ x
+    else
+      match j, h, h2, x, hi with
+      | 0, h, h2, x, hi => ⋯.elim
+      | j.succ, h, h2, x, hi => Fin.reverseInduction.go cast i j ⋯ ⋯ (cast ⟨j, ⋯⟩ x)
+ISize.or_assoc (a b c : ISize) : a ||| b ||| c = a ||| (b ||| c)
+ISize.toInt16_and (a b : ISize) : (a &&& b).toInt16 = a.toInt16 &&& b.toInt16
+ISize.xor_not {a b : ISize} : a ^^^ ~~~b = ~~~(a ^^^ b)
+Int.getD_toList_rco {m n fallback : Int} {i : Nat} :
+  (m...n).toList.getD i fallback = if i < (n - m).toNat then m + ↑i else fallback
+Int.not_eq_neg_sub_one (a : Int) : ~~~a = -a - 1
+Int16.and_not_self {a : Int16} : a &&& ~~~a = 0
+Lean.Grind.AddCommGroup.neg_neg.{u} {M : Type u} [Lean.Grind.AddCommGroup M] (a : M) : - -a = a
+Lean.Grind.CommRing.Poly.insert.go.match_1.congr_eq_3.{u_1} (motive : Ordering → Sort u_1) (x✝ : Ordering)
+  (h_1 : Unit → motive Ordering.eq) (h_2 : Unit → motive Ordering.gt) (h_3 : Unit → motive Ordering.lt)
+  (heq_1 : x✝ = Ordering.lt) :
+  (match x✝ with
+    | Ordering.eq => h_1 ()
+    | Ordering.gt => h_2 ()
+    | Ordering.lt => h_3 ()) ≍
+    h_3 ()
+Lean.Grind.Linarith.Poly.denote.match_1.congr_eq_1.{u_1} (motive : Lean.Grind.Linarith.Poly → Sort u_1)
+  (p✝ : Lean.Grind.Linarith.Poly) (h_1 : Unit → motive Lean.Grind.Linarith.Poly.nil)
+  (h_2 :
+    (k : Int) →
+      (v : Lean.Grind.Linarith.Var) → (p : Lean.Grind.Linarith.Poly) → motive (Lean.Grind.Linarith.Poly.add k v p))
+  (heq_1 : p✝ = Lean.Grind.Linarith.Poly.nil) :
+  (match p✝ with
+    | Lean.Grind.Linarith.Poly.nil => h_1 ()
+    | Lean.Grind.Linarith.Poly.add k v p => h_2 k v p) ≍
+    h_1 ()
+Lean.Grind.Linarith.instBEqPoly.beq.match_1.{u_1}
+  (motive : Lean.Grind.Linarith.Poly → Lean.Grind.Linarith.Poly → Sort u_1) (x✝ x✝¹ : Lean.Grind.Linarith.Poly)
+  (h_1 : Unit → motive Lean.Grind.Linarith.Poly.nil Lean.Grind.Linarith.Poly.nil)
+  (h_2 :
+    (a : Int) →
+      (a_1 : Lean.Grind.Linarith.Var) →
+        (a_2 : Lean.Grind.Linarith.Poly) →
+          (b : Int) →
+            (b_1 : Lean.Grind.Linarith.Var) →
+              (b_2 : Lean.Grind.Linarith.Poly) →
+                motive (Lean.Grind.Linarith.Poly.add a a_1 a_2) (Lean.Grind.Linarith.Poly.add b b_1 b_2))
+  (h_3 : (x x_1 : Lean.Grind.Linarith.Poly) → motive x x_1) : motive x✝ x✝¹
+Lean.Grind.NatModule.add_one_nsmul.{u} {M : Type u} [self : Lean.Grind.NatModule M] (n : Nat) (a : M) :
+  (n + 1) • a = n • a + a
+Lean.Grind.OrderedAdd.zsmul_nonneg.{u} {M : Type u} [LE M] [Std.IsPreorder M] [Lean.Grind.IntModule M]
+  [Lean.Grind.OrderedAdd M] {k : Int} {x : M} (h : 0 ≤ k) (hx : 0 ≤ x) : 0 ≤ k • x
+Lean.Omega.instBEqConstraint.beq.match_1.{u_1} (motive : Lean.Omega.Constraint → Lean.Omega.Constraint → Sort u_1)
+  (x✝ x✝¹ : Lean.Omega.Constraint)
+  (h_1 :
+    (a : Lean.Omega.LowerBound) →
+      (a_1 : Lean.Omega.UpperBound) →
+        (b : Lean.Omega.LowerBound) →
+          (b_1 : Lean.Omega.UpperBound) →
+            motive { lowerBound := a, upperBound := a_1 } { lowerBound := b, upperBound := b_1 })
+  (h_2 : (x x_1 : Lean.Omega.Constraint) → motive x x_1) : motive x✝ x✝¹
+List.IsInfix.subset.{u_1} {α✝ : Type u_1} {l₁ l₂ : List α✝} (hl : l₁ <:+: l₂) : l₁ ⊆ l₂
+List.IsPrefix.isInfix.{u_1} {α✝ : Type u_1} {l₁ l₂ : List α✝} : l₁ <+: l₂ → l₁ <:+: l₂
+List.cons_subset_cons.{u_1} {α : Type u_1} {l₁ l₂ : List α} (a : α) (s : l₁ ⊆ l₂) : a :: l₁ ⊆ a :: l₂
+List.filterM_toArray.{u_1} {m : Type → Type u_1} {α : Type} [Monad m] [LawfulMonad m] {l : List α} {p : α → m Bool} :
+  Array.filterM p l.toArray = List.toArray <$> List.filterM p l
+List.mapFinIdxM_toArray.{u_1, u_2, u_3} {m : Type u_1 → Type u_2} {α : Type u_3} {β : Type u_1} [Monad m]
+  [LawfulMonad m] {l : List α} {f : (i : Nat) → α → i < l.length → m β} :
+  l.toArray.mapFinIdxM f = List.toArray <$> l.mapFinIdxM f
+List.not_perm_cons_nil.{u_1} {α : Type u_1} {l : List α} {a : α} : ¬(a :: l).Perm []
+List.prefix_append_of_prefix.{u_1} {α✝ : Type u_1} {l₁ l₂ l₃ : List α✝} (h : l₁ <+: l₂) : l₁ <+: l₂ ++ l₃
+List.prefix_take_iff.{u_1} {α : Type u_1} {xs ys : List α} {i : Nat} : xs <+: List.take i ys ↔ xs <+: ys ∧ xs.length ≤ i
+List.scanrM_reverse.{u_1, u_2, u_3} {m : Type u_1 → Type u_2} {α : Type u_3} {β : Type u_1} {init : β} {as : List α}
+  [Monad m] [LawfulMonad m] {f : α → β → m β} :
+  List.scanrM f init as.reverse = List.reverse <$> List.scanlM (flip f) init as
+List.subset_cons_self.{u_1} {α : Type u_1} (a : α) (l : List α) : l ⊆ a :: l
+Rat.inv_zero : 0⁻¹ = 0
+Std.Packages.LinearPreorderOfOrdArgs.beq.{u} {α : Type u} (self : Std.Packages.LinearPreorderOfOrdArgs α) :
+  let this := self.ord;
+  BEq α
+SubarrayIterator.step.eq_1.{u, u_1} {α : Type u} {m : Type u → Type u_1} (xs : Subarray α) :
+  SubarrayIterator.step { internalState := { xs := xs } } =
+    if h : xs.start < xs.stop then
+      have this := ⋯;
+      have this := ⋯;
+      Std.IterStep.yield
+        {
+          internalState :=
+            {
+              xs :=
+                {
+                  internalRepresentation :=
+                    { array := xs.array, start := xs.start + 1, stop := xs.stop, start_le_stop := ⋯,
+                      stop_le_array_size := ⋯ } } } }
+        xs.array[xs.start]
+    else Std.IterStep.done
+UInt16.toBitVec_shiftLeft (a b : UInt16) : (a <<< b).toBitVec = a.toBitVec <<< (b.toBitVec % 16)
+UInt64.ofBitVec_shiftLeft_mod (a : BitVec 64) (b : Nat) :
+  { toBitVec := a <<< (b % 64) } = { toBitVec := a } <<< UInt64.ofNat b
+UInt8.neg_neg {a : UInt8} : - -a = a
+Vector.smul_add.{u_1, u_2} {β : Type u_1} {α : Type u_2} {n : Nat} [Add β] [SMul α β]
+  (smul_add : ∀ (c : α) (x y : β), c • (x + y) = c • x + c • y) (c : α) (xs ys : Vector β n) :
+  c • (xs + ys) = c • xs + c • ys
