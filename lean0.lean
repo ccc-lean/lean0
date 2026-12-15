@@ -8304,6 +8304,9 @@ def olPushU64 (b : ByteArray) (x : UInt64) : ByteArray :=
 
 def olPushNat (b : ByteArray) (n : Nat) : ByteArray := olPushU64 b n.toUInt64
 
+def olPushU32 (b : ByteArray) (x : UInt32) : ByteArray :=
+  (List.range 4).foldl (fun acc j => acc.push ((x >>> (8 * j).toUInt32).toUInt8)) b
+
 partial def olPad (b : ByteArray) : ByteArray :=
   if b.size % 8 == 0 then b else olPad (b.push 0)
 
@@ -14951,6 +14954,101 @@ partial def qCmds (s : QS) (cs : List String) : String :=
   | [] => ""
   | c :: r => (let o := qCmd s c; o.ostr ++ qCmds o.ost r)
 
+-- ---- v3.10：elaborate 出來的常數寫成 .olean（ConstantInfo：defnInfo／thmInfo），交給 leanchecker ----
+partial def kOfL (l : QL) : KL :=
+  match l with
+  | QL.succ a => kLSucc (kOfL a)
+  | QL.max a b => kLMax (kOfL a) (kOfL b)
+  | QL.imax a b =>
+    (let x := kOfL a; let y := kOfL b;
+     let d := kH32 (olMix 2267 (olMix (kH32 x.ld) (kH32 y.ld))) ||| kLFlags (x.ld ||| y.ld) ||| ((kMax (kLDep x.ld) (kLDep y.ld) + 1) <<< 40);
+     KL.mk (OV.ctor 3 (olList [x.lv, y.lv]) (kSc d)) d)
+  | QL.param n =>
+    (let nm := olName n;
+     let d := kH32 (olMix 2239 nm.nh) ||| ((1 : UInt64) <<< 33);
+     KL.mk (OV.ctor 4 (olList [nm.nv]) (kSc d)) d)
+  | _ => KL.mk kLvlZero 2221
+
+-- 綁定子名稱去掉 lean0 內部的標記（⁂ mdata、⁑ have、✝ 無法存取）
+def kBName (n : String) : String := ((n.replace "⁂" "").replace "⁑" "").replace "✝" ""
+
+def kLet (x : String) (t v b : KE) (nonDep : Bool) : KE :=
+  (let dep := kMax (kMax (kDep t.kd) (kDep v.kd)) (kDep b.kd) + 1;
+   let rb := kRng b.kd;
+   let d := kPack (olMix dep (olMix (kH32 t.kd) (olMix (kH32 v.kd) (kH32 b.kd)))) (kMax (kMax (kRng t.kd) (kRng v.kd)) (if rb == 0 then 0 else rb - 1)) dep (kFlg (t.kd ||| v.kd ||| b.kd));
+   KE.mk (OV.ctor 8 (olList [(olName x).nv, t.kv, v.kv, b.kv]) ((kSc d).push (if nonDep then 1 else 0))) d)
+
+partial def kOfE (e : QE) : KE :=
+  match e with
+  | QE.bv i => kBVar i
+  | QE.sort l => kSortK (kOfL l)
+  | QE.cn n ls => kConstLs n ((qlsL ls).map kOfL)
+  | QE.app f a => kApp (kOfE f) (kOfE a)
+  | QE.lam n bi t b => kBindI 6 (kBName n) (kOfE t) (kOfE b) bi
+  | QE.pi n bi t b => kBindI 7 (kBName n) (kOfE t) (kOfE b) bi
+  | QE.lete n t v b => kLet (kBName n) (kOfE t) (kOfE v) (kOfE b) (endsWithS n "⁑")
+  | QE.lit n => kNatLit n
+  | QE.lstr x => kStrLit x
+  | QE.proj sn i x => kProj sn i (kOfE x)
+  | _ => kBVar 0
+
+-- 定義的高度（ReducibilityHints.regular）：值裡用到的 regular 定義的最大高度 + 1
+partial def qConsts (e : QE) (acc : List String) : List String :=
+  match e with
+  | QE.cn n _ => if acc.any (fun x => strEq x n) then acc else n :: acc
+  | QE.app f a => qConsts a (qConsts f acc)
+  | QE.lam _ _ t b => qConsts b (qConsts t acc)
+  | QE.pi _ _ t b => qConsts b (qConsts t acc)
+  | QE.lete _ t v b => qConsts b (qConsts v (qConsts t acc))
+  | QE.proj _ _ x => qConsts x acc
+  | _ => acc
+
+def qInitHeight (c : QC) : Nat :=
+  if !c.qok || qCKind c != 1 then 0
+  else
+    (let h := ofFld c.qfs (ofFld c.qfs c.qa 0) 2;
+     if h % 2 == 1 then 0
+     else if ofTag c.qfs h != 2 then 0
+     else ofScB c.qfs h 0 + 256 * ofScB c.qfs h 1 + 65536 * ofScB c.qfs h 2 + 16777216 * ofScB c.qfs h 3)
+
+partial def qLookH (hs : List (String × Nat)) (n : String) : Option Nat :=
+  match hs with
+  | [] => none
+  | (k, v) :: r => if strEq k n then some v else qLookH r n
+
+def qHeightOf (env : QEnv) (hs : List (String × Nat)) (e : QE) : Nat :=
+  (qConsts e []).foldl (fun m n => (let h := (match qLookH hs n with
+      | some x => x
+      | none => (match qFindLoc env.locs n with
+        | _ :: _ => 0
+        | [] => qInitHeight (qFind env n)));
+    if h > m then h else m)) 0 + 1
+
+def kCInfo (env : QEnv) (hs : List (String × Nat)) (d : QLD) : OV :=
+  (let cv := kCVal d.ldn d.ldps (kOfE d.ldt);
+   let all := kNames [d.ldn];
+   if d.ldk == 2 then OV.ctor 2 (olList [OV.ctor 0 (olList [cv, (kOfE d.ldv).kv, all]) ByteArray.empty]) ByteArray.empty
+   else
+     (let hint := if qIsRed env d.ldn then OV.sc 1
+        else OV.ctor 2 OVL.nil (olPushU32 ByteArray.empty (qHeightOf env hs d.ldv).toUInt32);
+      OV.ctor 1 (olList [OV.ctor 0 (olList [cv, (kOfE d.ldv).kv, hint, all]) (olBytes [1])]) ByteArray.empty))
+
+partial def kCInfos (env : QEnv) (hs : List (String × Nat)) (ds : List QLD) : List OV :=
+  match ds with
+  | [] => []
+  | d :: r => kCInfo env hs d :: kCInfos env ((d.ldn, (if d.ldk == 1 && !(qIsRed env d.ldn) then qHeightOf env hs d.ldv else 0)) :: hs) r
+
+-- 跑完整個檔案的命令，回傳最後的狀態
+partial def qCmdsS (s : QS) (cs : List String) : QS :=
+  match cs with
+  | [] => s
+  | c :: r => qCmdsS (qCmd s c).ost r
+
+def qElabOlean (lib : String) (modName : String) (src : String) : ByteArray :=
+  (let s := qCmdsS (qFreshS (qEnvLoad lib)) (qCmdSplit (src.splitOn "\n") "" false []);
+   let ds := s.env.locs.reverse;
+   olFile modName (olModuleDataK (ds.map (fun d => (olName d.ldn).nv)) (kCInfos s.env [] ds) [] []))
+
 -- LEAN0_OPTS=--insts=LIB：列出檔案裡每一行（類別名稱）的 instance，依嘗試的順序
 def qInstsInfo (lib : String) (src : String) : String :=
   (let env := qEnvLoad lib;
@@ -14975,7 +15073,8 @@ def compile (src deps opts : String) : String :=
   else if startsWith opts "--olean-info=" then ofInfo (strSub opts 13 (strLen opts))
   else if startsWith opts "--init-sigs=" then ofInitSigs (strSub opts 12 (strLen opts))
   else if startsWith opts "--init-repl=" then icReport (strSub opts 12 (strLen opts)) src
-  else if startsWith opts "--check=" then qCheckSrc (strSub opts 8 (strLen opts)) src
+  else if startsWith opts "--check=" && !(strEq (optVal opts "--elab-olean=") "") then String.fromUTF8! (qElabOlean (optVal opts "--check=") (optVal opts "--elab-olean=") src)
+  else if startsWith opts "--check=" then qCheckSrc (optVal opts "--check=") src
   else if startsWith opts "--insts=" then qInstsInfo (strSub opts 8 (strLen opts)) src
   else if startsWith opts "--init-diff=" then icDiff (strSub opts 12 (strLen opts)) src
   else if strEq opts "--init-cands" then String.join ((icCands (parseSrc (lexFrom (preludeSrc ++ src) 0))).map (fun c => c.icn ++ "\n"))
@@ -14986,6 +15085,7 @@ def compile (src deps opts : String) : String :=
 
 -- v3.2：給 IR 版驅動（ruolean 上的 lean0）用：olean 模式直接回傳位元組，不經過 String（Lean 字串必須是合法 UTF-8）
 def compileBin (src deps opts : String) : ByteArray :=
+  if startsWith opts "--check=" && !(strEq (optVal opts "--elab-olean=") "") then qElabOlean (optVal opts "--check=") (optVal opts "--elab-olean=") src else
   if startsWith opts "--olean=" then oleanOf (strSub opts 8 (strLen opts)) src
   else if startsWith opts "--olean-ir=" then compileIR (optVal opts "--init=") (optVal opts "--olean-ir=") (parseSrc (lexFrom (preludeSrc ++ src) 0))
   else (compile src deps opts).toUTF8
