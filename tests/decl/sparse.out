@@ -1,0 +1,2 @@
+p : Option Nat → Option Nat → Nat
+r : C → C → Bool

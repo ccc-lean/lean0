@@ -14464,6 +14464,125 @@ def qMcFilt (s : QS) (c : String) (np : Nat) (vid : Nat) (cap : QE) (fes : List 
      else if strEq (qPatCtorOf s p) c then QMa.mk a.mai ((qeArgs p).drop np ++ qMaTl a) sb :: acc
      else acc)) []
 
+-- v3.12：sparse casesOn（Lean 的 mkSparseCasesOn）：只有部分建構子有分支，其餘走 catch-all（帶 Nat.hasNotBit 假設）
+partial def qPow2 (i : Nat) : Nat := if i == 0 then 1 else 2 * qPow2 (i - 1)
+
+partial def qIdxOfS (xs : List String) (x : String) (i : Nat) : Nat :=
+  match xs with
+  | [] => i
+  | y :: r => if strEq y x then i else qIdxOfS r x (i + 1)
+
+def qSpHyp (ind : String) (us : QLs) (ps : List QE) (mask : Nat) (e : QE) : QE :=
+  qeMkApp (QE.cn "Nat.hasNotBit" QLs.nil) [QE.lit mask, qeMkApp (QE.cn (ind ++ ".ctorIdx") us) (ps ++ [e])]
+
+def qSpProof (mask : Nat) (i : Nat) : QE :=
+  (let one := qeMkApp (QE.cn "OfNat.ofNat" (QLs.cons QL.zero QLs.nil)) [QE.app (QE.cn "‹md›borrowed" QLs.nil) (QE.cn "Nat" QLs.nil), QE.lit 1, QE.app (QE.cn "instOfNatNat" QLs.nil) (QE.lit 1)];
+   let lhs := qeMkApp (QE.cn "Nat.land" QLs.nil) [one, qeMkApp (QE.cn "Nat.shiftRight" QLs.nil) [QE.lit mask, QE.lit i]];
+   qeMkApp (QE.cn "Nat.ne_of_beq_eq_false" QLs.nil) [lhs, qMkNatLit 1, qeMkApp (QE.cn "Eq.refl" (QLs.cons (QL.succ QL.zero) QLs.nil)) [QE.cn "Bool" QLs.nil, QE.cn "Bool.false" QLs.nil]])
+
+def qSpMask (allc : List String) (cs : List String) : Nat := cs.foldl (fun m c => m + qPow2 (qIdxOfS allc c 0)) 0
+
+partial def qSpFreeName (env : QEnv) (base : String) (i : Nat) : String :=
+  if (qFind env (base ++ toString i)).qok then qSpFreeName env base (i + 1) else base ++ toString i
+
+partial def qSpOld (ds : List QLD) (ty : QE) : String :=
+  match ds with
+  | [] => ""
+  | d :: r => if (d.ldn.splitOn "._sparseCasesOn_").length > 1 && qeEqS d.ldt ty then d.ldn else qSpOld r ty
+
+structure QSpc where
+  spcn : String
+  spcs : QS
+  deriving Inhabited
+
+-- 遞迴欄位的歸納假設（型別是 motive' 套用後 beta 化簡）
+partial def qSpIhs (s : QS) (ind : String) (fs : List QD) (cT : QE → QE) (mot : QE → QE) (acc : List QD) : QFl :=
+  match fs with
+  | [] => QFl.mk acc.reverse s
+  | f :: r =>
+    (match qeHead (qWhnf s f.dty) with
+     | QE.cn n _ => if strEq n ind then qSpIhs (qFresh s) ind r cT mot (QD.mk s.nx (qBaseName f.dn ++ "_ih") 0 (QE.pi "else" 0 (cT (QE.fv f.did)) (mot (QE.fv f.did))) :: acc)
+       else qSpIhs s ind r cT mot acc
+     | _ => qSpIhs s ind r cT mot acc)
+
+partial def qSpAlts (s : QS) (ind : String) (us : QLs) (pes : List QE) (allc : List String) (cs : List String) (mds : List QD) (mask : Nat) (cT : QE → QE) (mot : QE → QE) (rest : List String) (acc : List QE) : QNrs :=
+  match rest with
+  | [] => QNrs.mk acc.reverse s
+  | c :: r =>
+    (let cc := qFind s.env c;
+     let cty := qPiInstN (qeInstL (qCType cc) (qCLps cc) (qlsL us)) pes;
+     let fl := qMkFields s cty [];
+     let fes := fl.fds.map (fun d => QE.fv d.did);
+     let ih := qSpIhs fl.fdst ind fl.fds cT mot [];
+     let capp := qeMkApp (QE.cn c us) (pes ++ fes);
+     let s2 := ih.fdst;
+     let eD := QD.mk s2.nx "else" 0 (cT capp);
+     let k := qIdxOfS cs c 0;
+     let body := (match mds.drop k with
+       | m :: _ => if k < cs.length then qeMkApp (QE.fv m.did) fes else QE.app (QE.fv eD.did) (qSpProof mask (qIdxOfS allc c 0))
+       | [] => QE.app (QE.fv eD.did) (qSpProof mask (qIdxOfS allc c 0)));
+     qSpAlts (qFresh s2) ind us pes allc cs mds mask cT mot r (qLamFv (fl.fds ++ ih.fds ++ [eD]) body :: acc))
+
+partial def qSpMinors (s : QS) (us : QLs) (pes : List QE) (cs : List String) (mot : QE → QE) (acc : List QD) : QFl :=
+  match cs with
+  | [] => QFl.mk acc.reverse s
+  | c :: r =>
+    (let cc := qFind s.env c;
+     let cty := qPiInstN (qeInstL (qCType cc) (qCLps cc) (qlsL us)) pes;
+     let fl := qMkFields s cty [];
+     let capp := qeMkApp (QE.cn c us) (pes ++ fl.fds.map (fun d => QE.fv d.did));
+     let nm := (match (c.splitOn ".").reverse with
+       | x :: _ => x
+       | [] => c);
+     let s2 := fl.fdst;
+     qSpMinors (qFresh s2) us pes r mot (QD.mk s2.nx nm 0 (qPiFv fl.fds (mot capp)) :: acc))
+
+def qMkSparse (s : QS) (ind : String) (ic : QC) (cs : List String) : QSpc :=
+  (let co := qFind s.env (ind ++ ".casesOn");
+   let lps := qCLps co;
+   let ul := (match lps with
+     | u :: _ => QL.param u
+     | [] => QL.zero);
+   let us := qlsOf ((lps.drop 1).map (fun n => QL.param n));
+   let np := qIndNParams ic;
+   let allc := qIndCtors ic;
+   let mask := qSpMask allc cs;
+   let pf := qMkFields s (qeInstL (qCType ic) (qCLps ic) (qlsL us)) [];
+   if pf.fds.length != np then QSpc.mk "" s
+   else
+     (let pds := pf.fds.map (fun d => QD.mk d.did (qBaseName d.dn) 1 d.dty);
+      let pes := pds.map (fun d => QE.fv d.did);
+      let tyT := qeMkApp (QE.cn ind us) pes;
+      let s1 := pf.fdst;
+      let mid := s1.nx;
+      let mD := QD.mk mid "motive" 1 (QE.pi "t" 0 tyT (QE.sort ul));
+      let tD := QD.mk (mid + 1) "t" 0 tyT;
+      let xD := QD.mk (mid + 2) "t" 0 tyT;
+      let mot := (fun (x : QE) => QE.app (QE.fv mid) x);
+      let cT := (fun (x : QE) => QE.pi "h" 0 (qSpHyp ind us pes mask x) (mot x));
+      let motP := qLamFv [xD] (QE.pi "else" 0 (cT (QE.fv xD.did)) (mot (QE.fv xD.did)));
+      let s2 := { s1 with nx := mid + 3 };
+      let mfs := qSpMinors s2 us pes cs mot [];
+      let mds := mfs.fds;
+      let al := qSpAlts mfs.fdst ind us pes allc cs mds mask cT mot allc [];
+      let s3 := al.fss;
+      let eD := QD.mk s3.nx "else" 0 (cT (QE.fv tD.did));
+      let ty := qPiFv (pds ++ [mD, tD] ++ mds ++ [eD]) (mot (QE.fv tD.did));
+      let val := qLamFv (pds ++ [mD, tD] ++ mds) (qeMkApp (QE.cn (ind ++ ".rec") (QLs.cons ul us)) (pes ++ [motP] ++ al.fs ++ [QE.fv tD.did]));
+      let env := s.env;
+      let old := qSpOld env.locs ty;
+      if !(strEq old "") then QSpc.mk old s
+      else
+        (let nm := qSpFreeName env ((if strEq s.dnm "" then "_example" else s.dnm) ++ "._sparseCasesOn_") 1;
+         let h := (olName nm).nh.toNat;
+         QSpc.mk nm { s with env := { env with locs := QLD.mk nm 1 lps ty val :: env.locs, reds := env.reds.set! (h % 4096) (h :: qRedGet env.reds (h % 4096)) } })))
+
+partial def qMcCtorsOf (s : QS) (alts : List QMa) (acc : List String) : List String :=
+  match alts with
+  | [] => acc.reverse
+  | a :: r => (let c := qPatCtorOf s (qMaHd a);
+    if strEq c "" || acc.any (fun x => strEq x c) then qMcCtorsOf s r acc else qMcCtorsOf s r (c :: acc))
+
 -- 決策樹（Lean 的 Match.process：變數、自然數值展開、值、建構子）
 partial def qMcFirstRef (ps : List QE) (i : Nat) : Nat :=
   match ps with
@@ -14524,8 +14643,21 @@ partial def qMcCtor (s : QS) (v : QD) (vr : List QD) (cur : List QE) (mot : QE) 
          let ps := (qeArgs t).take np;
          let x := s.nx;
          let mfn := QE.lam "x" 0 v.dty (qeAbst (qMotApp mot cur v.did (QE.fv x)) x 0);
-         let r := qMcMinors (qFresh s) v vr cur mot ulv alts hs avs ils ps np (qIndCtors ic) [];
-         QNr.mk (qeMkApp (QE.cn (ind ++ ".casesOn") (QLs.cons ulv ils)) (ps ++ [mfn, QE.fv v.did] ++ r.fs)) r.fss))
+         let allc := qIndCtors ic;
+         let cs := qMcCtorsOf s alts [];
+         let sparse := alts.any (fun a => qIsFvE (qMaHd a)) && !cs.isEmpty && cs.length < allc.length &&
+           (qFind s.env (ind ++ ".ctorIdx")).qok && (qFind s.env "Nat.hasNotBit").qok;
+         let sp := if sparse then qMkSparse (qFresh s) ind ic cs else QSpc.mk "" s;
+         if strEq sp.spcn "" then
+           (let r := qMcMinors (qFresh s) v vr cur mot ulv alts hs avs ils ps np allc [];
+            QNr.mk (qeMkApp (QE.cn (ind ++ ".casesOn") (QLs.cons ulv ils)) (ps ++ [mfn, QE.fv v.did] ++ r.fs)) r.fss)
+         else
+           (let r := qMcMinors sp.spcs v vr cur mot ulv alts hs avs ils ps np cs [];
+            let s2 := r.fss;
+            let hD := QD.mk s2.nx "h" 0 (qSpHyp ind ils ps (qSpMask allc cs) (QE.fv v.did));
+            let calts := (alts.filter (fun a => qIsFvE (qMaHd a))).map (fun a => QMa.mk a.mai (qMaTl a) ((qFvId (qMaHd a), QE.fv v.did) :: a.masb));
+            let sub := qMcComp (qFresh s2) vr cur mot ulv calts hs avs;
+            QNr.mk (qeMkApp (QE.cn sp.spcn (QLs.cons ulv ils)) (ps ++ [mfn, QE.fv v.did] ++ r.fs ++ [qLamFv [hD] sub.ne])) sub.ns)))
    | _ => QNr.mk (QE.sort QL.zero) (qErr s "match 的判別式不是歸納型別"))
 
 partial def qMcMinors (s : QS) (v : QD) (vr : List QD) (cur : List QE) (mot : QE) (ulv : QL) (alts : List QMa) (hs : List QE) (avs : List (List Nat)) (ils : QLs) (ps : List QE) (np : Nat) (cs : List String) (acc : List QE) : QNrs :=
@@ -14943,7 +15075,7 @@ def qDoAction (x : QX) (kn : QDK) (lc : QDK) (mm : QX) (gm : QX) : QX :=
    | none => dflt)
 
 -- if／match 元素：接續不可複製（rst）而且一般出口 > 1 時建立 join point __do_jp
-def qDoBranch (s : QS) (kn : QDK) (lc : QDK) (ms : List String) (mm : QX) (gm : QX) (mty : QX) (nex : Nat) (rs : List String) (mk : QDK → QX) : QX :=
+def qDoBranch (s : QS) (kn : QDK) (lc : QDK) (_ms : List String) (mm : QX) (gm : QX) (mty : QX) (nex : Nat) (rs : List String) (mk : QDK → QX) : QX :=
   (let jp := qDoIsNondup kn && nex > 1;
    if jp then
      (let rn := qDoKName kn;
@@ -18138,7 +18270,8 @@ partial def kOfE (md : String) (e : QE) : KE :=
   | QE.sort l => kSortK (kOfL l)
   | QE.cn n ls => kConstLs n ((qlsL ls).map kOfL)
   | QE.app f a => (match f with
-    | QE.cn n _ => if strEq n "‹md›sunfoldMatch" then kMData "sunfoldMatch" (kOfE md a)
+    | QE.cn n _ => if strEq n "‹md›borrowed" then kMData "borrowed" (kOfE md a)
+      else if strEq n "‹md›sunfoldMatch" then kMData "sunfoldMatch" (kOfE md a)
       else if strEq n "‹md›sunfoldMatchAlt" then kMData "sunfoldMatchAlt" (kOfE md a)
       else kApp (kOfE md f) (kOfE md a)
     | _ => kApp (kOfE md f) (kOfE md a))
@@ -18432,7 +18565,7 @@ def qxExtEntries (md : String) (env : QEnv) (kns : List String) (ds : List QLD) 
    [olEntry "reducibilityCore" (kSortedPairs reds),
     olEntry "Lean.protectedExt" (kSortedNames (qxCatS (xs.map qxProt))),
     olEntry "Lean.auxRecExt" (kSortedNames (qxCatS (xs.map qxAuxRec))),
-    olEntry "_private.Lean.AuxRecursor.0.Lean.sparseCasesOnExt" (kSortedNames (qxCatS (multi.map (fun x => x.xii.qcs.map (fun c => c ++ ".elim"))))),
+    olEntry "_private.Lean.AuxRecursor.0.Lean.sparseCasesOnExt" (kSortedNames (qxCatS (multi.map (fun x => x.xii.qcs.map (fun c => c ++ ".elim"))) ++ (dns.filter (fun n => (n.splitOn "._sparseCasesOn_").length > 1)))),
     olEntry "Lean.Compiler.implementedByAttr" (kSortedPairs (multi.map (fun x => (x.xii.qin ++ ".ctorIdx", (olName (x.xii.qin ++ ".ctorIdx._impl")).nv)))),
     olEntry "Lean.noConfusionExt" (kSortedPairs (kConcatP (xs.map (fun x => qxNoConf ds x)))),
     olEntry "_private.Lean.Namespace.0.Lean.namespacesExt" (kSortedNames (qxDedup (qxNamespaces (allN.filter (fun n => !(qxThmAux env mats n))) ++ env.nsr) [])),
