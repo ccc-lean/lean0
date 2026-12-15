@@ -59,3 +59,9 @@ unsafe def main (args : List String) : IO Unit := do
       else if s == "Lean.Meta.Match.Extension.extension" then
         let a : Match.Extension.Entry := unsafeCast e
         IO.println s!"match {a.name} {a.info.numParams} {a.info.numDiscrs} {a.info.altInfos.map (fun x => (x.numFields, x.numOverlaps, x.hasUnitThunk))} {a.info.uElimPos?} {a.info.discrInfos.map (fun d => d.hName?)}"
+      else if s == "recExt" then
+        let a : Name := unsafeCast e
+        IO.println s!"recExt {a}"
+      else if s == "Lean.Elab.Structural.eqnInfoExt" then
+        let (a, b) : Name × Elab.Structural.EqnInfo := unsafeCast e
+        IO.println s!"eqn {a} {b.declName} {b.levelParams} {b.declNames} recArgPos {b.recArgPos} fixed {b.fixedParamPerms.numFixed} {b.fixedParamPerms.perms} {b.fixedParamPerms.revDeps} type {hash b.type} value {hash b.value}"
