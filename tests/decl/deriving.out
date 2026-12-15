@@ -1,0 +1,8 @@
+instBEqColor : BEq Color
+instReprTree : Repr Tree
+@instHashableLst : {α : Type} → [Hashable α] → Hashable (Lst α)
+@instBEqBox : {α : Type} → [BEq α] → BEq (Box α)
+N.instReprT : Repr N.T
+A.instReprB : Repr A.B
+instInhabitedCfg : Inhabited Cfg
+instBEqSh : BEq Sh
