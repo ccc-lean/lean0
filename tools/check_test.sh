@@ -29,6 +29,6 @@ fi
 LEAN0_OPTS="--check=$LIB" "$L0" tests/check/init_sample.lean > "$T/init.out" 2>&1
 read ok total < <(python3 tools/check_cmp.py tests/check/init_sample.out "$T/init.out" "${CHECK_DIFF:-/dev/null}")
 min=$(cat tests/check/init_sample.min)
-echo "  check：Init 抽樣 $ok / $total 條與真 Lean 相同（門檻 $min）"
+echo "  check：Init 抽樣 $ok / $total 條與真 Lean 相同（門檻 ${min}）"
 if [ "$ok" -lt "$min" ]; then fail=1; echo "  check：Init 抽樣相同的條數低於門檻"; fi
 exit $fail
