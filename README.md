@@ -99,6 +99,16 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.9 变更（Elab II：型别类别）
+
+- `#check` 现在做型别类别合成：从 `Init` 读 instance、预设 instance 与 `@[reducible]`，依优先序回溯搜寻（outParam、区域 instance、
+  卡住的问题之后再试），最后套用预设 instance。数字字面值是 `OfNat ?α n`（预设 `Nat`），小数与 `1e3` 是 `OfScientific`（预设 `Float`）。
+- 运算子照 Lean 的 `binop%`／`binrel%`／`unop%`：`n + i`（`n : Nat`、`i : Int`）印成 `↑n + i`；coercion 用 `CoeT` 合成后展开，
+  型别还不知道时延后（`xs.filter (fun x => x > 2)` 印成 `List.filter (fun x => decide (x > 2)) xs`）。
+- 新语法：`if`／`if h :`、`let`／`have`／`show … from`、`⟨…⟩`、`#[…]`、`xs[i]`／`xs[i]!`／`xs[i]?`、`s!"…"`、`∃ x : T,`、`1e3`、
+  `<$>`、`>>=`、`<<<`、`&&&`… 与字元字面值；引数用完时填入 optParam 的预设值。
+- 测试：新增 `tests/check/elab.lean`（186 条，与真 Lean 逐字相同）。
+
 ## v3.8 变更（印出）
 
 - `#check` 的印出改用 Lean 的 `Format` 排版（group／nest／fill，宽度 120），并读 `Init` 的 coercion、结构与 `match` 资讯：

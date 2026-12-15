@@ -40,19 +40,20 @@
 | v3.6 ✅ | 讀真 `Init` | lean0 讀真 Lean 的 `.olean`（compacted region 讀取器、import 閉包、kernel 型別、IR 簽名）；型別與 `Init` 相同的 prelude 函式（`List.map`、`String.append`、`Array.push`…共 79 個）改呼叫真 `Init` 的 IR；匯出函式帶 universe 參數（`u_1`…，`Sort`／`Type` 判斷與真 Lean 相同） | `--init=LIB` 下 92 個黃金測試在 ruolean 上輸出不變；這樣編的 lean0 在 ruolean 上讀真 `Init` 自我編譯，C 與 IR `.olean` 都與原生逐位元相同；匯出函式的型別（含 universe）與真 Lean 逐項相同 |
 | v3.7 ✅ | Elab I | 依值型別 `Expr`（直接用真 `Init` 的常數）、universe 與 level metavariable、一階 unification（δ／β／ζ／η、結構相等）、隱式參數插入、`--check=LIB`：`#check` 的 elaborate 與照 Lean 預設選項的 delaborator（記法、欄位記號、list／tuple 字面值、綁定子分組、簽名模式、120 字換行） | 114 條手寫 `#check` 與真 Lean 逐字相同；`Init` 抽樣 1810 個常數中 889 條（49%）逐字相同，列為不可退步的門檻 |
 | v3.8 ✅ | 印出 | 真正的排版器（Lean 的 `Format`：group／nest／fill、寬度 120）、更多記法與 unexpander（`∃`、`{ x // p }`、`xs[i]`、`#[…]`、`if then else`、`↑` coercion、位元運算、結構實例 `{ x := … }`、`⟨…⟩`）、`pp.proofs` 的 `⋯`、optParam 預設值省略、未用綁定子的命名 | `Init` 抽樣 1810 條中 1738 條（96%）與真 Lean 逐字相同；另有 96 條記法 `#check` 逐字相同 |
-| v3.9 | Elab II | 型別類合成（tabled resolution）、隱式參數、coercion、`do` 記法完整版 | `Init` 中非 tactic 檔案可由 lean0 elaborate 並產出 olean，真 Lean kernel 接受 |
-| v3.10 | 巨集與語法擴充 | `syntax`／`macro_rules`／`notation`、可擴充 parser（Pratt＋token table） | `Init/Prelude.lean`、`Init/Core.lean` 剖析與展開結果與真 Lean 一致 |
-| v3.11 | Tactic I | `intro`/`exact`/`apply`/`rfl`/`rw`/`cases`/`induction`，證明由 kernel 驗證 | `Init` 中簡單引理（`Nat.add_comm` 量級）可證 |
-| v3.12 | Tactic II | `simp`（含 simp set、`@[simp]` 屬性）、`omega`、`decide` | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用） |
-| v3.13 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
+| v3.9 ✅ | Elab II | 型別類別合成（從 `Init` 讀 instance、預設 instance、reducible；深度優先回溯、outParam、外層 metavariable 唯讀、卡住重試）、`binop%`／`binrel%`／`unop%`、數字字面值（`OfNat`／`OfScientific`）、coercion（`CoeT` 合成＋`expandCoe`，型別未知時延後）、區域 instance、optParam、`if`／`let`／`have`／`show`／`⟨…⟩`／`#[…]`／`xs[i]`／`s!`／`∃` | 新增 186 條 `#check`（型別類別、運算子、coercion…）與真 Lean 逐字相同；前兩版的 210 條與 `Init` 抽樣 1738 條不退步 |
+| v3.10 | Elab III | 宣告的 elaborate：`def`／`theorem`／`instance`／`structure`／`inductive`，`match` 編譯成 matcher、結構遞迴、`do` 記法；結果寫成 kernel 常數 | 一組使用者檔案由 lean0 elaborate 並產出 olean，真 Lean kernel（`leanchecker`）接受 |
+| v3.11 | 巨集與語法擴充 | `syntax`／`macro_rules`／`notation`、可擴充 parser（Pratt＋token table） | `Init/Prelude.lean`、`Init/Core.lean` 剖析與展開結果與真 Lean 一致 |
+| v3.12 | Tactic I | `intro`/`exact`/`apply`/`rfl`/`rw`/`cases`/`induction`，證明由 kernel 驗證 | `Init` 中簡單引理（`Nat.add_comm` 量級）可證 |
+| v3.13 | Tactic II | `simp`（含 simp set、`@[simp]` 屬性）、`omega`、`decide` | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用） |
+| v3.14 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
 | v4.x | Mathlib | 補齊 Mathlib 用到的 tactic 與 elaborator 功能；平行建置 | Mathlib 全部建置；時間與真 Lean 比較 |
 
 ## 3. 速度目標
 
 - v3.1 起每版記錄三個數字：lean0 自舉時間、`ruolean run` 執行 lean0 產物的
   時間、與真 Lean 編譯同一份程式的時間。
-- v3.9 起 elaboration 速度與真 Lean 比較（同一檔案、同一台機器）；目標是
-  v3.13 時在 `Init` 建置上不慢於真 Lean 的 1.5 倍，v4.x 追平或更快。
+- v3.10 起 elaboration 速度與真 Lean 比較（同一檔案、同一台機器）；目標是
+  v3.14 時在 `Init` 建置上不慢於真 Lean 的 1.5 倍，v4.x 追平或更快。
 - 加速手段：平行 elaborate（每個宣告獨立）、olean 以 mmap 載入、符號表
   雜湊化（v2.8 進行）、ruolean 的 JIT 機器碼快取。
 
@@ -144,3 +145,18 @@
   抽樣從 889 升到 1738 條（96%），新增 `tests/check/notation.lean`（96 條，與真 Lean 逐字相同）。剩下的差異：簽名中的 autoParam
   （`:= by tac`）、`do` 記法、motive 回傳函式型別時的 `(motive := …)`、`{x | p}`、private 名稱、少數縮排。
   順帶修正編譯器的樣式比對錯誤：字面值群組沒有 `_` 的後備列，`(0, true) | _` 會吻合 `(0, false)`。新測試 `tests/io_lit_tuple_pat.lean`。
+
+- 2026-12-16（v3.9）：Elab II，型別類別。從 `Init` 的 `.olean` 讀 `instanceExtension`（類別、優先序、synthOrder）、
+  `defaultInstanceExtension` 與 `reducibilityCore`。合成照 Lean 的語意：目標的 outParam 與只出現在 outParam 的 universe 先換成新的
+  metavariable，外層的 metavariable 唯讀（要指派就算「卡住」，等更多資訊再試），只展開 `@[reducible]`，`∀` 目標先 intro；
+  instance 依優先序、後宣告的先試，深度優先回溯；區域 instance（含 `[inst : C α]` 綁定子）最先試。函式套用時的 `[..]` 參數
+  先放進待解清單，每次套用後重試，最後依優先序套用預設 instance（`OfNat ?α n` → `Nat`、`OfScientific` → `Float`、`HAdd α α α`…）。
+  運算子照 `Lean.Elab.Extra`：`binop%`／`binrel%`／`leftact%`／`rightact%`／`unop%` 的葉子先 elaborate，分析出最大型別再插入 `↑`；
+  `binrel%` 的 `Prop` 遇到 `Bool` 期望型別時 `decide`。Coercion 照 `coerceSimple?`：合成 `CoeT α e β`，再把 `@[coe_decl]` 的投影展開
+  （需要的投影化簡〔建構子上的 `.1`〕也加進 whnf）；型別裡還有未知 metavariable 時延後，用對區域變數抽象過的 metavariable 代替
+  （instantiate 時 β 化簡，同 Lean 的 delayed assignment）。另外：自然數字面值的判等與 `Nat.add` 等運算、`max ?u ?v =?= 0`、
+  引數用完時填入 optParam 預設值、型別標註 `(e : T)` 先用預設 instance 定下 `T` 的數字型別、整個式子是證明時不省略成 `⋯`。
+  新語法：`if`（`ite`／`dite`）、`let`／`have`／`show … from`、`⟨…⟩`（依期望型別找唯一建構子）、`#[…]`、`xs[i]`（證明用區域假設）／
+  `xs[i]!`／`xs[i]?`、`s!"…{x}"`、`∃ x : T,`、`1e3`／`1.5e-3`、`<$>`／`>>=`／`<<<`／`>>>`／`&&&`／`|||`／`^^^`、字元字面值、
+  連續欄位記號 `xs.reverse.head!`。新的 `tests/check/elab.lean`（186 條，與真 Lean 逐字相同）。
+  計畫調整：原 v3.9 的「`Init` 非 tactic 檔案產出 olean」需要宣告層級的 elaborate，獨立成 v3.10（Elab III），之後各版順延一號。

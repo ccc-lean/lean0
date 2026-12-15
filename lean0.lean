@@ -12053,6 +12053,7 @@ def qNatRed (e : QE) : QE :=
       | none => e) else e
   | _ => e
 
+mutual
 -- beta、zeta、已指派的 metavariable、自然數字面值的運算
 partial def qWhnfCore (s : QS) (e : QE) : QE :=
   match e with
@@ -12072,6 +12073,7 @@ partial def qNatArg (s : QS) (f : QE) (a : QE) : QE :=
       | some _ => a2
       | none => a) else a
   | _ => a
+end
 
 -- 投影化簡：結構引數化簡成建構子時，取出對應的欄位
 mutual
@@ -12137,6 +12139,8 @@ structure QB where
   st : QS
   deriving Inhabited
 
+def qKeepStk (s : QS) (t : QS) : QS := if t.stk then { s with stk := true } else s
+
 -- x 是唯讀的 level metavariable：y 可指派就指派 y，否則卡住
 def qlDefEqR (s : QS) (x : QL) (y : QL) : QB :=
   match y with
@@ -12171,8 +12175,6 @@ partial def qlsDefEq (s : QS) (a : List QL) (b : List QL) : QB :=
     | y :: q => (let t := qlDefEq s x y; if t.ok then qlsDefEq t.st r q else QB.mk false (qKeepStk s t.st)))
 
 -- 失敗時保留「卡住」的標記
-def qKeepStk (s : QS) (t : QS) : QS := if t.stk then { s with stk := true } else s
-
 -- 未指派而且可以指派（不是外層的唯讀 metavariable）
 def qIsMvA (s : QS) (e : QE) : Bool :=
   match e with
@@ -12487,6 +12489,11 @@ def qSciOf (t0 : String) : QX :=
    else if x >= fr then QX.sci m false (x - fr)
    else QX.sci m true (fr - x))
 
+partial def qMkFnN (ns : List String) (b : QX) : QX :=
+  match ns with
+  | [] => b
+  | n :: r => QX.fn n 0 QX.hole (qMkFnN r b)
+
 -- (· + 1)：括號裡的 · 依序換成 fun 的參數
 partial def qCdotN (x : QX) : Nat :=
   match x with
@@ -12555,11 +12562,6 @@ partial def qMkFn (bs : List QBd) (b : QX) : QX :=
   match bs with
   | [] => b
   | d :: r => QX.fn d.bn d.bb d.bt (qMkFn r b)
-
-partial def qMkFnN (ns : List String) (b : QX) : QX :=
-  match ns with
-  | [] => b
-  | n :: r => QX.fn n 0 QX.hole (qMkFnN r b)
 
 -- acc 是反序的；最前面那些沒有型別的綁定子都設成 t，回傳正序
 partial def qSetBdTy (acc : List QBd) (t : QX) (done : List QBd) : List QBd :=
@@ -13250,16 +13252,16 @@ def qMkInstMv (s : QS) (t : QE) : QER :=
    else if y.sr == 2 then QER.mk m.ee t { m.es with pend := m.es.pend ++ [qMvId m.ee] }
    else QER.mk m.ee t (qErr m.es ("無法合成 instance " ++ qeDbg (qeIM m.es t))))
 
+partial def qInsNat (p : Nat) (xs : List Nat) : List Nat :=
+  match xs with
+  | [] => [p]
+  | q :: r => if p > q then p :: xs else q :: qInsNat p r
+
 -- 預設 instance（@[default_instance]）：依優先序由高到低，對最早的待解問題試
 partial def qPrios (xs : List (String × (String × Nat))) (acc : List Nat) : List Nat :=
   match xs with
   | [] => acc
   | (_, (_, p)) :: r => qPrios r (if acc.any (fun q => q == p) then acc else qInsNat p acc)
-
-partial def qInsNat (p : Nat) (xs : List Nat) : List Nat :=
-  match xs with
-  | [] => [p]
-  | q :: r => if p > q then p :: xs else q :: qInsNat p r
 
 partial def qDefTry (s : QS) (m : Nat) (ds : List String) : QPd :=
   match ds with
@@ -14847,7 +14849,7 @@ def usageMsg : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v3.8"
+    IO.println "lean0 v3.9"
     return 0
   if args.contains "--help" then
     IO.println usageMsg
