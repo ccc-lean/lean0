@@ -1,0 +1,4 @@
+k1 : List (List Nat) → Id Nat
+k2 : Nat → StateM Nat Unit
+k3 : List String → IO Nat
+k6 : Option Nat → Id Nat
