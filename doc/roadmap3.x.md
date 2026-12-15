@@ -44,7 +44,7 @@
 | v3.10 ✅ | Elab III | 宣告的 elaborate：`def`／`theorem`／`abbrev`／`example`、universe 參數與 level 語法、`namespace`／`section`／`open`／`universe`／`variable`；`match` 與等式風格的 `def` 編譯成 matcher（`f.match_N`：`casesOn`、自然數值用 `dite`、多型、定理、重用）；遞迴子的 iota 化簡；結果寫成 kernel 常數（`--elab-olean`） | 三個使用者檔案（`tests/decl/`）由 lean0 elaborate 並產出 olean，`leanchecker` 接受，46 個常數的型別與值與真 Lean 編同一檔案的結果逐項相同 |
 | v3.11 ✅ | Elab IV：型別宣告 | `inductive`／`structure`／`class`／`instance` 的 elaborate：kernel 常數用 v3.4 的產生器，另照真 Lean 產生全部輔助常數（`recOn`、`ctorIdx`、`noConfusionType`／`noConfusion`、`ctorElim`、`C.elim`、`_sizeOf_1`／`_sizeOf_inst`／`sizeOf_spec`、`inj`／`injEq`、`brecOn.eq`）與環境擴充項目（reducible、protected、`noConfusionExt`、instance、simp、matcher、class、inline）；`.c` 前綴的建構子 | 含這些宣告的使用者檔案產出的 olean 被 `leanchecker` 接受，常數與擴充項目和真 Lean 逐項相同；真 Lean `import` 後 `simp`／`cases`／`induction`／`injection` 可用 |
 | v3.12 ✓ | Elab V：遞迴與 `do` | 結構遞迴（`brecOn`，含巢狀 match）、`termination_by` 前的簡單情形、`do` 記法（`←`、`let mut`、`for`、`if`、`return`、`unless`）、`deriving`（`Repr`、`BEq`、`Hashable`、`Inhabited`；`DecidableEq`／`Ord` 移到 v3.14）、結構預設值與結構實例 | 使用者檔案的遞迴函式與 `do` 程式產出的 olean 與真 Lean 相同，`leanchecker` 接受 |
-| v3.13 | 巨集與語法擴充 | `syntax`／`macro_rules`／`notation`、可擴充 parser（Pratt＋token table） | `Init/Prelude.lean`、`Init/Core.lean` 剖析與展開結果與真 Lean 一致 |
+| v3.13 ✓ | 巨集與語法擴充 | `infixl`／`infixr`／`infix`／`prefix`／`postfix`／`notation`、`syntax`＋`macro_rules`、`macro`（樣板形式：右手邊是 `` `(…) ``），可擴充的 Pratt parser（詞法前把使用者符號換成佔位記號，前置／後置節點帶優先序）、照 Lean 產生 `ParserDescr` 常數與 app unexpander（`#check` 印出記法）；quotation 編譯出的 `_aux_…_macroRules_…`／`_unexpand_…` 常數與一般的 macro 程式移到 v4.1 | 記法、`syntax`／`macro_rules`／`macro` 的展開結果與 `ParserDescr` 常數與真 Lean 相同，`#check` 印出相同 |
 | v3.14 | Tactic I | `intro`/`exact`/`apply`/`rfl`/`rw`/`cases`/`induction`，證明由 kernel 驗證 | `Init` 中簡單引理（`Nat.add_comm` 量級）可證 |
 | v3.15 | Tactic II | `simp`（含 simp set、`@[simp]` 屬性）、`omega`、`decide` | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用） |
 | v3.16 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
@@ -203,3 +203,15 @@
   `inductive` 名稱、`I._sizeOf_inst` 登記成 instance、`noConfusionType` 的 universe 名稱用短名稱的雜湊。新測試
   `tests/decl/rec`、`do`、`sparse`、`deriving`（258 個常數、484 筆擴充項目）、`struct`，全部與真 Lean 相同。
   計畫調整：`DecidableEq`／`Ord` 的 deriving 需要 tactic（`decide`、`cases`），移到 v3.14–v3.15 的 tactic 之後。
+- 2026-12-15（v3.13）：巨集與語法擴充。`infixl`／`infixr`／`infix`／`prefix`／`postfix`／`notation`、`syntax`＋`macro_rules`、`macro`
+  （右手邊是 `` `(…) `` 樣板，`$x` 換成引數）。做法：宣告時記下「符號 → 佔位記號」，之後每個命令在詞法分析前把使用者符號
+  （字串與註解以外、照 Lean 的最長比對與識別字邊界）換成 `⁅uL…⁆`（前置，帶節點優先序與其餘項目的形狀）、`⁅uT…⁆`（後置）、
+  `⁅us…⁆`（其餘符號）；Pratt parser 依形狀剖析引數（照各自的優先序），elaborate 時把記法右手邊的參數換成引數。
+  優先序照 Lean：`infixl:p` 是 `p`／`p`／`p+1`，`infixr` 是 `p`／`p+1`／`p`，`infix` 是 `p`／`p+1`／`p+1`；`notation` 沒寫時
+  最後是符號用 `max`、否則 `lead`；`syntax`／`macro` 沒寫時 `lead`。照 Lean 產生 `ParserDescr`／`TrailingParserDescr` 常數
+  （種類名稱照 `mkNameFromParserSyntax`：符號去空白、首字大寫，引數是 `_`，在 namespace 裡加前綴），與真 Lean 相同；
+  右手邊是「常數套用到每個參數各一次」的記法照 Lean 登記 app unexpander，`#check` 用最後登記的記法印出，括號照優先序。
+  還沒做：quotation 編譯出的 `_aux_M___macroRules_…`／`_aux_M___unexpand_…` 常數與 `parserExtension`／`macroAttribute`
+  擴充項目（`tools/olean_cmp.lean` 另外計數，不算不同）、`$x` 以外的 antiquotation（`$[…]*`、`$x:ident`）、`term` 以外的語法類別、
+  一個 `syntax` 對多個樣式。這些要執行 Lean 寫的 macro 程式，移到 v4.1。驗收標準原本寫的「`Init/Prelude.lean`、`Init/Core.lean`
+  剖析與展開一致」也併入 v4.1（`Init/Core.lean` 的 macro 大多不是樣板形式）。新測試 `tests/decl/notation.lean`、`macro.lean`。

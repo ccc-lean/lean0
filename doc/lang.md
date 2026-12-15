@@ -333,6 +333,10 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   - `deriving BEq, Hashable, Repr, Inhabited` 與 `deriving instance C, D for T`；還不支援 `DecidableEq`、`Ord`（要 tactic）。
   - 結構欄位預設值（`S.f._default`）與結構實例 `{ x := e, y := e' }`、`{ s with x := e }`、`{ … : T }`、`{ x, y := e }`；
     還不支援 `extends` 與巢狀欄位 `{ a.b := e }`。
+- v3.13：
+  - 使用者記法：`infixl:p "sym" => f`、`infixr`、`infix`、`prefix`、`postfix`、`notation:p a:p "sym" b:p => rhs`（`max`／`arg`／`lead`／`min` 也可）。
+  - `syntax:p "kw" term:p : term` 加 `macro_rules | `(kw $x) => `(…)`；`macro "kw" x:term:p : term => `(…)`。
+  - 只支援 `term` 類別、`$x` 形式的 antiquotation、每個 `syntax` 一個樣式；符號不可與內建運算子重疊。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean

@@ -21,7 +21,7 @@
 | 版本 | 主題 | 關鍵交付 | 驗收 |
 |---|---|---|---|
 | v4.0 | 建置系統 | lake0：讀 `lakefile.lean`／`lake-manifest.json`、模組相依圖、增量建置（依原始碼與 import 的雜湊）、以模組為單位平行 elaborate | `Init`＋`Std`＋`Lean` 用 lake0 平行建置成功；第二次建置不重做；與真 `lake build` 的時間比較 |
-| v4.1 | 執行 metaprogram | 使用者的 `@[tactic]`／`@[command_elab]`／`@[term_elab]`／`@[macro]`、`initialize`／`builtin_initialize`、環境擴充的註冊，由 lean0 編譯後在 ruolean 或原生碼中執行（與 lean0 的 elaborator 共用 `Environment`） | 一個自訂 tactic 與一個自訂指令的測試套件在 lean0 上的結果與真 Lean 相同 |
+| v4.1 | 執行 metaprogram | 使用者的 `@[tactic]`／`@[command_elab]`／`@[term_elab]`／`@[macro]`、`initialize`／`builtin_initialize`、環境擴充的註冊、syntax quotation 的編譯（`_aux_…_macroRules_…`／`_unexpand_…` 常數、`parserExtension`／`macroAttribute` 擴充項目，從 v3.13 移來）、一般的 `macro_rules`（`$[…]*`、`$x:ident`、其他語法類別），由 lean0 編譯後在 ruolean 或原生碼中執行（與 lean0 的 elaborator 共用 `Environment`） | 一個自訂 tactic 與一個自訂指令的測試套件在 lean0 上的結果與真 Lean 相同；`Init/Prelude.lean`、`Init/Core.lean` 的剖析與巨集展開與真 Lean 一致 |
 | v4.2 | Batteries | 補齊 Batteries 用到的語言功能（`structure … extends` 的完整規則、預設值與 autoParam、`deriving` handler、`@[simp]`／`@[ext]` 等屬性、well-founded 遞迴與 `decreasing_by`） | Batteries 全部建置，`leanchecker` 接受；Batteries 的測試檔通過 |
 | v4.3 | Aesop、Qq 與其他相依 | Aesop（規則集、`@[aesop]`）、Qq（quotation 的 elaborate）、Plausible、ImportGraph | Mathlib 的全部上游套件建置成功 |
 | v4.4 | Mathlib 基礎層 | `Mathlib/Logic`、`Mathlib/Order`、`Mathlib/Data/Nat`、`Mathlib/Algebra/Group` 等底層目錄；`@[simps]`、`to_additive`、`norm_num`、`ring`、`linarith`、`positivity` 能執行 | 約 1000 個底層檔案建置成功，產出的 olean 可被真 Lean import |

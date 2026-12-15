@@ -99,6 +99,16 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.13 变更（巨集与语法扩充）
+
+- `infixl`／`infixr`／`infix`／`prefix`／`postfix`／`notation`（含优先序、namespace 里宣告）：展开成一般的套用，产生的
+  `ParserDescr`／`TrailingParserDescr` 常数与真 Lean 相同；右手边是常数套用参数的记法登记 unexpander，`#check` 照 Lean 印出记法。
+- `syntax` ＋ `macro_rules`、`macro`（右手边是 `` `(…) `` 样板，`$x` 换成引数）。
+- 做法：每个命令在词法分析前把使用者符号换成占位记号（`⁅uL…⁆`／`⁅uT…⁆`／`⁅us…⁆`，带优先序与形状），Pratt parser 依形状剖析。
+- 还没做：quotation 编译出的 `_aux_…_macroRules_…`／`_unexpand_…` 常数（`olean_cmp` 另外计数）、`$[…]*` 等 antiquotation、
+  `term` 以外的语法类别；移到 v4.1。
+- 测试：新增 `tests/decl/notation.lean`、`macro.lean`。
+
 ## v3.12 变更（Elab V：递归、`do`、`deriving`）
 
 - 结构递归：`def` 里对参数的递归调用照 Lean 的 `Structural` 编成 `brecOn`，产生 `f._f`、`f._unsafe_rec`、`f._sunfold` 与
