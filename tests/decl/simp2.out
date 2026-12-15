@@ -1,0 +1,2 @@
+@Foo.add3 : {α : Type} → (α → Nat) → α → Nat
+Foo.sq_one : Foo.sq 1 = 1

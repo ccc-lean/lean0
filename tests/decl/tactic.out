@@ -1,0 +1,4 @@
+Tac.add_comm : ∀ (n m : Nat), n + m = m + n
+Tac.length_append.{u_1} {α : Type u_1} (as bs : List α) : (as ++ bs).length = as.length + bs.length
+Tac.t_f3 (n m : Nat) : n + m = m + n
+Tac.and_swap (p q : Prop) : p ∧ q ↔ q ∧ p

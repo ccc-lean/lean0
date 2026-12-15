@@ -1,0 +1,5 @@
+Q.x._default : Nat
+@R.m._default : {α : Type} → Nat → Nat
+r1 : R Nat
+w1 : W → Q
+M.s1 : M.S

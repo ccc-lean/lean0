@@ -99,6 +99,63 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.16 变更（依值 inductive）
+
+- `inductive`／`structure`／`class` 改走依值 elaborator：参数与 index 可以是任意类型，universe 多型、`Prop`，结果 universe 自动推断。
+- recursor 与辅助常数（`casesOn`、`recOn`、`noConfusionType`、`noConfusion`、`ctorIdx`、`injEq`／`inj`、`sizeOf`、
+  `below`、`brecOn.go`、`brecOn`、投影、`_flat_ctor`）照 Lean 产生，层级照 `mkLevelMax'`／`mkLevelIMax'` 化简。
+- 文件头照 `module`／`prelude`／`import` 只载入 import 闭包。
+- 修好 C 后端 `match` 的列顺序错误（`[(v, w)]` 写在 `(v, (t, l)) :: r` 之前时会配错）。
+- 测试：新增 `tests/decl/dind.lean`（101 个常数、185 笔扩充项目与真 Lean 相同）、`tests/match_order.lean`。
+- 真 `Init` 逐档：没有错误的档案 157 → 173，「无法产生 inductive」90 → 0。`extends`、有 index 的类型的辅助常数移到 v3.17。
+
+## v3.15 变更（Tactic II）
+
+- `decide`：合成 `Decidable p` 实例，kernel 化简到 `isTrue`，产生 `of_decide_eq_true`。
+- `simp`：照 `Lean.Meta.Simp` 的主循环（pre 重写、`reduceIte`／`reduceDIte`、`reduceStep`、congruence、post 重写、Nat simproc），
+  全域 simp set 从 import 的 olean 读出 `simpExtension` 的 DiscrTree；交换律类引理照 `acLt`（LPO）只往较小的方向重写。
+- `simp only`、`simp [h, f, ← e]`、`simp at h`／`at *`（`Eq.mp`＋`assertHypotheses`，结果是 `False` 时关闭目标）。
+- `@[simp]` 属性写进 olean 的 `simpExtension`；`:= rfl` 的定理标记 `defeqAttr`；`simp [f]` 产生 `f.eq_1` 并展开定义。
+- `omega` 移到 v4.2。
+- 测试：新增 `tests/decl/simp.lean`、`simp2.lean`，证明项与 olean 扩充项目和真 Lean 相同。
+
+## v3.14 变更（Tactic I）
+
+- `by` 区块：`rfl`、`exact`、`intro`／`intros`、`apply`、`constructor`、`·`、`rw`／`rewrite`（`←`、多条规则、`at h`）、
+  `induction x with | c xs => …`、`cases x with …`、`have`、`show`、`exfalso`、`trivial`、`assumption`、`t1 <;> t2`。
+- 证明项照 Lean 的形状产生，与真 Lean 相同：`rw` 用 `kabstract`＋`congrArg`＋`Eq.mpr`（假设用 `Eq.mp`），之后试 reducible `rfl`；
+  `induction` 用 `Nat.recAux`／`T.rec`，`cases` 用 `Nat.casesAuxOn`／`T.casesOn` 加等式一般化与 `Eq.ndrec` 代换。
+- 目标是 metavariable；`intro`、`have`、`rw … at h` 用延后指派（delayed assignment），最后由内到外解开。
+- defeq 补强：lazy delta 照定义高度展开、投影的结构比较、Nat 位移（`a + k =?= b + k`）、卡住的递归子先化简主引数。
+- 词首的 `have`／`let` 照 Lean 的 `checkColGt`：值不会吃到下一行同栏的本体。
+- 测试：新增 `tests/decl/tactic.lean`（43 个定理，含 `Nat.add_comm`／`add_assoc`／`List.length_append` 量级的归纳证明）。
+
+## v3.13 变更（巨集与语法扩充）
+
+- `infixl`／`infixr`／`infix`／`prefix`／`postfix`／`notation`（含优先序、namespace 里宣告）：展开成一般的套用，产生的
+  `ParserDescr`／`TrailingParserDescr` 常数与真 Lean 相同；右手边是常数套用参数的记法登记 unexpander，`#check` 照 Lean 印出记法。
+- `syntax` ＋ `macro_rules`、`macro`（右手边是 `` `(…) `` 样板，`$x` 换成引数）。
+- 做法：每个命令在词法分析前把使用者符号换成占位记号（`⁅uL…⁆`／`⁅uT…⁆`／`⁅us…⁆`，带优先序与形状），Pratt parser 依形状剖析。
+- 还没做：quotation 编译出的 `_aux_…_macroRules_…`／`_unexpand_…` 常数（`olean_cmp` 另外计数）、`$[…]*` 等 antiquotation、
+  `term` 以外的语法类别；移到 v4.1。
+- 测试：新增 `tests/decl/notation.lean`、`macro.lean`。
+
+## v3.12 变更（Elab V：递归、`do`、`deriving`）
+
+- 结构递归：`def` 里对参数的递归调用照 Lean 的 `Structural` 编成 `brecOn`，产生 `f._f`、`f._unsafe_rec`、`f._sunfold` 与
+  `recExt`／`eqnInfoExt`，常数与真 Lean 相同（含巢状 `match`、多个参数、`List`／`Nat`／自订型别）。
+- `do` 记法照 Lean 新的 do elaborator：`←`、`let mut`／`x := e`、`if`／`unless`、`for x in xs`（`ForIn`）、`return`、`break`、`continue`、
+  `(← e)`，产生的 join point 与 `Bind.bind` 与真 Lean 相同。
+- `match` 只列部分建构子时照 Lean 用 `X._sparseCasesOn_N`（`Nat.hasNotBit` 的 catch-all），同档重用。
+- `deriving BEq, Hashable, Repr, Inhabited`（`inductive`／`structure` 的 `deriving` 子句与 `deriving instance C for T`），照 Lean 的
+  handler 产生命令再 elaborate；参数型别（`[BEq α]`）、namespace 里的型别与 `A.B` 名称都与真 Lean 相同。`DecidableEq`／`Ord` 需要
+  tactic，留到 v3.14。
+- 结构栏位预设值 `x : Nat := 5` 产生 `S.x._default`；结构实例 `{ x := e }`、`{ s with x := e }`（来源不是区域变数时照 Lean 先 `have`）、
+  `{ … : T }`、`{ x, y := e }`，缺的栏位用预设值展开。
+- 修正：`level` 照 Lean 化简与正规化、`let` → `have`、`@C _ …` pattern 的参数位置、namespace 里的 `inductive` 名称、
+  `I._sizeOf_inst` 当 instance 用、`noConfusionType` 的 universe 名称。
+- 测试：新增 `tests/decl/rec.lean`、`do.lean`、`sparse.lean`、`deriving.lean`、`struct.lean`。
+
 ## v3.11 变更（Elab IV：型别声明）
 
 - `--check=LIB` 现在也处理 `inductive`／`structure`／`class`／`instance`，`--elab-olean=M` 写出的常数与真 Lean 逐项相同，

@@ -1,0 +1,3 @@
+t2 : ∀ (a b : Nat), a = b → b + 0 = a
+u16 (a b c : Nat) : a + b + c = c + b + a
+y5 (a : Nat) (h : a * 1 = 2) (h2 : 0 + a = 2) : a = 2 ∧ a = 2

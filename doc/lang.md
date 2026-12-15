@@ -325,6 +325,33 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
     `_<模組>` 後綴，重名加 `_1`…），型別裡的 `OfNat T 0` 改用原始字面值。
   - 還不支援：reflexive inductive（建構子有回傳本型別的函式欄位，如 `| n : (Nat → W) → W`）、`deriving`、`extends`、結構遞迴、`do`。
     用 lean0 elaborate 的 `def` 在真 Lean 裡不能 `#eval`（沒有寫 LCNF／IR），要執行用 C 或 IR 後端。
+- v3.12：
+  - 結構遞迴：遞迴呼叫照 Lean 的 `Structural` 編成 `brecOn`（`f._f`、`_unsafe_rec`、`_sunfold`、`recExt`、`eqnInfoExt`）。
+    還不支援：`termination_by`／`decreasing_by`（well-founded 遞迴）、`mutual` 的結構遞迴。
+  - `do`：`←`、`let mut`、`x := e`、`if`／`unless`、`for x in xs`、`return`、`break`、`continue`、`(← e)`。
+  - `match` 的 sparse casesOn（`X._sparseCasesOn_N`）。
+  - `deriving BEq, Hashable, Repr, Inhabited` 與 `deriving instance C, D for T`；還不支援 `DecidableEq`、`Ord`（要 tactic）。
+  - 結構欄位預設值（`S.f._default`）與結構實例 `{ x := e, y := e' }`、`{ s with x := e }`、`{ … : T }`、`{ x, y := e }`；
+    還不支援 `extends` 與巢狀欄位 `{ a.b := e }`。
+- v3.13：
+  - 使用者記法：`infixl:p "sym" => f`、`infixr`、`infix`、`prefix`、`postfix`、`notation:p a:p "sym" b:p => rhs`（`max`／`arg`／`lead`／`min` 也可）。
+  - `syntax:p "kw" term:p : term` 加 `macro_rules | `(kw $x) => `(…)`；`macro "kw" x:term:p : term => `(…)`。
+  - 只支援 `term` 類別、`$x` 形式的 antiquotation、每個 `syntax` 一個樣式；符號不可與內建運算子重疊。
+- v3.14：
+  - tactic：`rfl`、`exact`、`intro`／`intros`、`apply`、`constructor`、`·`、`rw`／`rewrite`（`←`、`at h`）、`induction x with | c xs => …`、
+    `cases x with …`（沒有 `with` 時依建構子順序留下目標）、`have`、`show`、`exfalso`、`trivial`、`assumption`、`t1 <;> t2`、`;`。
+  - 還不支援：`rw … at *`、`induction`／`cases` 的目標依賴其他假設（要 revert）、有 index 的歸納型別、`case` 標籤。
+- v3.15：
+  - `decide`；`simp`、`simp only`、`simp [h, f, ← e]`、`simp at h`／`at h₁ h₂`／`at *`／`at h ⊢`（全域 simp set、Nat 字面量運算、
+    `if … then … else` 條件已知時化簡、交換律類引理照 Lean 的順序只往「較小」的方向重寫）。
+  - `@[simp] theorem …`（結論是等式）加進 simp set 並寫進 olean；`theorem … := rfl` 照 Lean 標記為 defeq。
+  - 還不支援：`omega`（v4.2）、非等式的 `@[simp]`、遞迴或 `match` 定義的 `simp [f]`、`simp_all`、`simp?`。
+- v3.16：
+  - `inductive`／`structure`／`class`：參數與 index 可以是任意型別（含依值型別、函數型別、`Sort u`），universe 多型、`Prop`，
+    結果 universe 會推斷；產生的 recursor 與輔助常數（`casesOn`、`recOn`、`noConfusion`、`ctorIdx`、`injEq`、`sizeOf`、
+    `below`／`brecOn`、投影、`_flat_ctor`）與真 Lean 相同。
+  - 還不支援：`structure … extends`；有 index 的型別只有 `rec`／`casesOn`／`recOn`；`Prop` 遞迴型別的 `below`。
+  - `match`：「_」或變數列寫在建構子列之前時保持由上到下的順序（v3.16 之前 C 後端在這種情形會配錯列）。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean

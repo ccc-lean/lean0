@@ -33,7 +33,7 @@ if [ -z "$LEAN" ] || [ -z "$LC" ] || ! "$LEAN" --version 2>/dev/null | grep -q "
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 fail=0
-for f in tests/decl/*.lean; do
+for f in ${DECL_FILES:-tests/decl/*.lean}; do
   b=$(basename "$f" .lean)
   LEAN0_OPTS="--check=$LIB" timeout 120 "$L0" "$f" > "$T/$b.out" 2>&1
   if diff -q "tests/decl/$b.out" "$T/$b.out" > /dev/null; then
@@ -41,7 +41,7 @@ for f in tests/decl/*.lean; do
   else
     fail=1; echo "  decl：$b.lean 的 #check 與真 Lean 不同"; diff "tests/decl/$b.out" "$T/$b.out" | head -20; continue
   fi
-  if [ "$OLEAN" = "0" ]; then echo "  decl：$b：$msg（沒有 lean／leanchecker，跳過 olean）"; continue; fi
+  if [ "$OLEAN" = "0" ]; then echo "  decl：${b}：${msg}（沒有 lean／leanchecker，跳過 olean）"; continue; fi
   mkdir -p "$T/l0_$b" "$T/ref_$b"
   LEAN0_OPTS="--check=$LIB --elab-olean=$b" timeout 120 "$L0" "$f" > "$T/l0_$b/$b.olean" 2>/dev/null
   if ! (cd "$T/l0_$b" && LEAN_PATH="$T/l0_$b" timeout 300 "$LC" "$b" > "$T/lc.txt" 2>&1); then
@@ -50,14 +50,15 @@ for f in tests/decl/*.lean; do
   cp "$f" "$T/ref_$b/$b.lean"
   if (cd "$T/ref_$b" && timeout 300 "$LEAN" -o "$b.olean" "$b.lean" > /dev/null 2>&1) &&
      out=$(timeout 300 "$LEAN" --run tools/olean_cmp.lean "$T/ref_$b/$b.olean" "$T/l0_$b/$b.olean" --all 2>&1) && echo "$out" | grep -q "olean_cmp ok"; then
-    n=$(echo "$out" | head -1 | sed 's/olean_cmp：\([0-9]*\) 個常數相同.*/\1/')
+    n=$(echo "$out" | grep '個常數相同' | head -1 | sed 's/olean_cmp：\([0-9]*\) 個常數相同.*/\1/')
+    ax=$(echo "$out" | grep '記法輔助常數' | sed 's/olean_cmp：\([0-9]*\) 個.*/\1/')
     timeout 300 "$LEAN" --run tools/olean_ents.lean "$T/ref_$b/$b.olean" 2>&1 | sort > "$T/ents_ref.txt"
     timeout 300 "$LEAN" --run tools/olean_ents.lean "$T/l0_$b/$b.olean" 2>&1 | sort > "$T/ents_l0.txt"
     if ! diff -q "$T/ents_ref.txt" "$T/ents_l0.txt" > /dev/null; then
       fail=1; echo "  decl：$b 的環境擴充項目與真 Lean 不同："; diff "$T/ents_ref.txt" "$T/ents_l0.txt" | head -10; continue
     fi
     m=$(wc -l < "$T/ents_ref.txt" | tr -d ' ')
-    echo "  decl：$b：$msg；寫出的 .olean 通過 leanchecker，$n 個常數的型別與值、$m 筆環境擴充項目與真 Lean 相同"
+    echo "  decl：${b}：${msg}；寫出的 .olean 通過 leanchecker，${n} 個常數的型別與值、${m} 筆環境擴充項目與真 Lean 相同${ax:+（另有 ${ax} 個記法的 macroRules／unexpander 輔助常數尚未產生）}"
   else
     fail=1; echo "  decl：$b 的常數與真 Lean 不同：$(echo "$out" | head -6 | cut -c1-200)"
   fi

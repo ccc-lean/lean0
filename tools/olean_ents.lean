@@ -7,7 +7,8 @@ def kstr (k : DiscrTree.Key) : String :=
   match k with
   | .star => "*"
   | .other => "other"
-  | .lit _ => "lit"
+  | .lit (.natVal n) => s!"lit {n}"
+  | .lit (.strVal x) => s!"lit {repr x}"
   | .fvar _ _ => "fvar"
   | .const n a => s!"{n}/{a}"
   | .arrow => "->"
@@ -22,7 +23,8 @@ unsafe def main (args : List String) : IO Unit := do
         let (a, b) : Name × ReducibilityStatus := unsafeCast e
         IO.println s!"red {a} {repr b}"
       else if s == "Lean.protectedExt" || s == "Lean.auxRecExt" || s == "_private.Lean.Namespace.0.Lean.namespacesExt"
-          || s == "_private.Lean.AuxRecursor.0.Lean.sparseCasesOnExt" || s == "Lean.Meta.completionBlackListExt" then
+          || s == "_private.Lean.AuxRecursor.0.Lean.sparseCasesOnExt" || s == "Lean.Meta.completionBlackListExt"
+          || s == "Lean.defeqAttr" || s == "Lean.backwardDefeqAttr" then
         let a : Name := unsafeCast e
         IO.println s!"{s} {a}"
       else if s == "Lean.Compiler.implementedByAttr" then
@@ -43,7 +45,7 @@ unsafe def main (args : List String) : IO Unit := do
           | .global x => x
           | .scoped _ x => x
         match a with
-        | .thm t => IO.println s!"simp thm keys={t.keys.map kstr} lps={t.levelParams} proof={t.proof} prio={t.priority} post={t.post} perm={t.perm} origin={t.origin.key} rfl={t.rfl}"
+        | .thm t => IO.println s!"simp thm keys={t.keys.map kstr} lps={t.levelParams} proof={t.proof} prio={t.priority} post={t.post} perm={t.perm} origin={t.origin.key} rfl={t.rfl} brfl={t.backwardRfl}"
         | .toUnfold n => IO.println s!"simp toUnfold {n}"
         | .toUnfoldThms n ts => IO.println s!"simp toUnfoldThms {n} {ts}"
       else if s == "Lean.Meta.instanceExtension" then
@@ -59,3 +61,9 @@ unsafe def main (args : List String) : IO Unit := do
       else if s == "Lean.Meta.Match.Extension.extension" then
         let a : Match.Extension.Entry := unsafeCast e
         IO.println s!"match {a.name} {a.info.numParams} {a.info.numDiscrs} {a.info.altInfos.map (fun x => (x.numFields, x.numOverlaps, x.hasUnitThunk))} {a.info.uElimPos?} {a.info.discrInfos.map (fun d => d.hName?)}"
+      else if s == "recExt" then
+        let a : Name := unsafeCast e
+        IO.println s!"recExt {a}"
+      else if s == "Lean.Elab.Structural.eqnInfoExt" then
+        let (a, b) : Name × Elab.Structural.EqnInfo := unsafeCast e
+        IO.println s!"eqn {a} {b.declName} {b.levelParams} {b.declNames} recArgPos {b.recArgPos} fixed {b.fixedParamPerms.numFixed} {b.fixedParamPerms.perms} {b.fixedParamPerms.revDeps} type {hash b.type} value {hash b.value}"
