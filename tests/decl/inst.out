@@ -1,0 +1,6 @@
+Foo.bar : (α : Type) → [self : Foo α] → Nat
+@Foo.foo : {α : Type} → [self : Foo α] → α → Nat
+useFoo (n : Nat) : Nat
+@instSzProd : {α β : Type} → [Sz α] → [Sz β] → Sz (α × β)
+0 : V
+total (xs : List Nat) : Nat

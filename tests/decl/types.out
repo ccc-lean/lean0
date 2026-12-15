@@ -1,0 +1,7 @@
+{ x := 1, y := 2 } : Pt
+@Tr.node : {α : Type} → Tr α → α → Tr α → Tr α
+Sh.sq : Nat → Nat → Sh
+@P2.mk : {α : Type} → α → Nat → P2 α
+@L.rec : {motive : L → Sort u_1} →
+  motive L.nil → ((a : Nat) → (a_1 : L) → motive a_1 → motive (L.cons a a_1)) → (t : L) → motive t
+Q.f (self : Q) : Nat → Nat

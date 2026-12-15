@@ -99,6 +99,16 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.11 变更（Elab IV：型别声明）
+
+- `--check=LIB` 现在也处理 `inductive`／`structure`／`class`／`instance`，`--elab-olean=M` 写出的常数与真 Lean 逐项相同，
+  环境扩充（reducibility、protected、namespace、instance 与 DiscrTree 键、class、inline、simp 的 `sizeOf_spec`／`injEq`、matcher…）
+  也与真 Lean 相同，所以真 Lean `import` 后 `simp`、`cases`、`induction`、`decide` 与型别类别合成的行为一样。
+- `instance` 支援 `⟨…⟩`、`{ x := … }`、`where`、`(priority := n)`；没有名称时照 Lean 的 `mkInstanceName` 产生。
+  `class` 的投影是 `[self : C α]`，不产生 `sizeOf`／`inj`。
+- 修正：`p.1⟩` 之类紧接 Unicode 符号的数字投影无法词法分析；结构栏位型别里的箭头绑定子改为不可存取的名称（`Q.f (self : Q) : Nat → Nat`）。
+- 测试：新增 `tests/decl/types.lean`、`tests/decl/inst.lean`；`tools/decl_test.sh` 另用新工具 `tools/olean_ents.lean` 比对环境扩充项目。
+
 ## v3.10 变更（Elab III：声明）
 
 - `LEAN0_OPTS=--check=LIB` 现在也处理声明：`def`／`theorem`／`abbrev`／`example`（含 universe 参数与 `Sort u`／`Type _` 等 level 语法）、

@@ -4,7 +4,8 @@
 #      輸出必須與真 Lean 的輸出 tests/decl/X.out 完全相同。
 #   2. 同一個檔案用 `LEAN0_OPTS="--check=LIB --elab-olean=X"` 寫成 X.olean：
 #      leanchecker 要接受（kernel 重新檢查每個常數），
-#      而且用 tools/olean_cmp.lean 與真 Lean 編同一個檔案的 X.olean 比對，每個常數的型別與值都要相同。
+#      而且用 tools/olean_cmp.lean 與真 Lean 編同一個檔案的 X.olean 比對，每個常數的型別與值都要相同；
+#      tools/olean_ents.lean 印出的環境擴充項目（reducibility、instance、simp、class、match…）排序後也要相同。
 # 環境變數：LEAN_LIB=lib/lean（預設用 PATH 上 lean 的 --print-libdir）、LEAN_BIN、LEANCHECKER。
 set -u
 cd "$(dirname "$0")/.."
@@ -46,7 +47,13 @@ for f in tests/decl/*.lean; do
   if (cd "$T/ref_$b" && timeout 300 "$LEAN" -o "$b.olean" "$b.lean" > /dev/null 2>&1) &&
      out=$(timeout 300 "$LEAN" --run tools/olean_cmp.lean "$T/ref_$b/$b.olean" "$T/l0_$b/$b.olean" --all 2>&1) && echo "$out" | grep -q "olean_cmp ok"; then
     n=$(echo "$out" | head -1 | sed 's/olean_cmp：\([0-9]*\) 個常數相同.*/\1/')
-    echo "  decl：$b：$msg；寫出的 .olean 通過 leanchecker，$n 個常數的型別與值與真 Lean 相同"
+    timeout 300 "$LEAN" --run tools/olean_ents.lean "$T/ref_$b/$b.olean" 2>&1 | sort > "$T/ents_ref.txt"
+    timeout 300 "$LEAN" --run tools/olean_ents.lean "$T/l0_$b/$b.olean" 2>&1 | sort > "$T/ents_l0.txt"
+    if ! diff -q "$T/ents_ref.txt" "$T/ents_l0.txt" > /dev/null; then
+      fail=1; echo "  decl：$b 的環境擴充項目與真 Lean 不同："; diff "$T/ents_ref.txt" "$T/ents_l0.txt" | head -10; continue
+    fi
+    m=$(wc -l < "$T/ents_ref.txt" | tr -d ' ')
+    echo "  decl：$b：$msg；寫出的 .olean 通過 leanchecker，$n 個常數的型別與值、$m 筆環境擴充項目與真 Lean 相同"
   else
     fail=1; echo "  decl：$b 的常數與真 Lean 不同：$(echo "$out" | head -6 | cut -c1-200)"
   fi
