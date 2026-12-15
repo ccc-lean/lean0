@@ -99,6 +99,43 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.1 变更（Lean IR 输出，ruolean 执行）
+
+- `LEAN0_OPTS=--olean-ir=<模组名> lean0 X.lean > X.olean`：把程式降成 Lean 4.36 的 IR（`IR.Decl`），写进 `.olean`，
+  用 `ruolean run X.olean main` 执行。83 个黄金测试在 ruolean 上输出全部正确。
+- lean0 自己编成 IR 之后，在 ruolean 上编译 `lean0.lean`，产生的 C 与原生 lean0 逐位元相同（6.4 秒；原生 0.35 秒）。
+- `.olean` 写出器的结构共用改用杂凑表（以前是线性串列，大模组要好几分钟，现在 3 秒）。
+- 修正：超过 2^31 的 `Int` 字面量改走 `Int.ofNat`（Lean 的 `Int` 小值只到 32 位元）。
+- 新测试 `tools/ir_test.sh`（纳入 `tools/ci.sh`，有 `RUOLEAN` 与 `LEAN_LIB` 才跑）。
+
+## v3.0 变更（.olean 写出器）
+
+- `LEAN0_OPTS=--olean=<模组名> lean0 X.lean > X.olean` 写出 Lean 4.36 格式的 `.olean`（compacted region、header v2）：
+  物件图后序写出并做结构共用，`Name` 杂凑（MurmurHash64A＋`mixHash`）与基底位址算法都和 Lean 一致。
+- 目前写出空模组的 `ModuleData`：对空的 Lean 档，结果与 `lean -o` 逐位元相同（7 个模组名称测试，`tests/olean/`）；
+  真 Lean 可以 `import` lean0 写出的模组，`ruolean inspect` 读得懂。程式里的定义要到 v3.1（IR）／v3.2（常数）才写进去。
+- 修正：两个 structure 有同名字段时，`x.f` 会取到另一个 structure 的字段位置（执行时当机）。现在依接收者型别找位置。
+- 种子模式 `lean --run lean0.lean -o out X.lean` 不再把 `-o` 的输出档误当成依赖介面读取。
+- 新测试 `tools/olean_test.sh`（纳入 `tools/ci.sh`）、`tests/io_same_field.lean`。
+
+## v2.11 变更（RC：真实小程式盘点）
+
+- 用三支照真 Lean 惯用写法写的综合程式（`tests/io_rc_prog1..3`）盘点，补上编不过或悄悄算错的地方，输出与真 Lean 4.36 相同。
+- `Option`／`Except` 的 do 里，`for`／`while` 回圈内的 `←`、`return`、`throw` 会正确提前结束（以前失败会被吞掉）；`if c then return v` 后面接其他语句。
+- structure 字段默认值（`width : Nat := 80`），`{ width := 100 }` 省略的字段取默认值。
+- `for (w, n) in …` 解构；字串字面量样式（`| "a" => …`）；`_x` 样式变数；`(·.startsWith "b")`；`max`／`min`。
+- 修正：嵌套 `match` 的分支会被内层吃掉（现在照所在列判断，与真 Lean 相同）；字段访问在接收者型别还不知道时报错（改为延后解析）。
+- 错误：do 区块里无法解析的语句、重复定义的顶层名称都会报错（以前悄悄丢掉或后者覆盖前者）。
+
+## v2.10 变更（常用语法与 prelude 补齐）
+
+- `let rec`（可用外层参数）、`abbrev`、使用者程式的 `def main (args : List String) : IO UInt32`。
+- `for`／`while` 回圈的 `break`、`continue`；`(f x) y` 括号套用；`Id.run do` 在回传 `Option` 的函式里也是纯 do。
+- prelude：`mergeSort`／`qsort`（可省略比较函式）、`max?`／`min?`、`trimAscii`、`dropEnd`／`takeEnd`、`splitToList`、
+  List 的 `xs[i]!`、`IO.getEnv`、`IO.monoMsNow` 等；`xs.map toString`。
+- 修正：`namespace`／`open`／`end` 之后的语法错误不会报错、后面的宣告全部消失。
+- 除错：`LEAN0_OPTS=--tokens` 印出前处理后的记号。
+
 ## v2.9 变更（真实程式语料）
 
 - 8 支照真 Lean 惯用写法写的小程式（`tests/io_corpus1..8`）全部能编译、输出与真 Lean 相同。

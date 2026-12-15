@@ -376,6 +376,11 @@ static V rt_baToStr(V av) { RtBA *a = rt_ba(av); return rt_mk((const char*)a->b-
 static V rt_baEq(V av, V bv) { RtBA *a = rt_ba(av), *b = rt_ba(bv); return a->len == b->len && memcmp(a->b->d, b->b->d, a->len) == 0 ? rt_small(1) : 0; }
 static V rt_baWrite(V path, V av) { RtBA *a = rt_ba(av); FILE *f = fopen(rt_s(path)->p, "wb"); if (!f) { fprintf(stderr, "cannot open %s", rt_s(path)->p); fputc(10, stderr); exit(1); } if (a->len && fwrite(a->b->d, 1, a->len, f) != (size_t)a->len) { fprintf(stderr, "cannot write %s", rt_s(path)->p); fputc(10, stderr); exit(1); } fclose(f); return 0; }
 static V rt_baRead(V path) { V s = rt_readfileV(path); return rt_baOf((const unsigned char*)rt_s(s)->p, rt_s(s)->n); }
+#include <time.h>
+/* v2.10 IO.getEnv、IO.monoNanosNow */
+static V rt_sysEnvHas(V k) { return getenv(rt_s(k)->p) ? rt_small(1) : 0; }
+static V rt_sysEnvStr(V k) { const char *v = getenv(rt_s(k)->p); return v ? rt_mk(v, strlen(v)) : rt_mk("", 0); }
+static V rt_sysMonoNs(V u) { struct timespec t; (void)u; clock_gettime(CLOCK_MONOTONIC, &t); return rt_small((long)t.tv_sec * 1000000000L + t.tv_nsec); }
 static V rt_strWrite(V path, V s) { FILE *f = fopen(rt_s(path)->p, "wb"); if (!f) { fprintf(stderr, "cannot open %s", rt_s(path)->p); fputc(10, stderr); exit(1); } fwrite(rt_s(s)->p, 1, rt_s(s)->n, f); fclose(f); return 0; }
 /* v2.8 詞法排版位置：(pos - 行首) * 2 + (行首到 pos 全是空白 ? 1 : 0)。
    詞法器由前往後呼叫，快取上一次的行首與第一個非空白位置，整體為線性時間。 */

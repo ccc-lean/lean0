@@ -7,6 +7,8 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 G="git -c user.email=ci@lean0 -c user.name=ci"
 fail() { echo "  lake_git_test 失敗：$*" >&2; exit 1; }
+# v2.10：建置失敗時把 lake0 的輸出印出來（macOS CI 原本靜默失敗，看不到原因）
+run() { local log; log=$(mktemp); if "$L" "$@" > "$log" 2>&1; then cat "$log"; rm -f "$log"; else echo "  lake_git_test：lake0 $* 失敗（目錄 ${PWD}）：" >&2; sed 's/^/    | /' "$log" >&2; rm -f "$log"; exit 1; fi; }
 
 cd "$T"
 mkdir -p base/src && ( cd base && git init -q -b main \
@@ -36,7 +38,7 @@ printf 'import Mathx\nimport Strx\n\ndef main : IO Unit := do\n  IO.println (sho
 printf 'import Mathx\n\ndef main : IO Unit := IO.println (toString (sq 3 + baseVal))\n' > tests/T.lean
 echo 19 > tests/expected/T.out
 
-"$L" build > /dev/null 2>&1
+run build > /dev/null
 [ "$(./build/app)" = "$(printf '144!\n10')" ] || fail "首次建置輸出不符"
 [ -f lake-manifest.json ] || fail "沒有產生 lake-manifest.json"
 [ "$(grep -c '"type": "git"' lake-manifest.json)" = 3 ] || fail "manifest 應有 3 個 git 套件"
@@ -44,15 +46,15 @@ grep -q '"inputRev": "v1"' lake-manifest.json || fail "manifest 沒有記 inputR
 "$L" test > /dev/null || fail "lake0 test 失敗"
 
 ( cd "$T/base" && echo 'def baseVal : Nat := 20' > src/Base.lean && $G commit -qam b2 )
-"$L" build > /dev/null
+run build > /dev/null
 [ "$(./build/app | tail -1)" = 10 ] || fail "上游更新後沒有維持鎖定的 commit"
 rm -rf .lake build
-"$L" build > /dev/null 2>&1
+run build > /dev/null
 [ "$(./build/app | tail -1)" = 10 ] || fail "重新下載後沒有用鎖定的 commit"
-"$L" update > /dev/null
-"$L" build > /dev/null
+run update > /dev/null
+run build > /dev/null
 [ "$(./build/app | tail -1)" = 20 ] || fail "lake0 update 後沒有升級"
-"$L" build | grep -q 快取命中 || fail "未變更時沒有命中快取"
+run build | grep -q 快取命中 || fail "未變更時沒有命中快取"
 
 cd "$T" && mkdir -p bad/src && cd bad && echo 'def main : IO Unit := IO.println "x"' > src/Main.lean
 printf 'name = "bad"\n\n[[require]]\nname = "base"\ngit = "%s/base"\nrev = "nope"\n' "$T" > lakefile.toml

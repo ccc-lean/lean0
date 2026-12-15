@@ -41,3 +41,25 @@ jobs:
           echo "$HOME/.elan/bin" >> $GITHUB_PATH
       - name: 自舉與黃金檔（Lean 4.37.0）
         run: LEAN="lean +leanprover/lean4:v4.37.0" tools/ci.sh --fast
+
+  # v3.1：黃金測試編成 Lean IR，在 ruolean 上執行；lean0 自我編譯在 ruolean 上與原生輸出相同
+  ruolean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安裝 Lean 4.36.0
+        run: |
+          curl https://elan.lean-lang.org/elan-init.sh -sSf | sh -s -- -y --default-toolchain leanprover/lean4:v4.36.0
+          echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - name: 建置 ruolean（取不到就跳過）
+        run: |
+          if git clone --depth 1 https://github.com/ccc-lean/ruolean "$RUNNER_TEMP/ruolean"; then
+            (cd "$RUNNER_TEMP/ruolean" && LEAN_INCLUDE="$(lean --print-prefix)/include" cargo build --release)
+            echo "RUOLEAN=$RUNNER_TEMP/ruolean/target/release/ruolean" >> $GITHUB_ENV
+          else
+            echo "取不到 ruolean，IR 測試會跳過"
+          fi
+      - name: 自舉後跑 IR 測試
+        run: |
+          ./bootstrap.sh
+          LEAN_LIB="$(lean --print-libdir)" SELF=1 bash tools/ir_test.sh

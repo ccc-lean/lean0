@@ -1,0 +1,14 @@
+(2 + (3 * -4)) = -10
+popped 2, left [1]
+(some 14)
+none
+1 2 Fizz 4 Buzz Fizz 7 8 Fizz Buzz 11 Fizz 13 14 FizzBuzz
+3
+sum=31 max=9 sorted=[1, 1, 2, 3, 4, 5, 6, 9]
+[(3, 0), (4, 2), (5, 4), (9, 5)]
+[0, 1, 2, 3, 4]
+4
+(97, B)
+xy
+[a, b, , c]
+(true, false)

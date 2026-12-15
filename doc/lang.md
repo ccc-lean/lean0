@@ -14,8 +14,7 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 - 字元：`'a'`、`'\n'`（僅 ASCII），表示為 Nat 碼點。
 - 字串：`"..."`，轉義 `\n \t \r \0 \" \\ \xHH \uHHHH`（`\x`/`\u` 依 Unicode
   碼點編成 UTF-8）。raw string：`r"..."`、`r#"..."#`（可多個 `#`，內容不
-  處理轉義）。插值：`s!"...{expr}..."`（`{expr}` 經 `toString`，目前僅
-  Nat；`\{` 表示字面 `{`）。
+  處理轉義）。插值：`s!"...{expr}..."`（`{expr}` 經 `toString`，依型別派送；`\{` 表示字面 `{`）。
 - Unicode 運算子映射：`≤ ≥ ≠ ∧ ∨ ¬ λ ⇒` → `<= >= != && || ! fun =>`。
 
 ## 2. 宣告
@@ -34,7 +33,7 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 - 命名空間：`namespace Foo ... end Foo` 有名稱解析語義（宣告前綴、
   unqualified 引用優先本命名空間與 `open` 集合）；`section`/`end` 跳過。
 - 跳過（parse-only）：`import`、
-  `theorem`、`lemma`、`example`、`abbrev`、`axiom`、`variable`、`universe`、
+  `theorem`、`lemma`、`example`、`axiom`、`variable`、`universe`、
   `set_option`、`attribute`、`@[...]`（`@[extern]` 除外）、`#eval` 等、`private`/`protected`、
   `noncomputable`、`unsafe`。
 - FFI（v2.7）：`@[extern "c_name"] opaque f : A → B`（或 `opaque f (x : A) : B`）、
@@ -67,7 +66,7 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
   Nat 常量模式 `| 0 => ...`、字元模式 `| 'a' => ...`（v2.5）、`| n+1 => ...`（v2.6，x ≥ k 時 n := x - k）。
 - 模式（可巢狀）：`_`、變數、Nat／字元字面量、構造子（`some x`、`T.C (D x) y`）、
   匿名建構子 `⟨a, b⟩`、串列（`[]`、`[a, b]`、`x :: y :: rest`）。
-- 繫結：`let x := v`、`let x : T := v`、`let rec` 不支援；`have x : T := v`、
+- 繫結：`let x := v`、`let x : T := v`、`let rec f … := …`（v2.10，可用外層參數）；`have x : T := v`、
   匿名 `have : T := v`（綁定 `this`）；`show T from e`；`@f` 顯式應用。
 - lambda：`fun x y => e`、`fun (x : T) (y : U) => e`（v2.6 起標註參與型別推斷）、
   樣式參數 `fun (a, b) => e`、`fun acc ⟨x, y⟩ => e`；`(· + 1)`、`(· * ·)`、`(·.length)`
@@ -131,35 +130,40 @@ lean0 接受 Lean 4 語法的一個子集，編譯為 C。本文件描述該子�
 - `String.length` 與真 Lean 一致為字元數；`strLen` 為位元組數。
 - Nat 與 Int 混合運算（`i + n`、`n < i`）自動把 Nat 那邊包成 `Int.ofNat`（v2.6），
   但只在兩邊型別於推斷當下都已知時；未標注的 lambda 參數須寫 `fun (x : Int) => …`。
-- `(fun x => e) a`（直接套用括號內的 lambda）尚不支援。
+- `(fun x => e) a`（直接套用括號內的 lambda）可用（v2.10 起）。
+- 頂層名稱不可重複（v2.11 起報 `重複定義的名稱`，與真 Lean 一致）。
+- 不同 structure 可以有同名欄位（v3.0 起依接收者型別找欄位位置）。
+- 單子只支援 `Option`、`Except`（與 `IO`、`Id.run`）；`StateM`、`try … catch` 不支援。
 
-## 6. 語法覆蓋矩陣（v1.9 盤點）
+## 6. 語法覆蓋矩陣（v2.11 盤點）
 
 | 特性 | 狀態 | 備註 |
 |---|---|---|
 | `inductive`／`structure`／`class` + `instance` | 支援 | 字典傳遞；`deriving Inhabited`、`deriving BEq`（v2.9）；`instance : C T := ⟨f, g⟩`、`C.m` 方法名稱（v2.9） |
-| `Except`、`throw`、Option/Except 的 do `←` | 支援 | v2.9；其他單子（`StateM` 等）、`try … catch` 不支援 |
+| `Except`、`throw`、Option/Except 的 do `←` | 支援 | v2.9；迴圈內的 `←`／`return`／`throw`（v2.11）；其他單子（`StateM` 等）、`try … catch` 不支援 |
 | `def`／`partial def`／`mutual`／`where` | 支援 | |
 | `namespace` 名稱解析／`open` | 支援 | 前綴、unqualified 解析（v1.1） |
-| `let`／`have`／`show`／`@f`／`fun` | 支援 | `let rec` 不支援 |
-| `do`（`let mut`、`for`、`while`、`return`、`Id.run`） | 支援 | `let mut` 僅限 do 內；區塊 if 與迴圈內 return（v2.3） |
+| `let`／`have`／`show`／`@f`／`fun`／`let rec` | 支援 | `let rec` v2.10 |
+| `do`（`let mut`、`for`、`while`、`return`、`Id.run`、`break`、`continue`） | 支援 | `let mut` 僅限 do 內；區塊 if 與迴圈內 return（v2.3）；`break`／`continue`（v2.10）；`for (a, b) in …` 解構（v2.11）；無法解析的語句報語法錯誤（v2.11） |
 | `Array`、`#[..]`、`a[i]!`/`a[i]?` | 支援 | v2.3 |
 | 點記法 `x.f`、鏈 `a.f.g` | 支援 | v2.3；鏈與字面值接收者 v2.5 |
-| `UInt*`／`Float`／structure 字面值 `{ x := .. }`／型別標註 | 支援 | v2.4 |
+| `UInt*`／`Float`／structure 字面值 `{ x := .. }`／型別標註 | 支援 | v2.4；structure 欄位預設值 `f : T := e`（v2.11） |
 | `Int`／`Char` 型別／匿名建構子 `⟨..⟩` | 支援 | v2.5 |
 | 前置點建構子 `.c`、建構子箭頭簽名、方程式風格定義、`n+k` 樣式 | 支援 | v2.6 |
 | 帶參數 structure、`Prod`／`(a, b)`／`α × β`／`p.1` | 支援 | v2.6 |
-| `(· + 1)`、`fun (x : T)`、`fun (a, b)`、Nat→Int 自動轉型 | 支援 | v2.6 |
-| `match`（巢狀、多 scrutinee、串列、Nat 字面量、具名、`n+k`、`(a, b)`、`.c`） | 支援 | |
-| `s!"..."` 插值、raw string、`\xHH`/`\uHHHH` 轉義 | 支援 | 插值顯示限 `Nat` |
+| `(· + 1)`、`fun (x : T)`、`fun (a, b)`、Nat→Int 自動轉型 | 支援 | v2.6；`(·.f)` 欄位／方法（v2.11） |
+| `match`（巢狀、多 scrutinee、串列、Nat／字串字面量、具名、`n+k`、`(a, b)`、`.c`、`_x`） | 支援 | 巢狀 match 的分支依欄位歸屬（v2.11，同真 Lean） |
+| `s!"..."` 插值、raw string、`\xHH`/`\uHHHH` 轉義 | 支援 | 插值依型別呼叫 `toString` |
 | Nat 任意精度 | 支援 | word boxing + bignum（v1.4） |
 | 泛型 | 部分 | 型別變數 + 單參數型別類（`#C` 字典） |
-| IO | 部分 | `println/print/eprint/eprintln/FS.readFile` |
+| IO | 部分 | `println/print/eprint/eprintln`、`FS.readFile/writeFile/readBinFile/writeBinFile`、`getEnv`、`monoMsNow`（v2.10）；`main (args : List String)`（v2.10） |
 | 多模組 | 支援 | 分檔編譯（v2.0，§7）；跨模組重名/型別類別不支援 |
-| 部分應用、全域函式當值 | 支援 | v2.5（η 展開） |
-| `let rec`／證明／依值型別／宇宙／`syntax` 巨集 | 不支援 | |
-| `theorem` `lemma` `example` `abbrev` `axiom` `variable` `universe` `set_option` `attribute` `@[...]` `#eval` `private`/`protected` `noncomputable` `unsafe` | 跳過 | parse-only |
-| `String.rev`/`dropRight`/`takeRight`/`trim` | 不支援 | 對應 API 於 Lean 4.36 已移除或受限 |
+| 部分應用、全域函式當值 | 支援 | v2.5（η 展開）；帶型別類別字典的函式當值，例如 `max`（v2.11） |
+| 證明／依值型別／宇宙／`syntax` 巨集 | 不支援 | |
+| `abbrev` | 支援 | v2.10：型別別名代換；其他當 `def` |
+| `theorem` `lemma` `example` `axiom` `variable` `universe` `set_option` `attribute` `@[...]` `#eval` `private`/`protected` `noncomputable` `unsafe` | 跳過 | parse-only |
+| `trimAscii`/`dropEnd`/`takeEnd`/`splitToList`（Lean 4.36 名稱） | 支援 | v2.10；`String.Slice` 當成 `String`；舊名 `trim`/`dropRight`/`takeRight` 也可用 |
+| 排序 `mergeSort`/`qsort`、`max?`/`min?` | 支援 | v2.10；省略比較函式時限 Nat/Int/Float/Char/String |
 
 ## 7. 分檔編譯與介面檔（v2.0）
 
@@ -193,3 +197,29 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
 不再補空 `default`）。變數語意：`let x := v` 若 `x` 已在作用域（含 `do`
 區塊的 `x := v` 語句）則降為賦值；否則以 `{ V v_x = ...; }` 開新作用域。
 閉包呼叫依 arity 走 `rt_ap0..3`，≥4 個參數退回 `rt_apply`。
+
+## 9. `.olean` 寫出（v3.0）
+
+- `LEAN0_OPTS=--olean=<模組名> lean0 X.lean > X.olean`（種子：`LEAN0_OPTS=--olean=<模組名> lean --run lean0.lean -o X.olean X.lean`）。
+- 格式：Lean 4.36 的 compacted region（檔頭版本 2）。檔頭之後是物件圖：子物件在前（後序），內容相同的物件只寫一份
+  （與 Lean 的 `object_compactor` 一樣做結構共用），根物件位址寫在 0x58；基底位址 = 模組名稱 `Name` 雜湊
+  `% 0x7f0000000000`，再對齊 64 KiB。`Name` 的雜湊（MurmurHash64A 種子 11 與 `mixHash`）存在建構子的純量區。
+- v3.0 寫出的是「空模組」的 `ModuleData`：`import Init`（一般與 meta 各一筆）、沒有常數、兩筆環境擴充
+  （`modPkgExt`、`deprecatedModuleExt`）。對空的 Lean 檔，結果與 `lean -o` 逐位元相同；真 Lean 可以 `import` 它，
+  `ruolean inspect` 讀得懂。程式裡的定義：IR 見第 10 節（v3.1），常數（kernel `Expr`）在 v3.3。
+
+
+## 10. Lean IR 輸出（v3.1）
+
+- `LEAN0_OPTS=--olean-ir=<模組名> lean0 X.lean > X.olean`，或 `lean0 X.lean -o X.olean` 搭配同一個 `LEAN0_OPTS`。
+  產生的 `.olean` 在 `Lean.IR.declMapExt` 裡放 Lean 4.36 的 `IR.Decl`，可用
+  `LEAN_LIB=<lean>/lib/lean ruolean run X.olean main [參數…]` 執行。
+- 宣告名稱是 `_lean0.<原名>`；入口是 `main`：`def main : IO Unit` 對應 `main (w : void)`，
+  `def main (args : List String)` 對應 `main (args : tobj) (w : void)`，純值的 `main` 會印出結果。
+- 型別一律是 `tobj`（Nat、Char 等都是 boxed），呼叫 `Init` 外部函式時依呼叫慣例表（`irSig`）
+  轉成 `u8`/`u32`/`u64`/`float` 等純量；`IO` 函式傳 `◾` 當 world，取 `EST.Out` 的欄位 0。
+- prelude 有一份 IR 專用版本（`irPreludeSrc`，函式名 `ir_<內建名>`），用 `Init` 的 `String`、`Array`、
+  `ByteArray`、`Int`、`Float` 外部函式實作 lean0 的內建原語；只會寫出從 `main` 可達的宣告。
+- 限制：RC 只 inc 不 dec（不會出錯但記憶體只增不減、沒有就地更新）；Lean 字串必須是合法 UTF-8，
+  所以在非字元邊界切開的位元組字串操作結果會不同；`@[extern]`／`#ext:` FFI 尚不支援。
+- 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加自我編譯比對）。
