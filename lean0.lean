@@ -13127,21 +13127,24 @@ partial def qPPIf (hdr : List QF) (t : QF) (e : QF) (p : Nat) : QF :=
   qfParen (qPr p > 1022) (QF.opn (qfN (QF.group (qfCat [QF.group (qfCat [QF.nest 2 (qfCat hdr), QF.line, t]) true,
     QF.dedent 2 QF.line, QF.group (qfCat [qfT "else", QF.line, e]) true]) false)))
 
--- ∃ x y, p：連續的 Exists fun 併在一起
-partial def qPPExists (s : QS) (e : QE) (acc : List String) (p : Nat) : QF :=
-  (let isEx := (match qeHead e with
-     | QE.cn c _ => strEq c "Exists" && (qeArgs e).length == 2 && (match qNth (qeArgs e) 1 with
-       | QE.lam _ _ _ _ => true
-       | _ => false)
-     | _ => false);
-   if isEx then
-     (match qNth (qeArgs e) 1 with
-      | QE.lam n bi t b =>
-        (let x := s.nx; let s2 := qAddB s n bi t b false;
-         qPPExists s2 (qeInst b 0 (QE.fv x)) (qDispName (qLastDn s2) :: acc) p)
-      | _ => qfT "?")
-   else
-     qfParen (qPr p > 1022) (QF.opn (qfN (qfCat [qfT "∃", QF.line, qfLines (acc.reverse.map qfT), qfT ",", QF.line, qPP s e 10000]))))
+-- ∃ x y, p：連續的 Exists fun 併在一起（lam 是 Exists 的述詞）
+partial def qPPExists (s : QS) (lam : QE) (acc : List String) (p : Nat) : QF :=
+  match lam with
+  | QE.lam n bi t b =>
+    (let x := s.nx; let s2 := qAddB s n bi t b false;
+     let acc2 := qDispName (qLastDn s2) :: acc;
+     let body := qeInst b 0 (QE.fv x);
+     let inner := (match qeHead body with
+       | QE.cn c _ => if strEq c "Exists" && (qeArgs body).length == 2 then
+           (match qNth (qeArgs body) 1 with
+            | QE.lam _ _ _ _ => some (qNth (qeArgs body) 1)
+            | _ => none)
+         else none
+       | _ => none);
+     match inner with
+     | some l2 => qPPExists s2 l2 acc2 p
+     | none => qfParen (qPr p > 1022) (QF.opn (qfN (qfCat [qfT "∃", QF.line, qfLines (acc2.reverse.map qfT), qfT ",", QF.line, qPP s2 body 10000]))))
+  | _ => qfT "?"
 
 -- app_unexpander：用明確引數改寫成記法
 partial def qPPUnexp (s : QS) (n : String) (xs : List QE) (p : Nat) : Option QF :=
@@ -13168,7 +13171,7 @@ partial def qPPUnexp (s : QS) (n : String) (xs : List QE) (p : Nat) : Option QF 
      some (qfN (qfCat [qPPLhs s (qNth xs 0), qfT "[", qPP s (qNth xs 1) 10000, qfT "]!"]))
    else if strEq n "Exists" && k == 1 then
      (match qNth xs 0 with
-      | QE.lam _ _ _ _ => some (qPPExists s (QE.app (QE.cn "Exists" QLs.nil) (qNth xs 0)) [] p)
+      | QE.lam _ _ _ _ => some (qPPExists s (qNth xs 0) [] p)
       | _ => none)
    else if strEq n "Subtype" && k == 1 then
      (match qNth xs 0 with
