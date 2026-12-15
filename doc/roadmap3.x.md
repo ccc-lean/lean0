@@ -46,7 +46,7 @@
 | v3.12 ✓ | Elab V：遞迴與 `do` | 結構遞迴（`brecOn`，含巢狀 match）、`termination_by` 前的簡單情形、`do` 記法（`←`、`let mut`、`for`、`if`、`return`、`unless`）、`deriving`（`Repr`、`BEq`、`Hashable`、`Inhabited`；`DecidableEq`／`Ord` 移到 v3.14）、結構預設值與結構實例 | 使用者檔案的遞迴函式與 `do` 程式產出的 olean 與真 Lean 相同，`leanchecker` 接受 |
 | v3.13 ✓ | 巨集與語法擴充 | `infixl`／`infixr`／`infix`／`prefix`／`postfix`／`notation`、`syntax`＋`macro_rules`、`macro`（樣板形式：右手邊是 `` `(…) ``），可擴充的 Pratt parser（詞法前把使用者符號換成佔位記號，前置／後置節點帶優先序）、照 Lean 產生 `ParserDescr` 常數與 app unexpander（`#check` 印出記法）；quotation 編譯出的 `_aux_…_macroRules_…`／`_unexpand_…` 常數與一般的 macro 程式移到 v4.1 | 記法、`syntax`／`macro_rules`／`macro` 的展開結果與 `ParserDescr` 常數與真 Lean 相同，`#check` 印出相同 |
 | v3.14 ✓ | Tactic I | `intro`/`exact`/`apply`/`rfl`/`rw`/`cases`/`induction`（加上 `constructor`、`have`、`show`、`exfalso`、`trivial`、`assumption`、`<;>`），證明項照 Lean 的形狀產生、由 kernel 驗證 | `Init` 中簡單引理（`Nat.add_comm` 量級）可證，證明項與真 Lean 相同 |
-| v3.15 | Tactic II | `simp`（含 simp set、`@[simp]` 屬性）、`omega`、`decide` | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用） |
+| v3.15 ✓ | Tactic II | `decide`、`simp`（全域 simp set 的 DiscrTree 查詢、`simp only`、`simp [h, f, ←e]`、`simp at h`／`at *`、Nat 的 simproc、`ite`／`dite` 化簡、交換律類引理照 `acLt` 排序、使用者 `@[simp]`、`simp [f]` 產生 `f.eq_1`）、`defeqAttr` 標記；`omega` 與 simp 剩下的部分移到 v4.2，「`Init` 全部建置」併入 v3.16 | `simp`／`decide` 的測試檔產出的證明項與 olean 擴充項目與真 Lean 相同，`leanchecker` 接受 |
 | v3.16 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
 | v4.x | Mathlib 與速度 | 見 [roadmap4.x.md](roadmap4.x.md)：平行建置、`Std`／`Lean` 套件、Batteries／Aesop、Mathlib 的 tactic、全量建置與速度追平 | Mathlib 全部建置；時間與真 Lean 比較 |
 
@@ -227,3 +227,15 @@
   新測試 `tests/decl/tactic.lean`：43 個定理（`add_comm`、`add_assoc`、`zero_mul`、`List.length_append`、`and_swap`…），
   與真 Lean 的證明項相同，`leanchecker` 通過。還沒做：`rw … at *`、`induction`／`cases` 的相依假設（revert）、有 index 的型別、
   `case`、`(xs ++ []).length` 這種 `binop%` 葉子型別含 metavariable 的情形。
+- 2026-12-15（v3.15）：Tactic II。`decide`：合成 `Decidable p`，kernel 化簡到 `isTrue`，產生 `of_decide_eq_true`。`simp` 照
+  `Lean.Meta.Simp` 的主迴圈：pre 重寫、pre simproc（`reduceIte`／`reduceDIte`）、`reduceStep`（含要展開的定義）、congruence、
+  post 重寫、post simproc（Nat 的 `reduceAdd`／`Mul`／`Sub`／`Div`／`Mod`／`Pow`／`Succ`、字面量的 `<`／`≤`／`=` 用
+  `eq_true_of_decide`）。全域 simp set 從 import 的 olean 讀出 `simpExtension` 的 DiscrTree 項目，依鍵查詢；交換律類引理
+  （perm）只在 `acLt` 判定變小時才用（LPO，instance 引數略過，fvar 照 local context 的順序，`Name.lt` 照 Lean）。
+  `rfl` 標記：import 的常數看 `Lean.defeqAttr`，本檔的定理看值是不是剛好 `:= rfl`（照 `MutualDef.lean` 的 `markDefEq`）。
+  `simp at h`／`at *` 照 `simpGoal`：有證明用 `Eq.mp` 加 `assertHypotheses`，沒有證明直接換型別，結果是 `False` 用
+  `False.elim` 關閉目標。`@[simp]` 屬性把定理加進本檔的 simp set 並寫進 olean；`simp [f]` 對非 reducible 的定義產生
+  `f.eq_1`（`backwardDefeqAttr`）並在 `reduceStep` 展開。新測試 `tests/decl/simp.lean`、`simp2.lean`。`omega` 的證明項
+  （`Lean.Elab.Tactic.Omega` 的線性組合證書）要逐字重現代價太高，移到 v4.2（Batteries 大量用到），屆時也考慮直接執行
+  Lean 自己的實作（v4.1 的 metaprogram 執行）。還沒做：非等式的 `@[simp]` 定理（`_simp_1` 輔助引理）、遞迴或 `match`
+  定義的 `simp [f]`、條件未定的 `ite` 自動 congruence、simp 的 bucket 快取（`simp.lean` 目前約 8 秒）。

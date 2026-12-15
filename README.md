@@ -99,6 +99,16 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.15 变更（Tactic II）
+
+- `decide`：合成 `Decidable p` 实例，kernel 化简到 `isTrue`，产生 `of_decide_eq_true`。
+- `simp`：照 `Lean.Meta.Simp` 的主循环（pre 重写、`reduceIte`／`reduceDIte`、`reduceStep`、congruence、post 重写、Nat simproc），
+  全域 simp set 从 import 的 olean 读出 `simpExtension` 的 DiscrTree；交换律类引理照 `acLt`（LPO）只往较小的方向重写。
+- `simp only`、`simp [h, f, ← e]`、`simp at h`／`at *`（`Eq.mp`＋`assertHypotheses`，结果是 `False` 时关闭目标）。
+- `@[simp]` 属性写进 olean 的 `simpExtension`；`:= rfl` 的定理标记 `defeqAttr`；`simp [f]` 产生 `f.eq_1` 并展开定义。
+- `omega` 移到 v4.2。
+- 测试：新增 `tests/decl/simp.lean`、`simp2.lean`，证明项与 olean 扩充项目和真 Lean 相同。
+
 ## v3.14 变更（Tactic I）
 
 - `by` 区块：`rfl`、`exact`、`intro`／`intros`、`apply`、`constructor`、`·`、`rw`／`rewrite`（`←`、多条规则、`at h`）、

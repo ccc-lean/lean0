@@ -340,7 +340,12 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
 - v3.14：
   - tactic：`rfl`、`exact`、`intro`／`intros`、`apply`、`constructor`、`·`、`rw`／`rewrite`（`←`、`at h`）、`induction x with | c xs => …`、
     `cases x with …`（沒有 `with` 時依建構子順序留下目標）、`have`、`show`、`exfalso`、`trivial`、`assumption`、`t1 <;> t2`、`;`。
-  - 還不支援：`rw … at *`、`induction`／`cases` 的目標依賴其他假設（要 revert）、有 index 的歸納型別、`case` 標籤、`simp`／`omega`／`decide`（v3.15）。
+  - 還不支援：`rw … at *`、`induction`／`cases` 的目標依賴其他假設（要 revert）、有 index 的歸納型別、`case` 標籤。
+- v3.15：
+  - `decide`；`simp`、`simp only`、`simp [h, f, ← e]`、`simp at h`／`at h₁ h₂`／`at *`／`at h ⊢`（全域 simp set、Nat 字面量運算、
+    `if … then … else` 條件已知時化簡、交換律類引理照 Lean 的順序只往「較小」的方向重寫）。
+  - `@[simp] theorem …`（結論是等式）加進 simp set 並寫進 olean；`theorem … := rfl` 照 Lean 標記為 defeq。
+  - 還不支援：`omega`（v4.2）、非等式的 `@[simp]`、遞迴或 `match` 定義的 `simp [f]`、`simp_all`、`simp?`。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean
