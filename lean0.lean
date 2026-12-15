@@ -11577,6 +11577,7 @@ structure QEnv where
   coes : List (String × List Nat)
   sts : List (String × List (String × String))
   anons : List String
+  mats : List (String × (List Nat × List String))
   deriving Inhabited
 
 def qBk (h : Nat) : Nat := h % 65536
@@ -11620,18 +11621,34 @@ def qStructs (fs : List OF) : List (String × List (String × String)) :=
 def qAnons (fs : List OF) : List String :=
   (ofExt fs "Lean.ppUsingAnonymousConstructorAttr").map (fun n => ofName fs n)
 
-partial def qLoad (lib : String) (ms : List String) (mi : Nat) (mods : Array (List OF)) (t : Array (List QIx)) (als : List (String × String)) (cs : List (String × List Nat)) (sts : List (String × List (String × String))) (ans : List String) : QEnv :=
+-- match 輔助函數（Match.Extension：名稱 → ([numParams, numDiscrs, 各分支參數個數…], 各 discr 的 h 名稱或 "")）
+def qOptName (fs : List OF) (o : Nat) : String :=
+  if o % 2 == 1 then "" else if ofTag fs o == 1 then ofName fs (ofFld fs o 0) else ""
+
+def qDiscrH (fs : List OF) (d : Nat) : String :=
+  if d % 2 == 1 then "" else if ofTag fs d == 0 then qOptName fs (ofFld fs d 0) else qOptName fs d
+
+def qMatchers (fs : List OF) : List (String × (List Nat × List String)) :=
+  (ofExt fs "Lean.Meta.Match.Extension.extension").map (fun en =>
+    (let mi := ofFld fs en 1;
+     let hs := (ofArr fs (ofFld fs mi 4)).map (fun d => qDiscrH fs d);
+     let neq := (hs.filter (fun h => !(strEq h ""))).length;
+     let alts := (ofArr fs (ofFld fs mi 2)).map (fun ai =>
+       ofNat (ofFld fs ai 0) + ofNat (ofFld fs ai 1) + ofScB fs ai 0 + neq);
+     (ofName fs (ofFld fs en 0), ([ofNat (ofFld fs mi 0), ofNat (ofFld fs mi 1)] ++ alts, hs))))
+
+partial def qLoad (lib : String) (ms : List String) (mi : Nat) (mods : Array (List OF)) (t : Array (List QIx)) (als : List (String × String)) (cs : List (String × List Nat)) (sts : List (String × List (String × String))) (ans : List String) (mts : List (String × (List Nat × List String))) : QEnv :=
   match ms with
-  | [] => QEnv.mk mods t als cs sts ans
+  | [] => QEnv.mk mods t als cs sts ans mts
   | m :: r =>
     (let fs := ofOpen (ofModPath lib m ".olean");
      let root := ofRoot fs;
      let nms := ofFld fs root 1;
      let t2 := qIdxMod fs mi nms (ofFld fs root 2) 0 (ofArrN fs nms) t;
-     qLoad lib r (mi + 1) (mods.push fs) t2 (qAliases fs ++ als) (qCoes fs ++ cs) (qStructs fs ++ sts) (qAnons fs ++ ans))
+     qLoad lib r (mi + 1) (mods.push fs) t2 (qAliases fs ++ als) (qCoes fs ++ cs) (qStructs fs ++ sts) (qAnons fs ++ ans) (qMatchers fs ++ mts))
 
 def qEnvLoad (lib : String) : QEnv :=
-  qLoad lib (ofModules lib "Init") 0 Array.empty (Array.replicate 65536 []) [] [] [] []
+  qLoad lib (ofModules lib "Init") 0 Array.empty (Array.replicate 65536 []) [] [] [] [] []
 
 -- 找到的常數：所在檔案與 ConstantInfo 的位址
 structure QC where
@@ -12954,6 +12971,11 @@ partial def qCtxUses (xs : List QD) (nm : String) : Bool :=
   | [] => false
   | d :: r => strEq (qDispName d.dn) nm || qCtxUses r nm
 
+partial def qNth1 (xs : List String) (i : Nat) : String :=
+  match xs with
+  | [] => ""
+  | x :: r => if i == 0 then x else qNth1 r (i - 1)
+
 partial def qFreshIdx (s : QS) (base : String) (i : Nat) : String :=
   (let c := base ++ "_" ++ toString i;
    if qCtxUses s.ctx c then qFreshIdx s base (i + 1) else c)
@@ -13017,6 +13039,26 @@ def qStructApp (s : QS) (e : QE) : Option (String × (List (String × String) ×
         | _ => none)
      else none)
   | _ => none
+
+partial def qMatLook (xs : List (String × (List Nat × List String))) (n : String) : Option (List Nat × List String) :=
+  match xs with
+  | [] => none
+  | (m, v) :: r => if strEq m n then some v else qMatLook r n
+
+partial def qPiInst (s : QS) (t : QE) (ags : List QE) : QE :=
+  match ags with
+  | [] => t
+  | a :: r => (match qWhnf s t with
+    | QE.pi _ _ _ b => qPiInst s (qeInst b 0 a) r
+    | _ => t)
+
+-- 數到第 k 個 pi 綁定子之後的本體，同時加入區域變數（名稱用 ns）
+partial def qPiOpen (s : QS) (t : QE) (ns : List String) : QS × QE :=
+  match ns with
+  | [] => (s, t)
+  | n :: r => (match qWhnf s t with
+    | QE.pi _ bi d b => (let x := s.nx; qPiOpen (qAddLocal s n bi d) (qeInst b 0 (QE.fv x)) r)
+    | _ => (s, t))
 
 partial def qCoeLook (cs : List (String × List Nat)) (n : String) : List Nat :=
   match cs with
@@ -13172,7 +13214,75 @@ partial def qPPStruct0 (s : QS) (n : String) (h : QE) (ags : List QE) : Option Q
        else some (qfN (qfCat [qfT "{", QF.line, qfCommas fl, qfT " }"])))
   | none => none
 
+-- 分支的右邊：跳過 k 個綁定子（不是 lambda 時 eta 展開），回傳 (變數名, 右邊)
+partial def qAltRhs (s : QS) (e : QE) (k : Nat) (hs : List String) (acc : List String) : List String × QF :=
+  if k == 0 then (acc.reverse, qPP s e 10000)
+  else (match e with
+    | QE.lam n bi t b =>
+      (let x := s.nx;
+       let base := qDispName n;
+       let s2 := (if k <= hs.length then qAddLocal s (qNth1 hs (hs.length - k)) bi t
+         else if acc.any (fun a => strEq a (qDispName (qBinderName s n b))) then qAddLocal s (qFreshIdx s base 1) bi t
+         else qAddB s n bi t b false);
+       qAltRhs s2 (qeInst b 0 (QE.fv x)) (k - 1) hs (qDispName (qLastDn s2) :: acc))
+    | _ => (match qWhnf s (qInfer s e) with
+      | QE.pi n bi t _ =>
+        (let isUnit := (match qWhnf s t with
+           | QE.cn c _ => strEq c "Unit" || strEq c "PUnit"
+           | _ => false);
+         if isUnit then qAltRhs s (QE.lam n bi t (QE.app e (QE.cn "Unit.unit" QLs.nil))) k hs acc
+         else qAltRhs s (QE.lam n bi t (QE.app e (QE.bv 0))) k hs acc)
+      | _ => (acc.reverse, qPP s e 10000)))
+
+partial def qPPMatch (s : QS) (n : String) (h : QE) (ags : List QE) (p : Nat) : Option QF :=
+  match qMatLook s.env.mats n with
+  | some (np :: nd :: alts, hs) =>
+    (let ar := np + 1 + nd + alts.length;
+     if ags.length < ar then none
+     else
+       (let ps := ags.take np;
+        let discrs := (ags.drop (np + 1)).take nd;
+        let altAs := (ags.drop (np + 1 + nd)).take alts.length;
+        let ty0 := qPiInst s (qInfer s h) ps;
+        -- motive 換成新的區域變數，讓分支型別的本體是 motive p1 … pn
+        let mx := s.nx;
+        let sM := qAddLocal s "motive" 0 (QE.sort QL.zero);
+        let ty1 := (match qWhnf s ty0 with
+          | QE.pi _ _ _ b => qPiInst sM (qeInst b 0 (QE.fv mx)) discrs
+          | _ => ty0);
+        let hns := hs.filter (fun x => !(strEq x ""));
+        let altFs := qPPAlts sM ty1 altAs alts hns s;
+        let dF := qfCommas ((discrs.zip hs).map (fun q => (match q with
+          | (d, hn) => if strEq hn "" then qPP s d 10000 else qfCat [qfT (hn ++ " :"), QF.line, qPP s d 10000])));
+        let mf := QF.opn (qfN (qfCat [qfT "match", QF.line, dF, qfT " with", QF.dedent 2 (qfCat altFs)]));
+        if ags.length == ar then some (qfParen (qPr p > 1022) mf)
+        else some (qfParen (qPr p > 1024) (qfN (qfLines (qfParen true mf :: qPPArgs s (ags.drop ar)))))))
+  | _ => none
+
+-- 每個分支：| pats => rhs（模式來自 matcher 型別中分支綁定子的型別）
+partial def qPPAlts (sM : QS) (ty : QE) (altAs : List QE) (ks : List Nat) (hns : List String) (s : QS) : List QF :=
+  match altAs with
+  | [] => []
+  | a :: r => (match ks with
+    | k :: kr => (match qWhnf sM ty with
+      | QE.pi _ _ at0 b =>
+        (let rr := qAltRhs s a k hns [];
+         let names := (match rr with
+           | (ns, _) => ns);
+         let rhs := (match rr with
+           | (_, f) => f);
+         let op := qPiOpen s at0 names;
+         let pats := (match op with
+           | (s2, body) => (qeArgs body).map (fun x => qPP s2 x 10000));
+         qfCat [qfT "\n", qfT "|", QF.line, QF.nest 2 (qfCat [qfCommas pats, qfT " =>", QF.line, rhs])] ::
+           qPPAlts sM (qeInst b 0 a) r kr hns s)
+      | _ => [])
+    | [] => [])
+
 partial def qPPConstApp (s : QS) (n : String) (h : QE) (ags : List QE) (p : Nat) : QF :=
+  match qPPMatch s n h ags p with
+  | some f => f
+  | none =>
   match qPPStruct s n h ags with
   | some f => f
   | none =>
