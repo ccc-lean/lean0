@@ -13146,7 +13146,18 @@ partial def qStFields (s : QS) (fs : List (String × String)) (vs : List QE) : L
      | some xs => xs ++ rest
      | none => qfN (qfCat [qfT (fnm ++ " :="), QF.line, qPP s v 10000]) :: rest)
 
+-- 範圍記法 a...=b 等（名稱 → [左符號, 中符號]，"" 表示沒有那一邊）
+def qRangeSyms (n : String) : List String :=
+  if strEq n "Std.Rcc.mk" then ["", "...="] else if strEq n "Std.Rco.mk" then ["", "..."]
+  else if strEq n "Std.Roc.mk" then ["", "<...="] else if strEq n "Std.Roo.mk" then ["", "<..."]
+  else if strEq n "Std.Rci.mk" then ["", "...*"] else if strEq n "Std.Roi.mk" then ["", "<...*"]
+  else if strEq n "Std.Ric.mk" then ["*...=", ""] else if strEq n "Std.Rio.mk" then ["*...", ""]
+  else if strEq n "Std.Rii.mk" then ["*...*", ""] else []
+
 partial def qPPStruct (s : QS) (n : String) (h : QE) (ags : List QE) : Option QF :=
+  if !(qRangeSyms n).isEmpty then none else qPPStruct0 s n h ags
+
+partial def qPPStruct0 (s : QS) (n : String) (h : QE) (ags : List QE) : Option QF :=
   match qStructApp s (qeMkApp h ags) with
   | some (sn, (fs, np)) =>
     if s.env.anons.any (fun a => strEq a sn) then
@@ -13249,6 +13260,16 @@ partial def qPPUnexp (s : QS) (n : String) (xs : List QE) (p : Nat) : Option QF 
       | QE.lam bn bbi bt bb =>
         (let x := s.nx; let s2 := qAddB s bn bbi bt bb false;
          some (qfN (qfCat [qfT "{ ", qfT (qDispName (qLastDn s2)), qfT " //", QF.line, qPP s2 (qeInst bb 0 (QE.fv x)) 10000, qfT " }"])))
+      | _ => none)
+   else if !(qRangeSyms n).isEmpty then
+     (match qRangeSyms n with
+      | [pre, mid] =>
+        if strEq pre "" then
+          (if k == 2 then some (qfParen (qPr p > 51) (qfN (qfCat [qPP s (qNth xs 0) 52, qfT mid, qPP s (qNth xs 1) 10052])))
+           else if k == 1 then some (qfParen (qPr p > 51) (qfN (qfCat [qPP s (qNth xs 0) 52, qfT mid])))
+           else none)
+        else if k == 1 then some (qfParen (!(qRm p) && qPr p > 52) (qfN (qfCat [qfT pre, qPP s (qNth xs 0) 10052])))
+        else if k == 0 then some (qfT pre) else none
       | _ => none)
    else if strEq n "Unit.unit" && k == 0 then some (qfT "()")
    else if strEq n "Char.ofNat" && k == 1 then
