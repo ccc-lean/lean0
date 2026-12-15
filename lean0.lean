@@ -12708,7 +12708,7 @@ def qNotations : List QNt :=
    QNt.mk "HShiftRight.hShiftRight" 6 4 5 ">>>" 75 75 76,
    QNt.mk "and" 2 0 1 "&&" 35 35 36, QNt.mk "or" 2 0 1 "||" 30 30 31,
    QNt.mk "Bool.and" 2 0 1 "&&" 35 35 36, QNt.mk "Bool.or" 2 0 1 "||" 30 30 31, QNt.mk "Bool.xor" 2 0 1 "^^" 33 33 34,
-   QNt.mk "Functor.map" 6 4 5 "<$>" 100 101 100]
+   QNt.mk "Functor.map" 6 4 5 "<$>" 100 101 100, QNt.mk "HSMul.hSMul" 6 4 5 "•" 73 74 73]
 
 -- 前綴記法：名稱、引數個數、運算元位置、符號、優先序、運算元優先序
 structure QPre where
@@ -13206,8 +13206,16 @@ partial def qGroup (s : QS) (e : QE) (bi : Nat) (t : QE) (ns : List String) (sig
         | [] => false) && bj != 3 && (qeHasBv b 0 || bj != 0 || sig) && !(sig && qSigInacc s n && !(qeHasBv b 0)) then
       (let x := s.nx; let s2 := qAddB s n bj u b sig;
        qGroup s2 (qeInst b 0 (QE.fv x)) bi t (qLastDn s2 :: ns) sig)
-    else QGR.mk (qBdF bi (ns.reverse.map qDispName) (qPP s t 10000)) e s
-  | _ => QGR.mk (qBdF bi (ns.reverse.map qDispName) (qPP s t 10000)) e s
+    else QGR.mk (qBdF bi (ns.reverse.map qDispName) (qBdTy s t sig bi)) e s
+  | _ => QGR.mk (qBdF bi (ns.reverse.map qDispName) (qBdTy s t sig bi)) e s
+
+-- 簽名裡的 optParam：(x : T := d)
+partial def qBdTy (s : QS) (t : QE) (sig : Bool) (bi : Nat) : QF :=
+  match (if sig && bi == 0 then qOptDef t else none) with
+  | some d => (match t with
+    | QE.app (QE.app _ ty) _ => qfCat [qPP s ty 10000, qfT " :=", QF.line, qPP s d 10000]
+    | _ => qPP s t 10000)
+  | none => qPP s t 10000
 
 -- ∀ 的綁定子：連續的依值或非明確綁定子
 partial def qForallBs (s : QS) (e : QE) (acc : List QF) : QGR :=
