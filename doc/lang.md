@@ -209,7 +209,7 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   `ruolean inspect` 讀得懂。程式裡的定義：IR 見第 10 節（v3.1），常數（kernel `Expr`）在 v3.3。
 
 
-## 10. Lean IR 輸出（v3.1–v3.3）
+## 10. Lean IR 輸出（v3.1–v3.4）
 
 - `LEAN0_OPTS=--olean-ir=<模組名> lean0 X.lean > X.olean`，或 `lean0 X.lean -o X.olean` 搭配同一個 `LEAN0_OPTS`。
   產生的 `.olean` 在 `Lean.IR.declMapExt` 裡放 Lean 4.36 的 `IR.Decl`，可用
@@ -231,7 +231,7 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   - `main` 寫成 `opaque main : IO Unit`（或 `List String → IO UInt32`），`#eval main` 執行 lean0 產生的 IR。
   - 使用者寫的一階純函式（至少一個參數，參數與回傳型別都是 `Nat`、`String`、`Bool`、`Char`，或它們的
     `List`／`Option`／`Array`）寫成同名的 `opaque` 常數，參數名稱沿用原始碼；IR 端多一個同名別名宣告呼叫 `_lean0.<原名>`。
-    回傳 `IO`、多型、用到使用者自訂型別或函式型別的宣告暫不匯出（v3.4）。
+    回傳 `IO`、多型或用到函式型別的宣告暫不匯出（v3.5）；用到使用者型別的見下面 v3.4。
   - `opaque` 的值是型別的一個居民（`0`、`""`、`false`、`[]`、`none`、`#[]`，`IO α` 用 `fun w => EST.Out.ok v w`），
     只給 kernel 檢查用；執行時用的是 IR。
   - kernel `Expr` 的 `data` 欄位（雜湊、深度、旗標、鬆綁 bvar 範圍）照 Lean 4.36 的計算公式產生，錯了真 Lean 的
@@ -239,9 +239,27 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   - 另外寫出 LCNF 的 impure 簽名（`Lean.Compiler.LCNF.impureSigExt`：參數的 IR 型別與借用旗標），真 Lean 的 `#eval`
     編譯呼叫端時要用；其餘 IR 宣告名稱列在 `extraConstNames`，IR 直譯器才找得到所在模組。
   - 匯出的名稱若與 `Init` 相同（例如 lean0 允許、真 Lean 不允許的 `def flip`），真 Lean `import` 會失敗。
-- 限制：Lean 字串必須是合法 UTF-8，所以在非字元邊界切開的位元組字串操作結果會不同；`@[extern]`／`#ext:` FFI 尚不支援（v3.4）。
+- 使用者型別（v3.4）：哨兵 `__preludeEnd` 之後的 `inductive`／`structure` 也寫成 kernel 常數，真 Lean `import` 後可以
+  `match`、寫結構遞迴、用 `{ x := 1, s := "a" }`、`p.x`、`{ p with x := 2 }`，`#eval` 也能編譯用到它們的程式：
+  - 依相依關係分成 mutual 區塊（互相可達的型別一組）；nested（欄位是 `List T` 之類含區塊型別的型別）、reflexive
+    （函式型別的遞迴欄位）、用到不認識型別的整個區塊跳過。型別的 universe 固定是 `Type`，型別參數都是 `Type`。
+  - 每個型別寫出 `inductInfo`、各建構子的 `ctorInfo`、`T.rec`（`recInfo`，含規則）、`T.casesOn`；遞迴的單一型別另有
+    `T.below`、`T.brecOn.go`、`T.brecOn`；`structure` 另有投影函式 `S.f`（值是 `Expr.proj`）與 `S.mk._flat_ctor`。
+    形狀照 Lean 的產生方式，`tools/olean_cmp.lean` 會與真 Lean 編同一個檔案的結果逐項比對。
+  - 編譯器快取：真 Lean 對匯入的型別不重算，要由定義型別的模組寫好。`monoTypeExt`（型別 := `lcErased`，建構子 :=
+    `∀ {a : lcErased}, 欄位的 mono 型別 → …`，型別參數變成 `lcAny`、`Char` 變 `UInt32`、`Unit` 變 `PUnit`、trivial 結構換成它的欄位）、
+    `trivialStructureInfoExt`／`impureTrivialStructureInfoExt`（非遞迴、單一建構子、恰好一個欄位）、`impureTypeExt`
+    （沒有欄位的建構子全部是 → `tagged`／`UInt8`／`UInt16`；都有欄位 → `obj`；混合 → `tobj`）、`ctorLayoutExt`（物件欄位依序編號，
+    `USize` 接在後面，純量欄位依 8／4／2／1 位元組排位移），以及 `structureExt`、`projectionFnInfoExt`、`auxRecExt`。
+  - 參數或回傳是使用者型別的函式只在 lean0 與真 Lean 的值表示法相同時匯出：型別不是 trivial 結構、IR 型別是
+    `obj`／`tobj`／`tagged`，每個欄位都是物件欄位（型別參數、`Nat`、`String`、`List`／`Option`／`Array`、同樣安全的使用者型別）。
+    列舉型別（每個建構子都沒有欄位）在簽名裡寫成 `tobj`，真 Lean 呼叫端會 box 成 `box(cidx)`，與 lean0 相同。
+    有 `Bool`、`Char`、`UInt*`、`Unit`、函式欄位或列舉欄位的型別，真 Lean 存成純量或拆掉外殼，所以不匯出。
+    `opaque` 的值用第一個欄位都有預設值的建構子組出。
+- 限制：Lean 字串必須是合法 UTF-8，所以在非字元邊界切開的位元組字串操作結果會不同；`@[extern]`／`#ext:` FFI 尚不支援（v3.5）。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean
   `import` 後 `#eval main` 輸出必須與黃金檔相同、`leanchecker` 必須通過；`tests/import/*.use.lean` 檢查匯出函式的
-  `#check`／`#eval`；`SELF=1` 再 `import` lean0 自己的 IR `.olean` 並呼叫它的函式。
+  `#check`／`#eval`；`tests/import/*.cmp`（v3.4）讓同名測試由真 Lean 與 lean0 各編一次，用 `tools/olean_cmp.lean` 比對常數與編譯器快取；
+  `SELF=1` 再 `import` lean0 自己的 IR `.olean` 並呼叫它的函式，也把 lean0 自己的型別與真 Lean 編出的比對。

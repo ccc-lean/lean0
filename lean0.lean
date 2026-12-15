@@ -10670,7 +10670,7 @@ def usageMsg : String :=
 
 def main (args : List String) : IO UInt32 := do
   if args.contains "--version" then
-    IO.println "lean0 v3.3"
+    IO.println "lean0 v3.4"
     return 0
   if args.contains "--help" then
     IO.println usageMsg

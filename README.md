@@ -99,6 +99,17 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.4 变更（kernel 常数 II：使用者型别）
+
+- 使用者的 `inductive`／`structure` 也写成 kernel 常数（`inductInfo`、`ctorInfo`、`recInfo`、`casesOn`、`below`／`brecOn`、
+  投影函数、`_flat_ctor`），并写出编译器快取（mono／impure 型别、建构子 layout、`structureExt`）。
+  真 Lean `import` 后可以对这些型别 `match`、写结构递回、用 `{ x := … }`／`p.x`／`with`，`#eval` 也能编译。
+- 参数或回传是使用者型别的函数，只要 lean0 与真 Lean 的值表示法相同（没有 `Bool`／`Char` 纯量栏位、不是 trivial 结构；
+  列举可以）也汇出：lean0 自己汇出的函数从 151 个增加到 691 个，真 Lean 可以直接 `#eval compile "…" "" ""`。
+- 新工具 `tools/olean_cmp.lean`：把 lean0 写出的常数与快取和真 Lean 编同一个档案的结果逐项比对；
+  `tests/io_inductive.lean` 与 lean0 自己（625 个常数、930 个快取项目）全部相同。纳入 `tools/import_test.sh`。
+- 新测试：`tests/io_inductive.lean`、`tests/import/io_inductive.use.lean`（`match`、结构递回、结构实例、汇出函数）。
+
 ## v3.3 变更（kernel 常数：真 Lean 可以 import）
 
 - IR `.olean` 现在带 kernel 常数：真 Lean `import X` 之后可以 `#check main`、`#eval main`；
