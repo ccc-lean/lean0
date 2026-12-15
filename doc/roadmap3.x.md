@@ -47,7 +47,9 @@
 | v3.13 ✓ | 巨集與語法擴充 | `infixl`／`infixr`／`infix`／`prefix`／`postfix`／`notation`、`syntax`＋`macro_rules`、`macro`（樣板形式：右手邊是 `` `(…) ``），可擴充的 Pratt parser（詞法前把使用者符號換成佔位記號，前置／後置節點帶優先序）、照 Lean 產生 `ParserDescr` 常數與 app unexpander（`#check` 印出記法）；quotation 編譯出的 `_aux_…_macroRules_…`／`_unexpand_…` 常數與一般的 macro 程式移到 v4.1 | 記法、`syntax`／`macro_rules`／`macro` 的展開結果與 `ParserDescr` 常數與真 Lean 相同，`#check` 印出相同 |
 | v3.14 ✓ | Tactic I | `intro`/`exact`/`apply`/`rfl`/`rw`/`cases`/`induction`（加上 `constructor`、`have`、`show`、`exfalso`、`trivial`、`assumption`、`<;>`），證明項照 Lean 的形狀產生、由 kernel 驗證 | `Init` 中簡單引理（`Nat.add_comm` 量級）可證，證明項與真 Lean 相同 |
 | v3.15 ✓ | Tactic II | `decide`、`simp`（全域 simp set 的 DiscrTree 查詢、`simp only`、`simp [h, f, ←e]`、`simp at h`／`at *`、Nat 的 simproc、`ite`／`dite` 化簡、交換律類引理照 `acLt` 排序、使用者 `@[simp]`、`simp [f]` 產生 `f.eq_1`）、`defeqAttr` 標記；`omega` 與 simp 剩下的部分移到 v4.2，「`Init` 全部建置」併入 v3.16 | `simp`／`decide` 的測試檔產出的證明項與 olean 擴充項目與真 Lean 相同，`leanchecker` 接受 |
-| v3.16 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
+| v3.16 | Elab VI：依值 inductive | `inductive`／`structure`／`class` 改走依值 elaborator：任意型別的參數與 index、universe 多型與 `Prop`、結果 universe 的推斷、`extends`；kernel 的 `InductiveVal`／`ConstructorVal`／`RecursorVal`（含 rule、大消去判定）與輔助常數（`casesOn`、`recOn`、`noConfusionType`、`noConfusion`、`ctorIdx`、`injEq`／`inj`、`sizeOf`、`below`／`brecOn`、投影）照 Lean 產生；檔頭（`module`、`prelude`、`import`）只載入 import 閉包 | 依值型別的 inductive 測試檔產出的常數與擴充項目與真 Lean 相同；真 `Init` 檔案裡「無法產生 inductive」的錯誤消失 |
+| v3.17 | Init 逐檔 | 逐一以 lean0 elaborate 真 `Init` 的 667 個檔案，依錯誤統計補齊：`instance`、記法與 `macro_rules` 的其他形式、`where`／`termination_by`、模組系統（`public`／`private`、`@[expose]`）等 | `Init` 的檔案 elaborate 沒有錯誤的比例 ≥ 80%（v3.15 時是 185／667）；產出的 olean 抽樣與真 Lean 相同 |
+| v3.18 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用）；lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
 | v4.x | Mathlib 與速度 | 見 [roadmap4.x.md](roadmap4.x.md)：平行建置、`Std`／`Lean` 套件、Batteries／Aesop、Mathlib 的 tactic、全量建置與速度追平 | Mathlib 全部建置；時間與真 Lean 比較 |
 
 ## 3. 速度目標
@@ -239,3 +241,6 @@
   （`Lean.Elab.Tactic.Omega` 的線性組合證書）要逐字重現代價太高，移到 v4.2（Batteries 大量用到），屆時也考慮直接執行
   Lean 自己的實作（v4.1 的 metaprogram 執行）。還沒做：非等式的 `@[simp]` 定理（`_simp_1` 輔助引理）、遞迴或 `match`
   定義的 `simp [f]`、條件未定的 `ite` 自動 congruence、simp 的 bucket 快取（`simp.lean` 目前約 8 秒）。
+- 2026-12-15（規劃調整）：v3.15 之後用 lean0 逐一 elaborate 真 `Init` 的 667 個檔案，185 個沒有錯誤；最多的錯誤是
+  「無法產生 inductive 的常數」（67 個檔案）：v3.4 的 inductive 產生器只認得非依值的 `Ty` 與固定的幾個 `Init` 型別。
+  因此原本的 v3.16（自舉）拆成三版：v3.16 依值 inductive、v3.17 `Init` 逐檔、v3.18 自舉。
