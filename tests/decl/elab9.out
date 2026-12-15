@@ -1,0 +1,3 @@
+s3 : { x // x = 3 }
+fun v => v.property : ∀ (v : { x // x > 0 }), v.val > 0
+g4 : (n : Nat) → n > 0 → Fin (n + 1)
