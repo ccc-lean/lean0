@@ -42,19 +42,20 @@
 | v3.8 ✅ | 印出 | 真正的排版器（Lean 的 `Format`：group／nest／fill、寬度 120）、更多記法與 unexpander（`∃`、`{ x // p }`、`xs[i]`、`#[…]`、`if then else`、`↑` coercion、位元運算、結構實例 `{ x := … }`、`⟨…⟩`）、`pp.proofs` 的 `⋯`、optParam 預設值省略、未用綁定子的命名 | `Init` 抽樣 1810 條中 1738 條（96%）與真 Lean 逐字相同；另有 96 條記法 `#check` 逐字相同 |
 | v3.9 ✅ | Elab II | 型別類別合成（從 `Init` 讀 instance、預設 instance、reducible；深度優先回溯、outParam、外層 metavariable 唯讀、卡住重試）、`binop%`／`binrel%`／`unop%`、數字字面值（`OfNat`／`OfScientific`）、coercion（`CoeT` 合成＋`expandCoe`，型別未知時延後）、區域 instance、optParam、`if`／`let`／`have`／`show`／`⟨…⟩`／`#[…]`／`xs[i]`／`s!`／`∃` | 新增 186 條 `#check`（型別類別、運算子、coercion…）與真 Lean 逐字相同；前兩版的 210 條與 `Init` 抽樣 1738 條不退步 |
 | v3.10 ✅ | Elab III | 宣告的 elaborate：`def`／`theorem`／`abbrev`／`example`、universe 參數與 level 語法、`namespace`／`section`／`open`／`universe`／`variable`；`match` 與等式風格的 `def` 編譯成 matcher（`f.match_N`：`casesOn`、自然數值用 `dite`、多型、定理、重用）；遞迴子的 iota 化簡；結果寫成 kernel 常數（`--elab-olean`） | 三個使用者檔案（`tests/decl/`）由 lean0 elaborate 並產出 olean，`leanchecker` 接受，46 個常數的型別與值與真 Lean 編同一檔案的結果逐項相同 |
-| v3.11 | Elab IV | `instance`（名稱、`instanceExtension`）、`structure`／`inductive` 的 elaborate（用 v3.4 的 kernel 常數產生器）、結構遞迴（`brecOn`）、`do` 記法 | 含這些宣告的使用者檔案產出的 olean 被 `leanchecker` 接受，常數與真 Lean 相同；真 Lean `import` 後可用 |
-| v3.12 | 巨集與語法擴充 | `syntax`／`macro_rules`／`notation`、可擴充 parser（Pratt＋token table） | `Init/Prelude.lean`、`Init/Core.lean` 剖析與展開結果與真 Lean 一致 |
-| v3.13 | Tactic I | `intro`/`exact`/`apply`/`rfl`/`rw`/`cases`/`induction`，證明由 kernel 驗證 | `Init` 中簡單引理（`Nat.add_comm` 量級）可證 |
-| v3.14 | Tactic II | `simp`（含 simp set、`@[simp]` 屬性）、`omega`、`decide` | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用） |
-| v3.15 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
-| v4.x | Mathlib | 補齊 Mathlib 用到的 tactic 與 elaborator 功能；平行建置 | Mathlib 全部建置；時間與真 Lean 比較 |
+| v3.11 ✅ | Elab IV：型別宣告 | `inductive`／`structure`／`class`／`instance` 的 elaborate：kernel 常數用 v3.4 的產生器，另照真 Lean 產生全部輔助常數（`recOn`、`ctorIdx`、`noConfusionType`／`noConfusion`、`ctorElim`、`C.elim`、`_sizeOf_1`／`_sizeOf_inst`／`sizeOf_spec`、`inj`／`injEq`、`brecOn.eq`）與環境擴充項目（reducible、protected、`noConfusionExt`、instance、simp、matcher、class、inline）；`.c` 前綴的建構子 | 含這些宣告的使用者檔案產出的 olean 被 `leanchecker` 接受，常數與擴充項目和真 Lean 逐項相同；真 Lean `import` 後 `simp`／`cases`／`induction`／`injection` 可用 |
+| v3.12 | Elab V：遞迴與 `do` | 結構遞迴（`brecOn`，含巢狀 match）、`termination_by` 前的簡單情形、`do` 記法（`←`、`let mut`、`for`、`if`、`return`、`unless`）、`deriving`（`Repr`、`BEq`、`DecidableEq`、`Inhabited`） | 使用者檔案的遞迴函式與 `do` 程式產出的 olean 與真 Lean 相同，`leanchecker` 接受 |
+| v3.13 | 巨集與語法擴充 | `syntax`／`macro_rules`／`notation`、可擴充 parser（Pratt＋token table） | `Init/Prelude.lean`、`Init/Core.lean` 剖析與展開結果與真 Lean 一致 |
+| v3.14 | Tactic I | `intro`/`exact`/`apply`/`rfl`/`rw`/`cases`/`induction`，證明由 kernel 驗證 | `Init` 中簡單引理（`Nat.add_comm` 量級）可證 |
+| v3.15 | Tactic II | `simp`（含 simp set、`@[simp]` 屬性）、`omega`、`decide` | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用） |
+| v3.16 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
+| v4.x | Mathlib 與速度 | 見 [roadmap4.x.md](roadmap4.x.md)：平行建置、`Std`／`Lean` 套件、Batteries／Aesop、Mathlib 的 tactic、全量建置與速度追平 | Mathlib 全部建置；時間與真 Lean 比較 |
 
 ## 3. 速度目標
 
 - v3.1 起每版記錄三個數字：lean0 自舉時間、`ruolean run` 執行 lean0 產物的
   時間、與真 Lean 編譯同一份程式的時間。
 - v3.10 起 elaboration 速度與真 Lean 比較（同一檔案、同一台機器）；目標是
-  v3.15 時在 `Init` 建置上不慢於真 Lean 的 1.5 倍，v4.x 追平或更快。
+  v3.16 時在 `Init` 建置上不慢於真 Lean 的 1.5 倍，v4.x 追平或更快（細節見 roadmap4.x.md）。
 - 加速手段：平行 elaborate（每個宣告獨立）、olean 以 mmap 載入、符號表
   雜湊化（v2.8 進行）、ruolean 的 JIT 機器碼快取。
 
@@ -174,3 +175,17 @@
   `∀ (a : Unit), p` 這種「定義域不是命題、本體是命題」的非依值 pi 照 Lean 印成 `∀`。新的 `tests/decl/`（basic、scope、match）
   與 `tools/decl_test.sh`：`#check` 與真 Lean 逐字相同，寫出的 olean 通過 `leanchecker`，用 `olean_cmp --all` 比對真 Lean 的每個常數。
   計畫調整：`instance`／`structure`／`inductive`／結構遞迴／`do` 移到新的 v3.11（Elab IV），之後各版順延一號。
+- 2026-12-15（v3.11）：Elab IV 的範圍改為「型別宣告」。`inductive`／`structure` 在 elaborate 路徑裡交給 v3.4 的 kernel
+  常數產生器，結果當成記憶體中的模組加進環境，之後的宣告可直接使用；另照真 Lean 產生全部輔助常數（`noConfusion` 家族的衛生
+  universe 名稱、`ctorElimType` 的二分 `cond`、`_impl` 是 unsafe 的 opaque 等）。真 Lean `import` 時還需要環境擴充項目，照真 Lean 的
+  編碼寫出：reducible／instance reducible、protected、`auxRecExt`、`sparseCasesOnExt`、`implementedBy`、`noConfusionExt`（regular／
+  perCtor）、namespace、`SizeOf` instance 與 `sizeOf_spec`／`injEq` 的 simp 項目（DiscrTree 鍵）、matcher 資訊、inline、completion 黑名單、
+  `classExtension`；依 `Name.quickLt` 排序。三個測試檔（共 233 個常數）的常數與擴充項目都和真 Lean 逐項相同，真 Lean `import` 後
+  `simp`（含 `simp [Col.isRed]` 展開 matcher）、`cases`、`induction`、`injection`、`noConfusion` 都能用。`class` 的投影是 `[self : C α]`、
+  沒有 sizeOf／inj。`instance` 照 `mkInstanceName` 取名（含 `_<模組>` 後綴與重名的 `_1`）、支援 `where`／`⟨…⟩`／`{ … }` 寫法與
+  `(priority := n)`，寫出 instance 擴充項目（DiscrTree 鍵、synthOrder），型別裡的 `OfNat T 0` 照真 Lean 改用原始字面值；真 Lean `import` 後
+  `decide`、`rfl` 與 `#synth` 都與匯入真 Lean 的 olean 相同。`namespace`／`section` 登記的 namespace、`abbrev` 的 inline 項目也補上。
+  新測試 `tests/decl/types.lean`（221 個常數、421 筆擴充項目）與 `tests/decl/inst.lean`（55 個常數、89 筆），`tools/decl_test.sh` 用
+  `tools/olean_ents.lean` 比對擴充項目。修正：`p.1⟩` 的詞法、結構欄位型別裡的箭頭綁定子名稱。還不支援 reflexive inductive。
+  計畫調整：原本也放在 v3.11 的結構遞迴與 `do` 獨立成 v3.12（並加上 `deriving`），原 v3.12–v3.15 順延為 v3.13–v3.16；
+  v4.x 另寫成 [roadmap4.x.md](roadmap4.x.md)。

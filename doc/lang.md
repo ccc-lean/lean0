@@ -310,6 +310,21 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
     `none`／`some p`、`true`／`false`、`[]`、`x :: xs`、`[x]`、`(a, b)`）、自然數字面值與 `n+k`；編成真 Lean 形狀的 matcher
     （`f.match_N`），分支的期望型別依 pattern 代換。還不支援：結構遞迴（遞迴呼叫）、`instance`／`structure`／`inductive` 宣告、`do`。
   - 測試：`tests/decl/*.lean` 與 `.out`，`tools/decl_test.sh`。
+- v3.11：
+  - `inductive`／`structure`／`class`／`instance`（`--check=LIB` 之下，`--elab-olean=M` 寫進 `M.olean`）。型別宣告沿用 v3.4 的
+    kernel 產生器（`rec`、`casesOn`、`recOn`、`below`、`brecOn`、`noConfusionType`、`noConfusion`、`ctorIdx`、`ctorElim`、
+    `sizeOf`、`injEq`…），全部常數與真 Lean 相同。
+  - 環境擴充也照真 Lean 寫：`reducibilityCore`、`protectedExt`、`auxRecExt`、`sparseCasesOnExt`、`implementedByAttr`、
+    `noConfusionExt`、`namespacesExt`（含 `namespace`／`section` 登記的名稱）、`instanceExtension`（含 DiscrTree 鍵）、
+    `classExtension`、`inlineAttrs`（含 `abbrev`）、`completionBlackListExt`、`simpExtension`（`sizeOf_spec`、`injEq`）、
+    matcher 的 `Match.Extension`。所以真 Lean `import` 後 `simp`、`cases`、`induction`、`injection`、`decide` 與型別類別合成都與
+    匯入真 Lean 編的 `.olean` 一樣。`tools/olean_ents.lean` 印出這些項目，`tools/decl_test.sh` 排序後與真 Lean 比對。
+  - `class` 的投影型別是 `{params} → [self : C ps] → T`（欄位型別沒用到的參數是顯式的，如 `Foo.bar : (α : Type) → [self : Foo α] → Nat`），
+    不產生 `sizeOf`／`inj`。`instance` 支援 `⟨…⟩`、`{ x := … }`、`where` 三種寫法、`(priority := n)` 與具名 instance；
+    沒有名稱時照 Lean 的 `mkInstanceName` 產生（`instToStringPt`、`instSzProd`、`instOfNatPtOfNatNat`，型別沒有本模組常數時加
+    `_<模組>` 後綴，重名加 `_1`…），型別裡的 `OfNat T 0` 改用原始字面值。
+  - 還不支援：reflexive inductive（建構子有回傳本型別的函式欄位，如 `| n : (Nat → W) → W`）、`deriving`、`extends`、結構遞迴、`do`。
+    用 lean0 elaborate 的 `def` 在真 Lean 裡不能 `#eval`（沒有寫 LCNF／IR），要執行用 C 或 IR 後端。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean
