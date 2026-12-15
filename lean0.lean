@@ -12672,7 +12672,31 @@ def qNotations : List QNt :=
    QNt.mk "And" 2 0 1 "∧" 35 36 35, QNt.mk "Or" 2 0 1 "∨" 30 31 30, QNt.mk "Iff" 2 0 1 "↔" 20 21 21,
    QNt.mk "BEq.beq" 4 2 3 "==" 50 51 51, QNt.mk "Membership.mem" 5 4 3 "∈" 50 51 51,
    QNt.mk "List.cons" 3 1 2 "::" 67 68 67, QNt.mk "Function.comp" 5 3 4 "∘" 90 91 90,
-   QNt.mk "Dvd.dvd" 4 2 3 "∣" 50 51 51]
+   QNt.mk "Dvd.dvd" 4 2 3 "∣" 50 51 51,
+   QNt.mk "HOr.hOr" 6 4 5 "|||" 55 55 56, QNt.mk "HXor.hXor" 6 4 5 "^^^" 58 58 59,
+   QNt.mk "HAnd.hAnd" 6 4 5 "&&&" 60 60 61, QNt.mk "HShiftLeft.hShiftLeft" 6 4 5 "<<<" 75 75 76,
+   QNt.mk "HShiftRight.hShiftRight" 6 4 5 ">>>" 75 75 76,
+   QNt.mk "and" 2 0 1 "&&" 35 35 36, QNt.mk "or" 2 0 1 "||" 30 30 31, QNt.mk "Bool.xor" 2 0 1 "^^" 33 33 34,
+   QNt.mk "Functor.map" 6 4 5 "<$>" 100 101 100]
+
+-- 前綴記法：名稱、引數個數、運算元位置、符號、優先序、運算元優先序
+structure QPre where
+  pn : String
+  pa : Nat
+  pi : Nat
+  psym : String
+  pp : Nat
+  parg : Nat
+  deriving Inhabited
+
+def qPrefixes : List QPre :=
+  [QPre.mk "Not" 1 0 "¬" 1024 40, QPre.mk "not" 1 0 "!" 1024 40, QPre.mk "Neg.neg" 3 2 "-" 75 75,
+   QPre.mk "Complement.complement" 3 2 "~~~" 100 100]
+
+partial def qFindPre (ns : List QPre) (n : String) (k : Nat) : Option QPre :=
+  match ns with
+  | [] => none
+  | x :: r => if strEq x.pn n && x.pa == k then some x else qFindPre r n k
 
 partial def qNth (xs : List QE) (i : Nat) : QE :=
   match xs with
@@ -12854,13 +12878,33 @@ def qBinderName (s : QS) (n0 : String) (body : QE) : String :=
    (if !(qCtxUses s.ctx base) || !(qeUsesName s body base) then base else qFreshIdx s base 1) ++ mk)
 
 -- 加入綁定子：簽名模式保留原名（不可存取的顯示成 x✝），其他改用 qBinderName
+-- 簽名裡跟前面同名的綁定子會被遮蔽，Lean 把它顯示成 a✝
+def qSigInacc (s : QS) (n : String) : Bool := qInacc n || qCtxUses s.ctx (qDispName n)
+
 def qAddB (s : QS) (n : String) (bi : Nat) (t : QE) (body : QE) (sig : Bool) : QS :=
-  if sig then qAddLocal s n bi t else qAddLocal s (qBinderName s n body) bi t
+  if sig then
+    (if !(qInacc n) && qCtxUses s.ctx (qDispName n) then qAddLocal s (qDispName n ++ "._@.c" ++ (if qMd n then "⁂" else "")) bi t
+     else qAddLocal s n bi t)
+  else qAddLocal s (qBinderName s n body) bi t
 
 def qLastDn (s : QS) : String :=
   match s.ctx with
   | d :: _ => d.dn
   | [] => ""
+
+-- 非原子的證明項（型別的型別是 Prop）：Lean 預設 pp.proofs false，印成 ⋯
+def qIsProof (s : QS) (e : QE) : Bool :=
+  (let nonAtomic := (match e with
+     | QE.app _ _ => true
+     | QE.lam _ _ _ _ => true
+     | QE.lete _ _ _ _ => true
+     | QE.proj _ _ _ => true
+     | _ => false);
+   nonAtomic && (match qWhnf s (qInfer s (qInfer s e)) with
+     | QE.sort l => (match qlSimp l with
+       | QL.zero => true
+       | _ => false)
+     | _ => false))
 
 mutual
 -- tuple 的其餘部分：(a, b, c) 是 Prod.mk a (Prod.mk b c)
@@ -12871,7 +12915,7 @@ partial def qPPTup (s : QS) (e : QE) : List QF :=
    | _ => [qPP s e 10000])
 
 partial def qPP (s : QS) (e : QE) (p : Nat) : QF :=
-  (let f := qPP0 s e p;
+  (let f := if qIsProof s e then qfT "⋯" else qPP0 s e p;
    if !(qRm p) && qfIsOpen f then qfParen true f else f)
 
 partial def qPP0 (s : QS) (e : QE) (p0 : Nat) : QF :=
@@ -12929,9 +12973,11 @@ partial def qPPApp (s : QS) (e : QE) (p : Nat) : QF :=
          (match qFindNt qNotations n ags.length with
           | some nt => qfParen (qPr p > nt.np) (qfInfix (qPP s (qNth ags nt.ni) nt.nl) nt.nsym (qPP s (qNth ags nt.nj) (nt.nr + 10000)))
           | none =>
-            if strEq n "Not" && ags.length == 1 then qfParen (qPr p > 1024) (qfN (qfCat [qfT "¬", qPP s (qNth ags 0) 10040]))
-            else if strEq n "Prod.mk" && ags.length == 4 then qfN (qfCat [qfT "(", qfCommas (qPP s (qNth ags 2) 10000 :: qPPTup s (qNth ags 3)), qfT ")"])
-            else qPPConstApp s n h ags p)
+            (match qFindPre qPrefixes n ags.length with
+             | some pr => qfParen (qPr p > pr.pp) (qfN (qfCat [qfT pr.psym, qPP s (qNth ags pr.pi) (pr.parg + 10000)]))
+             | none =>
+            if strEq n "Prod.mk" && ags.length == 4 then qfN (qfCat [qfT "(", qfCommas (qPP s (qNth ags 2) 10000 :: qPPTup s (qNth ags 3)), qfT ")"])
+            else qPPConstApp s n h ags p))
        | _ => qfParen (qPr p > 1024) (qfN (qfLines (qPP s h 1024 :: qPPArgs s ags))))))
 
 partial def qPPConstApp (s : QS) (n : String) (h : QE) (ags : List QE) (p : Nat) : QF :=
@@ -12976,7 +13022,7 @@ partial def qGroup (s : QS) (e : QE) (bi : Nat) (t : QE) (ns : List String) (sig
   | QE.pi n bj u b =>
     if bj == bi && qeEqS u t && qMd n == (match ns with
         | m :: _ => qMd m
-        | [] => false) && bj != 3 && (qeHasBv b 0 || bj != 0 || sig) && !(sig && qInacc n && !(qeHasBv b 0)) then
+        | [] => false) && bj != 3 && (qeHasBv b 0 || bj != 0 || sig) && !(sig && qSigInacc s n && !(qeHasBv b 0)) then
       (let x := s.nx; let s2 := qAddB s n bj u b sig;
        qGroup s2 (qeInst b 0 (QE.fv x)) bi t (qLastDn s2 :: ns) sig)
     else QGR.mk (qBdF bi (ns.reverse.map qDispName) (qPP s t 10000)) e s
@@ -13021,9 +13067,9 @@ def qPPTop (s : QS) (e : QE) : QF := (let f := qPP s e 10000; if qfIsNode f then
 partial def qSigBs (s : QS) (e : QE) (acc : List QF) : QGR :=
   match e with
   | QE.pi n bi t b =>
-    if qInacc n && bi != 3 && !(qeHasBv b 0) then QGR.mk (qfCat (acc.reverse.map (fun x => QF.cat QF.line x))) e s
+    if qSigInacc s n && bi != 3 && !(qeHasBv b 0) then QGR.mk (qfCat (acc.reverse.map (fun x => QF.cat QF.line x))) e s
     else
-      (let x := s.nx; let s2 := qAddLocal s n bi t;
+      (let x := s.nx; let s2 := qAddB s n bi t b true;
        let g := qGroup s2 (qeInst b 0 (QE.fv x)) bi t [qLastDn s2] true;
        qSigBs g.gs g.ge (g.gf :: acc))
   | _ => QGR.mk (qfCat (acc.reverse.map (fun x => QF.cat QF.line x))) e s
