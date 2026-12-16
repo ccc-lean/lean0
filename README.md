@@ -99,6 +99,15 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.20 变更（依值 match）
+
+- 有 index 的型别的 `casesOn` 照 Lean 的 `generalizeIndices` 与 `unifyEqs`（`subst`、`Nat.Internal.elimOffset`、`noConfusion` 推出矛盾）。
+- 判别式精炼：分支失败时把判别式型别的 index 加成判别式；最上层的 `_` 先当 metavariable；`rfl` pattern 展成 `@Eq.refl _ _`。
+- `Vec.head`／`Vec.tail`／`Vec.map` 的 `match_1`、`match b, h with | _, rfl` 的 matcher 与证明都与真 Lean 相同。
+- class 的 instance-implicit 栏位没给值时合成 instance，`e.f` 在 `f` 只有 `[self : C]` 时把 `e` 当 `self`，`‹t›`。
+- 测试：新增 `tests/decl/dmatch`、`tests/check/dmatch`。
+- 真 `Init` 逐档：没有错误的档案 190 → 193，逾时 7 → 8（`Init/Data/Array/Lemmas` 原本就接近 60 秒的门槛，失败的 match 多了精炼重试）。有 index 的型别的结构递回、injection、`nomatch` 等移到 v3.21。
+
 ## v3.19 变更（Init 逐档 III）
 
 - 名称：`protected` 宣告不能用短名解析，`export NS (a b)`。
