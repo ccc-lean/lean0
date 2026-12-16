@@ -12647,6 +12647,22 @@ def qNatV0 (e : QE) : Option Nat :=
 partial def qNatPow (a : Nat) (b : Nat) : Nat := if b == 0 then 1 else a * qNatPow a (b - 1)
 
 -- Nat.add 2 3 之類（兩個引數都是字面值）直接算出來（跟 Lean 的 reduceNat? 一樣）
+partial def qNatBitw (op : Nat) (x : Nat) (y : Nat) (p : Nat) (acc : Nat) : Nat :=
+  if (x == 0 && y == 0) || (op == 0 && (x == 0 || y == 0)) then acc
+  else
+    (let a := x % 2;
+     let b := y % 2;
+     let r := if op == 0 then (if a == 1 && b == 1 then 1 else 0)
+       else if op == 1 then (if a == 1 || b == 1 then 1 else 0)
+       else (if a != b then 1 else 0);
+     qNatBitw op (x / 2) (y / 2) (p * 2) (acc + r * p))
+
+partial def qNatGcd (a : Nat) (b : Nat) : Nat :=
+  if b == 0 then a else qNatGcd b (a % b)
+
+partial def qNatLog2 (x : Nat) (acc : Nat) : Nat :=
+  if x < 2 then acc else qNatLog2 (x / 2) (acc + 1)
+
 def qNatRed (e : QE) : QE :=
   match e with
   | QE.app (QE.app (QE.cn f _) a) b =>
@@ -12661,18 +12677,30 @@ def qNatRed (e : QE) : QE :=
          else if strEq f "Nat.pow" then QE.lit (qNatPow x y)
          else if strEq f "Nat.beq" then QE.cn (if x == y then "Bool.true" else "Bool.false") QLs.nil
          else if strEq f "Nat.ble" then QE.cn (if x <= y then "Bool.true" else "Bool.false") QLs.nil
+         -- v3.25：kernel 的其他 GMP 加速運算（沒有的話 whnf 會沿著 well-founded 定義一路展開到堆疊溢位）
+         else if strEq f "Nat.land" then QE.lit (qNatBitw 0 x y 1 0)
+         else if strEq f "Nat.lor" then QE.lit (qNatBitw 1 x y 1 0)
+         else if strEq f "Nat.xor" then QE.lit (qNatBitw 2 x y 1 0)
+         else if strEq f "Nat.shiftLeft" && y <= 65536 then QE.lit (x * qNatPow 2 y)
+         else if strEq f "Nat.shiftRight" && y <= 65536 then QE.lit (x / qNatPow 2 y)
+         else if strEq f "Nat.gcd" then QE.lit (qNatGcd x y)
          else e
        | none => e)
      | none => e)
   | QE.app (QE.cn f _) a =>
     if strEq f "Nat.succ" then (match qNatV0 a with
       | some x => QE.lit (x + 1)
-      | none => e) else e
+      | none => e)
+    else if strEq f "Nat.log2" then (match qNatV0 a with
+      | some x => QE.lit (qNatLog2 x 0)
+      | none => e)
+    else e
   | _ => e
 
 def qIsNatBin (f : String) : Bool :=
   strEq f "Nat.add" || strEq f "Nat.sub" || strEq f "Nat.mul" || strEq f "Nat.div" || strEq f "Nat.mod" ||
-  strEq f "Nat.pow" || strEq f "Nat.beq" || strEq f "Nat.ble"
+  strEq f "Nat.pow" || strEq f "Nat.beq" || strEq f "Nat.ble" || strEq f "Nat.land" || strEq f "Nat.lor" ||
+  strEq f "Nat.xor" || strEq f "Nat.shiftLeft" || strEq f "Nat.shiftRight" || strEq f "Nat.gcd"
 
 mutual
 -- beta、zeta、已指派的 metavariable、自然數字面值的運算
@@ -17961,7 +17989,39 @@ partial def qRedEq (s : QS) (a : QE) (b : QE) : Bool :=
      (let xs := qeArgs a; let ys := qeArgs b;
       strEq n m && xs.length == ys.length && xs.length > 0 && (xs.zip ys).all (fun q => (match q with | (x, y) => qRedEq s x y)))
    | _, _ => false) ||
-  (qNatArith s a && qNatArith s b && (qDefEq s a b).ok)
+  (qNatArith s a && qNatArith s b && (match qNatEvA s a, qNatEvA s b with
+     | some x, some y => x == y
+     | _, _ => false))
+
+-- v3.25：Nat 字面量算術直接求值（原本交給 defeq，大證明項裡的常數會展開很久）
+partial def qNatEvA (s : QS) (e : QE) : Option Nat :=
+  match qNatV s e with
+  | some k => some k
+  | none => (match qeHead e with
+    | QE.cn n _ =>
+      (let ags := qeArgs e;
+       let bin := fun (op : String) (x : QE) (y : QE) => (match qNatEvA s x, qNatEvA s y with
+         | some a, some b =>
+           if strEq op "add" then some (a + b) else if strEq op "sub" then some (a - b)
+           else if strEq op "mul" then some (a * b) else if strEq op "div" then some (a / b)
+           else if strEq op "mod" then some (a % b) else if strEq op "pow" then (if b > 4096 then none else some (qNatPow a b))
+           else none
+         | _, _ => none);
+       if ags.length == 6 && strEq n "HAdd.hAdd" then bin "add" (qNthE ags 4) (qNthE ags 5)
+       else if ags.length == 6 && strEq n "HSub.hSub" then bin "sub" (qNthE ags 4) (qNthE ags 5)
+       else if ags.length == 6 && strEq n "HMul.hMul" then bin "mul" (qNthE ags 4) (qNthE ags 5)
+       else if ags.length == 6 && strEq n "HDiv.hDiv" then bin "div" (qNthE ags 4) (qNthE ags 5)
+       else if ags.length == 6 && strEq n "HMod.hMod" then bin "mod" (qNthE ags 4) (qNthE ags 5)
+       else if ags.length == 6 && strEq n "HPow.hPow" then bin "pow" (qNthE ags 4) (qNthE ags 5)
+       else if ags.length == 2 && strEq n "Nat.add" then bin "add" (qNthE ags 0) (qNthE ags 1)
+       else if ags.length == 2 && strEq n "Nat.sub" then bin "sub" (qNthE ags 0) (qNthE ags 1)
+       else if ags.length == 2 && strEq n "Nat.mul" then bin "mul" (qNthE ags 0) (qNthE ags 1)
+       else if ags.length == 1 && strEq n "Nat.succ" then (match qNatEvA s (qNthE ags 0) with
+         | some a => some (a + 1)
+         | none => none)
+       else if ags.isEmpty && strEq n "Nat.zero" then some 0
+       else none)
+    | _ => none)
 
 -- 只有 Nat 字面量的算術（Lean 的 Nat.reduceBinNatOp 不看透明度）
 partial def qNatArith (s : QS) (e : QE) : Bool :=
@@ -27067,11 +27127,15 @@ def qCmdIn (s : QS) (vs : List QBd) (stk : List QSc) (c : String) (r : List Stri
           (let o2 := qCmdD o1.ost o1.ovars o1.ostk n;
            (qRestoreOpens (QCO.mk o2.ost (o1.ostr ++ o2.ostr) o2.ovars o2.ostk) s.env.opens, 1))))
 
-partial def qCmds (s : QS) (vs : List QBd) (stk : List QSc) (cs : List String) : String :=
+-- v3.25：尾遞迴（Init/Data/SInt/Lemmas 這類指令很多的檔案原本會堆疊溢位）
+partial def qCmdsGo (s : QS) (vs : List QBd) (stk : List QSc) (cs : List String) (acc : List String) : List String :=
   match cs with
-  | [] => ""
+  | [] => acc
   | c :: r => (match qCmdIn s vs stk c r with
-    | (o, k) => o.ostr ++ qCmds o.ost o.ovars o.ostk (r.drop k))
+    | (o, k) => qCmdsGo o.ost o.ovars o.ostk (r.drop k) (o.ostr :: acc))
+
+partial def qCmds (s : QS) (vs : List QBd) (stk : List QSc) (cs : List String) : String :=
+  String.intercalate "" (qCmdsGo s vs stk cs []).reverse
 
 -- ---- v3.10：elaborate 出來的常數寫成 .olean（ConstantInfo：defnInfo／thmInfo），交給 leanchecker ----
 -- 定義的高度（ReducibilityHints.regular）：值裡用到的 regular 定義的最大高度 + 1

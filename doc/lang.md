@@ -411,6 +411,12 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   - `rfl : (p.1, p.2) = p`（結構的 eta）；`h.rec m`、`Eq.rec m h` 從期待型別推 motive（照 Lean 的 elabAsElim）。
   - `open A B` 的 `B` 可以是 `A` 底下的 namespace（`open String.Slice Pattern`）；`open X in cmd` 只對 `cmd` 有效。
   - 還不支援：`omega`、遞迴定義（結構與 well-founded）的 `rw [f]`／`unfold f`、`split` 的 `match` 與 `split at h`、`ext`、`dsimp`、`fun_induction`、自動 congruence（`X.congr_simp`）。
+- v3.25：
+  - `rw [f]`、`simp [f]`、`simp only [f]`：結構遞迴或 `match` 定義用逐分支等式定理 `f.eq_1`…`f.eq_n`（`fact.eq_2 : ∀ (n : Nat), fact n.succ = (n + 1) * fact n`）；`#check f.eq_i` 也查得到。
+  - `let f (x : Nat) : Nat := x + 1`／`have h (x : Nat) : p x := …`；`intros`；`scoped instance`、`local instance`、`instance (priority := low)`；`open Classical in`。
+  - `cases h with | isFalse g => … | isTrue g => …`（`h : Decidable p`）。
+  - 證明失敗的定理仍以 `sorryAx` 加進環境（只報一次錯，後面用到它的定理照常 elaborate）。
+  - 還不支援：`f.eq_def`、遞迴定義的 `unfold f`、分支重疊的 `match`（`| 0 => … | _ => …`）與 well-founded 遞迴的等式定理、`omega`、`split` 的 `match`、`ext`、`dsimp`、`sorry` tactic。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean

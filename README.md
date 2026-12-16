@@ -99,6 +99,17 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.25 变更（Init 逐档 VII）
+
+- 定理证明失败但标头正确时照 Lean 以 `sorryAx` 注册，后面用到它的地方不再连锁报错（原本 796 个「rw：不是等式 Sort」都是这种连锁错误）。
+- 结构递回与 `match` 定义的逐分支等式定理 `f.eq_i`（照 `Lean.Elab.Eqns`）：`rw [f]` 依序试 `f.eq_1…f.eq_n`，`simp [f]`／`simp only [f]` 换成这些定理；`#check f.eq_2` 这类保留名称用到时才产生。
+- `let f (x : A) : B := v`、`intros`、证明无关的 defeq、`scoped`／`local instance` 与 `priority := low`、`[∀ x, Decidable (p x)]` 这类函数型别的 instance 目标。
+- `elimMVarDeps`；自订消去子（`customEliminatorExt`），`cases h`（`h : Decidable p`）用 `Decidable.falseTrueCases`。
+- `rw` 之后的 rfl 检查对 Nat 字面量算术直接求值（原本会卡住）；whnf 补上 kernel 的 Nat 加速运算 `land`／`lor`／`xor`／`shiftLeft`／`shiftRight`／`gcd`／`log2`。
+- 以上产生的证明项与真 Lean 相同。测试：新增 `tests/decl/v325a`、`v325b`、`v325c`、`tests/check/eqns`（21 条 `#check`）。
+- 真 `Init` 逐档：没有错误的档案 198 → 201，错误数 15080 → 11361；逾时 22 → 33（不再连锁报错，档案往下跑得更远）。
+- `omega`、`f.eq_def`／递回 `unfold`、重叠分支与 well-founded 的等式定理、`split` 的 `match`、`ext`、`dsimp` 移到 v3.26，自举改为 v3.27。
+
 ## v3.24 变更（Init 逐档 VI）
 
 - `simp_all`（照 `Lean.Meta.SimpAll`）；simp 进入 `→` 与 `∀`（`implies_congr`／`forall_congr`，contextual 时用 `implies_congr_ctx`）；假设当 simp 规则时照 Lean 的前处理。
