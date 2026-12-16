@@ -14498,74 +14498,87 @@ partial def qMkLamsFv (s : QS) (ls : List QD) (v : QE) : QE :=
      | QE.app f (QE.fv j) => if j == d.did && !(qeHasFv f j) then qMkLamsFv s r f else qMkLamsFv s r (QE.lam d.dn d.dbi d.dty (qeAbst v d.did 0))
      | _ => qMkLamsFv s r (QE.lam d.dn d.dbi d.dty (qeAbst v d.did 0)))
 
+partial def qTCChain (am : List (Nat × List String)) (g : Nat) : List String :=
+  match am with
+  | [] => []
+  | p :: r => (match p with
+    | (m, c) => if m == g then c else qTCChain r g)
+
 mutual
 -- 依序解目標（深度優先、失敗就回溯到下一個 instance）
-partial def qTCGoals (s : QS) (gs : List Nat) (d : Nat) : QSy :=
+-- am：每個目標的祖先目標（qeDbg，不看 universe）。子目標跟祖先一樣就是循環，這條路失敗（Lean 的 tabled resolution 不會繞圈）
+partial def qTCGoals (s : QS) (gs : List Nat) (d : Nat) (am : List (Nat × List String)) : QSy :=
   match gs with
   | [] => QSy.mk 1 s
   | g :: rest =>
-    if qIsAsg s g then qTCGoals s rest d
+    if qIsAsg s g then qTCGoals s rest d am
     else if d > 48 || s.fuel == 0 then QSy.mk 0 s
     else
       (let ty0 := qeIM s (qMvType s g);
        let ty := qWhnf s ty0;
-       match ty with
-       | QE.pi _ _ _ _ => qTCPi s g ty rest d
-       | _ =>
-         (let c := qDotHead ty;
-          if strEq c "" then QSy.mk 0 s
-          else
-            (let r0 := qTCLocal s g ty0 c s.ctx rest d;
-             if r0.sr == 0 then qTCTry { s with fuel := r0.ss.fuel } g ty0 (qInstsOf s.env c) rest d else r0)))
+       let key := qeDbg ty;
+       let chain := qTCChain am g;
+       if chain.any (fun k => strEq k key) then QSy.mk 0 s
+       else
+       (let ch := key :: chain;
+        match ty with
+        | QE.pi _ _ _ _ => qTCPi s g ty rest d am ch
+        | _ =>
+          (let c := qDotHead ty;
+           if strEq c "" then QSy.mk 0 s
+           else
+             (let r0 := qTCLocal s g ty0 c s.ctx rest d am ch;
+              if r0.sr == 0 then qTCTry { s with fuel := r0.ss.fuel } g ty0 (qInstsOf s.env c) rest d am ch else r0))))
 
 -- 區域 instance（型別是這個類別的區域變數）先試，新的先
-partial def qTCLocal (s : QS) (g : Nat) (ty : QE) (c : String) (ds : List QD) (rest : List Nat) (d : Nat) : QSy :=
+partial def qTCLocal (s : QS) (g : Nat) (ty : QE) (c : String) (ds : List QD) (rest : List Nat) (d : Nat) (am : List (Nat × List String)) (ch : List String) : QSy :=
   match ds with
   | [] => QSy.mk 0 s
   | x :: more =>
-    if !(strEq (qDotHead (qPiBody x.dty)) c) then qTCLocal s g ty c more rest d
+    if !(strEq (qDotHead (qPiBody x.dty)) c) then qTCLocal s g ty c more rest d am ch
     else
       (let s1 := { s with fuel := s.fuel - 1, stk := false };
        let op := qOpenPis s1 x.dty [] [];
        let b := qDefEq op.os op.ot ty;
        if b.st.stk then QSy.mk 2 s
-       else if !b.ok then qTCLocal { s with fuel := s1.fuel } g ty c more rest d
+       else if !b.ok then qTCLocal { s with fuel := s1.fuel } g ty c more rest d am ch
        else
          (let v := qeMkApp (QE.fv x.did) op.oas;
           let s3 := { b.st with asg := (g, v) :: b.st.asg };
-          let r := qTCGoals s3 (qInstArgs op.oas op.obis ++ rest) (d + 1);
-          if r.sr == 0 then qTCLocal { s with fuel := r.ss.fuel } g ty c more rest d else r))
+          let sub := qInstArgs op.oas op.obis;
+          let r := qTCGoals s3 (sub ++ rest) (d + 1) (sub.map (fun m => (m, ch)) ++ am);
+          if r.sr == 0 then qTCLocal { s with fuel := r.ss.fuel } g ty c more rest d am ch else r))
 
 -- 目標是 ∀ x, C x：加區域變數，解 C x，再包成 fun（能 η 化簡就化簡）
-partial def qTCPi (s : QS) (g : Nat) (ty : QE) (rest : List Nat) (d : Nat) : QSy :=
+partial def qTCPi (s : QS) (g : Nat) (ty : QE) (rest : List Nat) (d : Nat) (am : List (Nat × List String)) (ch : List String) : QSy :=
   (let op := qIntroPis s ty [];
    let h := qMkMv op.is (op.ib);
-   let r := qTCGoals h.es [qMvId h.ee] (d + 1);
+   let r := qTCGoals h.es [qMvId h.ee] (d + 1) ((qMvId h.ee, ch) :: am);
    if r.sr != 1 then QSy.mk r.sr s
    else
      (let v := qeIM r.ss h.ee;
       let lam := qMkLamsFv r.ss op.ils v;
-      qTCGoals { r.ss with ctx := s.ctx, asg := (g, lam) :: r.ss.asg } rest d))
+      qTCGoals { r.ss with ctx := s.ctx, asg := (g, lam) :: r.ss.asg } rest d am))
 
-partial def qTCTry (s : QS) (g : Nat) (ty : QE) (cs : List (String × (Nat × List Nat))) (rest : List Nat) (d : Nat) : QSy :=
+partial def qTCTry (s : QS) (g : Nat) (ty : QE) (cs : List (String × (Nat × List Nat))) (rest : List Nat) (d : Nat) (am : List (Nat × List String)) (ch : List String) : QSy :=
   match cs with
   | [] => QSy.mk 0 s
   | (nm, (_, so)) :: more =>
     (let c := qFind s.env nm;
-     if !c.qok then qTCTry s g ty more rest d
+     if !c.qok then qTCTry s g ty more rest d am ch
      else
        (let s1 := { s with fuel := s.fuel - 1, stk := false };
         let ls := qFreshLs s1 (qCLps c) [];
         let op := qOpenPis ls.es (qeInstL (qCType c) (qCLps c) (qlsL (qLsOf ls.ee))) [] [];
         let b := qDefEq op.os op.ot ty;
         if b.st.stk then QSy.mk 2 s
-        else if !b.ok then qTCTry { s with fuel := s1.fuel } g ty more rest d
+        else if !b.ok then qTCTry { s with fuel := s1.fuel } g ty more rest d am ch
         else
           (let v := qeMkApp (QE.cn nm (qLsOf ls.ee)) op.oas;
            let s3 := { b.st with asg := (g, v) :: b.st.asg };
            let sub := if so.isEmpty then qInstArgs op.oas op.obis else qPickIdx op.oas so;
-           let r := qTCGoals s3 (sub ++ rest) (d + 1);
-           if r.sr == 0 then qTCTry { s with fuel := r.ss.fuel } g ty more rest d else r)))
+           let r := qTCGoals s3 (sub ++ rest) (d + 1) (sub.map (fun m => (m, ch)) ++ am);
+           if r.sr == 0 then qTCTry { s with fuel := r.ss.fuel } g ty more rest d am ch else r)))
 end
 
 structure QFo where
@@ -14619,7 +14632,7 @@ def qSynthMv (s : QS) (m : Nat) : QSy :=
         | QE.cn _ ls => qFreshLv fr.fs (qlsL ls) [] []
         | _ => QLF.mk fr.fs [] []);
       let gm := qMkMv lv.lfs (qeMkApp (QE.cn c (qlsOf lv.lnew)) fr.fas);
-      let r := qTCGoals gm.es [qMvId gm.ee] 0;
+      let r := qTCGoals gm.es [qMvId gm.ee] 0 [];
       if r.sr != 1 then QSy.mk r.sr s
       else
         (let st := { r.ss with ro := s.ro, stk := false, trans := s.trans };
