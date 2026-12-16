@@ -12577,6 +12577,10 @@ def qNatRed (e : QE) : QE :=
       | none => e) else e
   | _ => e
 
+def qIsNatBin (f : String) : Bool :=
+  strEq f "Nat.add" || strEq f "Nat.sub" || strEq f "Nat.mul" || strEq f "Nat.div" || strEq f "Nat.mod" ||
+  strEq f "Nat.pow" || strEq f "Nat.beq" || strEq f "Nat.ble"
+
 mutual
 -- beta、zeta、已指派的 metavariable、自然數字面值的運算
 partial def qWhnfCore (s : QS) (e : QE) : QE :=
@@ -12596,8 +12600,27 @@ partial def qNatArg (s : QS) (f : QE) (a : QE) : QE :=
   match qeHead f with
   | QE.cn n _ => if startsWith n "Nat." then (let a2 := qWhnfCore s a; match qNatV0 a2 with
       | some _ => a2
-      | none => a) else a
+      | none => (match qNatVC s a2 with
+        | some k => QE.lit k
+        | none => a)) else a
   | _ => a
+
+-- OfNat.ofNat ?t k _，?t 已指派為 Nat（elab 中的字面值）
+partial def qNatVC (s : QS) (e : QE) : Option Nat :=
+  match e with
+  | QE.lit n => some n
+  | QE.cn n _ => if strEq n "Nat.zero" then some 0 else none
+  | _ => (match qeHead e with
+    | QE.cn n _ => if strEq n "OfNat.ofNat" then
+        (match qeArgs e with
+         | [t, l, _] => (match qWhnfCore s t with
+           | QE.cn tn _ => if strEq tn "Nat" then (match qWhnfCore s l with
+             | QE.lit k => some k
+             | _ => none) else none
+           | _ => none)
+         | _ => none)
+      else none
+    | _ => none)
 end
 
 -- 自然數字面量 → Nat.zero／Nat.succ k
@@ -12664,10 +12687,53 @@ partial def qWhnf (s : QS) (e : QE) : QE :=
    | some d => qWhnf s d
    | none => (match qIotaRed s c with
      | some d => qWhnf s d
-     | none => (match qUnfold s c with
-       | some d => qWhnf s d
-       | none => c)))
+     | none => (match qNatRedW s c with
+       | some d => d
+       | none => (match qUnfold s c with
+         | some d => qWhnf s d
+         | none => c))))
+
+-- Nat 二元運算：引數 whnf 成字面值就直接算（避免沿著 Nat.rec 一元展開，例如 decide 的 2^8 < 2^16）
+partial def qNatRedW (s : QS) (c : QE) : Option QE :=
+  match qeHead c with
+  | QE.cn f l =>
+    (match qeArgs c with
+     | [a, b] =>
+       if qIsNatBin f then
+         (match qNatVC s (qWhnf s a) with
+          | some x => (match qNatVC s (qWhnf s b) with
+            | some y => (let r := qNatRed (QE.app (QE.app (QE.cn f l) (QE.lit x)) (QE.lit y));
+              if qeEqS (qeHead r) (QE.cn f l) then none else some r)
+            | none => none)
+          | none => none)
+       else none
+     | [a] => if strEq f "Nat.succ" then (match qNatVC s (qWhnf s a) with
+       | some x => some (QE.lit (x + 1))
+       | none => none) else none
+     | _ => none)
+  | _ => none
 end
+
+-- 兩個不同名的常數頭：app 的結構比對直接失敗，交給 lazy delta 展開
+def qCnDiff (a : QE) (b : QE) : Bool :=
+  match a with
+  | QE.cn n _ => (match b with
+    | QE.cn m _ => !(strEq n m)
+    | _ => false)
+  | _ => false
+
+-- 遞迴子的主引數化簡成建構子時才做 iota（defeq 先化簡兩邊的 casesOn，再比對分支）
+partial def qIotaCtor (s : QS) (c : QE) : Option QE :=
+  match qIotaRed s c with
+  | some d => if qeEqS (qeHead d) (qeHead c) then none else some d
+  | none => (match qeHead c with
+    | QE.cn n _ =>
+      if endsWithS n ".casesOn" || endsWithS n ".recOn" || (n.splitOn ".match_").length > 1 || (n.splitOn "._sparseCasesOn_").length > 1 then
+        (match qUnfold s c with
+         | some d => qIotaCtor s (qWhnfCore s d)
+         | none => none)
+      else none
+    | _ => none)
 
 def qSortOf (s : QS) (t : QE) : QL :=
   match qWhnf s t with
@@ -12984,8 +13050,8 @@ partial def qDefEqOff (s : QS) (x : QE) (y : QE) : QB :=
 partial def qDefEq (s : QS) (a : QE) (b : QE) : QB :=
   (let x := qWhnfCore s a; let y := qWhnfCore s b;
    if qeEqS x y then QB.mk true s
-   else if qIsMvA s x then qAssign s (qMvId x) y
-   else if qIsMvA s y then qAssign s (qMvId y) x
+   else if qIsMvA s x then qAssign s (qMvId x) (qNoWhnfV s b y)
+   else if qIsMvA s y then qAssign s (qMvId y) (qNoWhnfV s a x)
    else if qIsMvU s x || qIsMvU s y then QB.mk false { s with stk := true }
    else if (match qNatV s x with
      | some _ => true
@@ -12995,7 +13061,15 @@ partial def qDefEq (s : QS) (a : QE) (b : QE) : QB :=
    else if qNatOffBoth s x y then qDefEq s (qOffBase s x) (qOffBase s y)
    else if qNatOffDiff s x y then qDefEq s (qNatOffL s x y) (qNatOffR s x y)
    else if qNatOffOk s x y then qDefEqOff s x y
-   else
+   else (match qNatRedW s x with
+   | some x2 => qDefEq s x2 y
+   | none => (match qNatRedW s y with
+   | some y2 => qDefEq s x y2
+   | none => (match qIotaCtor s x with
+   | some x2 => qDefEq s x2 y
+   | none => (match qIotaCtor s y with
+   | some y2 => qDefEq s x y2
+   | none =>
      (let r := qDefEqStruct s x y;
       if r.ok then r
       else if r.st.stk then QB.mk false (qKeepStk s r.st)
@@ -13014,7 +13088,14 @@ partial def qDefEq (s : QS) (a : QE) (b : QE) : QB :=
                 | some x2 => qDefEq s x2 y
                 | none => (match qIotaRed s y with
                   | some y2 => qDefEq s x y2
-                  | none => qDefEqEta s x y))))))))
+                  | none => qDefEqEta s x y))))))))))))
+
+-- ?m := t 指派原本的 t（不是 whnfCore 過的；但 t 本身是已指派的 mvar 時用化簡後的）
+partial def qNoWhnfV (_s : QS) (orig : QE) (red : QE) : QE :=
+  match orig with
+  | QE.mv _ => red
+  | QE.app f _ => if qIsMdC f then red else orig
+  | _ => orig
 
 partial def qAssign (s : QS) (m : Nat) (v : QE) : QB :=
   (let w := qeIM s v;
@@ -13059,7 +13140,8 @@ partial def qDefEqStruct (s : QS) (x : QE) (y : QE) : QB :=
     | QE.app _ _ =>
       (let hx := qeHead x; let hy := qeHead y;
        let ax := qeArgs x; let ay := qeArgs y;
-       if ax.length == ay.length then
+       if qCnDiff hx hy then QB.mk false s
+       else if ax.length == ay.length then
          (let r := qDefEq s hx hy;
           if r.ok then (let r2 := qDefEqArgs r.st ax ay; if r2.ok then r2 else QB.mk false (qKeepStk s r2.st)) else QB.mk false (qKeepStk s r.st))
        else if qIsMvA s hx && ax.length < ay.length then qDefEqFO s hx ax y ay
@@ -13151,6 +13233,13 @@ def qEllipsis (s : QS) (t : QE) (args : List QX) : List QX :=
   else (let given := args.filter (fun a => !(qIsEllipsis a));
     let n := qElCount (qeIM s t);
     given ++ List.replicate (n - given.length) QX.hole)
+
+-- v3.18：需要期望型別的項（.c、⟨⟩）：二元關係的另一邊先 elaborate（Lean 的 binrel% 延後）
+partial def qNeedsExp (x : QX) : Bool :=
+  match x with
+  | QX.id n _ => startsWith n "#dotc:" || strEq n "⟨⟩"
+  | QX.app f _ => qNeedsExp f
+  | _ => false
 
 partial def qxsL (xs : QXs) : List QX :=
   match xs with
@@ -17763,6 +17852,16 @@ partial def qElab0 (s : QS) (x : QX) (exp : Option QE) : QER :=
   | QX.err m => QER.mk (QE.sort QL.zero) (QE.sort QL.zero) (qErr s m)
   | QX.bop k f a b =>
     if k <= 3 then (let lv := qOpLeaves s x; qOpToExpr (qSynthLoop lv.xst) lv.xs exp)
+    else if qNeedsExp b && !(qNeedsExp a) then
+      (let lr := qElab s a none;
+       let s1 := qSynthLoop lr.es;
+       let rr := qElab s1 b (some (qeIM s1 lr.et));
+       qElab rr.es (QX.bop k f (QX.pre (qeIM rr.es lr.ee) (qeIM rr.es lr.et)) (QX.pre rr.ee rr.et)) exp)
+    else if qNeedsExp a && !(qNeedsExp b) then
+      (let rr := qElab s b none;
+       let s1 := qSynthLoop rr.es;
+       let lr := qElab s1 a (some (qeIM s1 rr.et));
+       qElab lr.es (QX.bop k f (QX.pre lr.ee lr.et) (QX.pre (qeIM lr.es rr.ee) (qeIM lr.es rr.et))) exp)
     else
       (let l := qOpLeaves s a;
        let r := qOpLeaves l.xst b;
@@ -20360,7 +20459,7 @@ def qDeclElab (s0 : QS) (kind : Nat) (red : Bool) (nm0 : String) (bs0 : List QBd
    let nmc := nm1.splitOn ".";
    let pre := String.intercalate "." (nmc.take (nmc.length - 1));
    -- def A.f 的型別與值在 namespace A 裡 elaborate（Lean 的 expandDeclNamespace?）
-   let sx := if kind == 9 || strEq pre "" || strEq pre s0.env.cns then s0 else { s0 with env := { s0.env with cns := pre } };
+   let sx := if kind == 9 || strEq pre "" || strEq pre s0.env.cns || startsWith nm0 "_root_." then s0 else { s0 with env := { s0.env with cns := pre } };
    let nm := nm1;
    let hdr := qxIds ty (bs0.foldl (fun a d => qxIds d.bt a) []);
    let ids := if kind == 2 then hdr else qxIds v hdr;
@@ -22575,7 +22674,7 @@ def qDeclU (s : QS) (ts : TL) (k : QS → TL → QCO) : QCO :=
            QCO.mk (qSetEnv o.ost { o.ost.env with univs := s.env.univs }) o.ostr o.ovars o.ostk))
    else k s ts)
 
-def qCmd (s : QS) (vs : List QBd) (stk : List QSc) (c : String) : QCO :=
+def qCmd0 (s : QS) (vs : List QBd) (stk : List QSc) (c : String) : QCO :=
   if startsWith c "#check " || startsWith c "#check\n" then QCO.mk s (qCheckOne s (strSub c 7 (strLen c)) ++ "\n") vs stk
   else
     (let ts0 := lexFrom (qCheckPre c) 0;
@@ -22613,11 +22712,23 @@ def qCmd (s : QS) (vs : List QBd) (stk : List QSc) (c : String) : QCO :=
             else if r.ieok then QCO.mk (qiAddInd s r.iet) "" vs stk else QCO.mk s r.ieerr vs stk)
        else QCO.mk s "" vs stk)
 
+-- v3.18：namespace 裡的 inductive／structure／class _root_.X：在最外層宣告（開啟原本的 namespace 以便解析名稱）
+def qCmd (s : QS) (vs : List QBd) (stk : List QSc) (c : String) : QCO :=
+  if strEq s.env.cns "" || (c.splitOn "_root_.").length < 2 then qCmd0 s vs stk c
+  else
+    (match qSkipMods (lexFrom (qCheckPre c) 0) false with
+     | (ts, _) =>
+       if (qTokW ts "inductive" || qTokW ts "structure" || qTokW ts "class") && startsWith (idText (tokOf (restOf ts))) "_root_." then
+         (let ns := s.env.cns;
+          let o := qCmd0 (qSetEnv s { s.env with cns := "", opens := ns :: s.env.opens }) vs stk (c.replace "_root_." "");
+          QCO.mk (qSetEnv o.ost { o.ost.env with cns := ns, opens := s.env.opens }) o.ostr o.ovars o.ostk)
+       else qCmd0 s vs stk c)
+
 -- ---- v3.12：deriving（照 Lean 的 deriving handler：產生 Lean 命令的文字，再照一般命令 elaborate）----
 -- Inhabited、BEq、Repr、Hashable；DecidableEq、Ord 等需要 tactic，之後再做
 partial def qDvClsGo (ts : TL) (acc : List String) : List String :=
   match tokOf ts with
-  | Tok.id x => qDvClsGo (restOf ts) (x :: acc)
+  | Tok.id x => if strEq x "for" then acc.reverse else qDvClsGo (restOf ts) (x :: acc)
   | Tok.sym x => if strEq x "," then qDvClsGo (restOf ts) acc else acc.reverse
   | _ => acc.reverse
 
@@ -22703,8 +22814,12 @@ partial def qDvDefaults (ls : List String) (acc : List (String × String)) : Lis
        | _ => qDvDefaults r acc)
      | _ => qDvDefaults r acc)
 
+def qDvFull (env : QEnv) (w : String) : String :=
+  (let r := qResolve env w;
+   if !(strEq r "") && (qFind env r).qok then r else qFullName env w)
+
 def qDvInfo (s : QS) (w : String) (str : Bool) (c : String) : QDvI :=
-  (let full := qFullName s.env w;
+  (let full := qDvFull s.env w;
    let ic := qFind s.env full;
    let np := qIndNParams ic;
    let ps := qDvParams s (qCType ic) np [];
@@ -22712,7 +22827,8 @@ def qDvInfo (s : QS) (w : String) (str : Bool) (c : String) : QDvI :=
    let fns := (match cs with
      | k :: _ => qPiNamesFrom (qCType (qFind s.env k.dcn)) np
      | [] => []);
-   QDvI.mk w full (qDvPre w) (qDvLast w) (ps.map (fun p => (match p with | (a, _) => a))) (ps.map (fun p => (match p with | (_, (b, _)) => b)))
+   let inNs := !(strEq s.env.cns "") && (strEq full s.env.cns || startsWith full (s.env.cns ++ "."));
+   QDvI.mk w full (if inNs then "" else qDvPre w) (if inNs then (if strEq full s.env.cns then "" else qDvLast full) else qDvLast w) (ps.map (fun p => (match p with | (a, _) => a))) (ps.map (fun p => (match p with | (_, (b, _)) => b)))
      (ps.map (fun p => (match p with | (_, (_, b)) => b))) cs str fns (if str then qDvDefaults ((c.splitOn "\n").drop 1) [] else []))
 
 def qDvInst (d : QDvI) (cls : String) : String := (if strEq d.dvpre "" then "" else d.dvpre ++ ".") ++ "inst" ++ cls ++ d.dvshort
@@ -22831,7 +22947,7 @@ partial def qDvTryInh (o : QCO) (cands : List (List String)) : QCO :=
 
 -- 非列舉的 BEq：真 Lean 的 mutual／set_option 會登記匿名 namespace
 def qDvAnonNs (o : QCO) (b : Bool) : QCO :=
-  if b then QCO.mk (qSetEnv o.ost { o.ost.env with nsr := "" :: o.ost.env.nsr }) o.ostr o.ovars o.ostk else o
+  if b && strEq o.ost.env.cns "" then QCO.mk (qSetEnv o.ost { o.ost.env with nsr := "" :: o.ost.env.nsr }) o.ostr o.ovars o.ostk else o
 
 def qDvRun (o : QCO) (d : QDvI) (cls : String) : QCO :=
   if strEq cls "Inhabited" then qDvTryInh o (qDvInhabited d)
@@ -22948,7 +23064,8 @@ def qCmdD0 (s : QS) (vs : List QBd) (stk : List QSc) (c : String) : QCO :=
       else cls.foldl (fun acc k => qDvRun acc d k) o1)
    else if qTokW ts "deriving" && qTokW (restOf ts) "instance" then
      (let w := qDvFor ts;
-      let full := qFullName s.env w;
+      let full := qDvFull s.env w;
+      if !(qFind s.env full).qok then o else
       let d := qDvInfo s w (s.env.sts.any (fun p => (match p with | (n, _) => strEq n full))) "";
       (qDvClsGo (restOf (restOf ts)) []).foldl (fun acc k => qDvRun acc d k) o)
    else o)

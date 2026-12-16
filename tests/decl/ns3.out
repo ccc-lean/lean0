@@ -1,0 +1,1 @@
+B.mk.{u} {γ : Type u} (x : γ) (n : Nat) : B γ

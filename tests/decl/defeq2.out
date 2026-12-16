@@ -1,0 +1,2 @@
+Dy.inv_zero (p : Nat) : Dy.zero.inv p = (Dy.odd 1 0).dv Dy.zero p
+big : Fin (2 ^ 32)
