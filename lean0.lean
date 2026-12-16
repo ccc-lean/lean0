@@ -13118,6 +13118,27 @@ def qPatVal (s : QS) (ids : List Nat) (t : QE) : QE :=
    if ta.length >= n && qFvsEq (ta.drop (ta.length - n)) ids && !(ids.any (fun i => qeFvOcc hd i)) then hd
    else qPatLam s ids t)
 
+-- v3.22：值裡的 fvar 都在區域環境裡（型別推得出來）
+partial def qeFvsIn (xs : List QD) (e : QE) : Bool :=
+  match e with
+  | QE.fv i => xs.any (fun d => d.did == i)
+  | QE.app f a => qeFvsIn xs f && qeFvsIn xs a
+  | QE.lam _ _ t b => qeFvsIn xs t && qeFvsIn xs b
+  | QE.pi _ _ t b => qeFvsIn xs t && qeFvsIn xs b
+  | QE.lete _ t x b => qeFvsIn xs t && qeFvsIn xs x && qeFvsIn xs b
+  | QE.proj _ _ x => qeFvsIn xs x
+  | _ => true
+
+partial def qeAnyMv (e : QE) : Bool :=
+  match e with
+  | QE.mv _ => true
+  | QE.app f a => qeAnyMv f || qeAnyMv a
+  | QE.lam _ _ t b => qeAnyMv t || qeAnyMv b
+  | QE.pi _ _ t b => qeAnyMv t || qeAnyMv b
+  | QE.lete _ t x b => qeAnyMv t || qeAnyMv x || qeAnyMv b
+  | QE.proj _ _ x => qeAnyMv x
+  | _ => false
+
 mutual
 partial def qDefEqOff (s : QS) (x : QE) (y : QE) : QB :=
   match qNatOff s x with
@@ -13190,7 +13211,7 @@ partial def qAssign (s : QS) (m : Nat) (v : QE) : QB :=
       match qAsgLook s.mty m with
       | some t => (let it := qInfer s2 w; let r := qDefEq s2 t it; if r.ok then r
           -- v3.22：兩邊型別都沒有未知數而且不相等：指派型別錯誤，不接受（例如 ?inst : BEq α := instBEqOption α _）
-          else if !(qeAnyMv (qeIM s2 t)) && !(qeAnyMv (qeIM s2 it)) && !r.st.stk then QB.mk false s
+          else if !(qeAnyMv (qeIM s2 t)) && !(qeAnyMv (qeIM s2 it)) && !r.st.stk && qeFvsIn s.ctx w then QB.mk false s
           else QB.mk true s2)
       | none => QB.mk true s2))
 
@@ -15047,16 +15068,6 @@ partial def qEParams (e : QE) (acc : List String) : List String :=
   | QE.proj _ _ x => qEParams x acc
   | _ => acc
 
-partial def qeAnyMv (e : QE) : Bool :=
-  match e with
-  | QE.mv _ => true
-  | QE.app f a => qeAnyMv f || qeAnyMv a
-  | QE.lam _ _ t b => qeAnyMv t || qeAnyMv b
-  | QE.pi _ _ t b => qeAnyMv t || qeAnyMv b
-  | QE.lete _ t x b => qeAnyMv t || qeAnyMv x || qeAnyMv b
-  | QE.proj _ _ x => qeAnyMv x
-  | _ => false
-
 partial def qUNames (i : Nat) (n : Nat) : List String :=
   if i > n then [] else ("u_" ++ toString i) :: qUNames (i + 1) n
 
@@ -15806,11 +15817,18 @@ partial def qContra (s : QS) (all : List QD) (ds : List QD) (goal : QE) (lv : QL
         let hd := (match qeHead ty with
           | QE.cn n _ => n
           | _ => "");
-        let c3 := if strEq hd "Ne" && ags.length == 3 && qDefEqRO s (qNthE ags 1) (qNthE ags 2) then
-            (let al := qSortOf s (qInfer s (qNthE ags 0));
+        -- Lean 的 matchNe?：a ≠ b 或 ¬ (a = b)
+        let neAgs := if strEq hd "Ne" && ags.length == 3 then ags
+          else (match qNotOf ty with
+            | some p => (match qeHead p with
+              | QE.cn pn _ => if strEq pn "Eq" && (qeArgs p).length == 3 then qeArgs p else []
+              | _ => [])
+            | none => []);
+        let c3 := if neAgs.length == 3 && qDefEqRO s (qNthE neAgs 1) (qNthE neAgs 2) then
+            (let al := qSortOf s (qInfer s (qNthE neAgs 0));
              let lv1 := qlNorm al;
-             some (qeMkApp ab [qeMkApp (QE.cn "Eq" (QLs.cons lv1 QLs.nil)) [qNthE ags 0, qNthE ags 1, qNthE ags 1], goal,
-               qeMkApp (QE.cn "Eq.refl" (QLs.cons lv1 QLs.nil)) [qNthE ags 0, qNthE ags 1], h]))
+             some (qeMkApp ab [qeMkApp (QE.cn "Eq" (QLs.cons lv1 QLs.nil)) [qNthE neAgs 0, qNthE neAgs 1, qNthE neAgs 1], goal,
+               qeMkApp (QE.cn "Eq.refl" (QLs.cons lv1 QLs.nil)) [qNthE neAgs 0, qNthE neAgs 1], h]))
           else none;
         match c3 with
         | some e => some e
@@ -16221,7 +16239,9 @@ end
 -- 判別式的綁定子名稱：區域變數 n → n✝，其他 → x✝
 def qDiscName (s : QS) (e : QE) : String :=
   match e with
-  | QE.fv i => (let d := qCtxLook s.ctx i; if (d.dn.splitOn "✝").length > 1 then "x._@.0" else d.dn ++ "._@.0")
+  | QE.fv i => (let d := qCtxLook s.ctx i; if (d.dn.splitOn "✝").length > 1 then "x._@.0"
+      -- v3.22：自動 generalize 加進來的判別式保留原來的名稱（Lean 的 matcher 也是）
+      else if s.gclr.any (fun j => j == i) then d.dn else d.dn ++ "._@.0")
   | _ => "x._@.0"
 
 -- v3.20：後面判別式的型別裡出現前面的判別式時，換成 matcher 的判別式變數
@@ -19703,10 +19723,19 @@ partial def qPiExplNs (t : QE) : List String :=
 partial def qElabElim (s : QS) (h : QX) (args : List QX) (et : QE) : Option QER :=
   (let hr := qElabHead s h;
    let cty := qeIM hr.es hr.et;
-   let ns := qPiExplNs cty;
+   let ns0 := qPiExplNs cty;
+   -- I.rec 的 motive 是明確的綁定子，但 elabAsElim 的位置引數會跳過它
+   let ns := ns0.filter (fun x => !(strEq x "motive"));
    let k := qIdxOfS ns "t" 0;
    let n := ns.length;
-   if k >= n || args.length <= n || args.any (fun a => !(strEq (qNaName a) "")) then none
+   let mExpl := ns0.length != n;
+   if k >= n || args.any (fun a => !(strEq (qNaName a) "")) then none
+   else if args.length <= k then
+     -- 主要目標還沒給：用期待型別 eta 展開（fun t => I.rec … t）
+     (match qWhnf hr.es et with
+      | QE.pi _ _ _ _ => some (qElab s (QX.fn "t" 0 QX.hole (qxsOfApp h (args ++ [QX.id "t" false]))) (some et))
+      | _ => none)
+   else if args.length <= n && !mExpl then none
    else
      (let mr := qElab hr.es (qNthX args k) none;
       if !(strEq mr.es.err s.err) then none
@@ -20393,7 +20422,7 @@ def qBinderName (s : QS) (n0 : String) (body : QE) : String :=
 
 -- 加入綁定子：簽名模式保留原名（不可存取的顯示成 x✝），其他改用 qBinderName
 -- 簽名裡跟前面同名的綁定子會被遮蔽，Lean 把它顯示成 a✝
-def qSigInacc (s : QS) (n : String) : Bool := qInacc n || qCtxUses s.ctx (qDispName n)
+def qSigInacc (s : QS) (n : String) : Bool := qInacc n || qCtxUses s.ctx (qDispName n) || qIsTermKw n
 
 def qAddB (s : QS) (n : String) (bi : Nat) (t : QE) (body : QE) (sig : Bool) : QS :=
   if sig then
@@ -21632,15 +21661,6 @@ structure QHA where
   hbs : List QBd
   deriving Inhabited
 
--- autoImplicit：標頭裡不認識的單一名稱 x 變成最前面的 {x : Sort _}，重新 elaborate（Lean 的 withAutoBoundImplicit）
-partial def qHdrAuto (sx : QS) (nm : String) (kind : Nat) (bs : List QBd) (ty : QX) (pre : List QBd) (fuel : Nat) : QHA :=
-  (let tr := qElabType { sx with dnm := nm, mpar := 0, mcnt := 1 } (qMkPi (pre ++ bs) ty);
-   match tr.es.err.splitOn "不認識的名稱 " with
-   | [a, x] => if fuel > 0 && strEq a "" && !(strEq x "") && (x.splitOn ".").length == 1 && !(pre.any (fun d => strEq d.bn x))
-       then qHdrAuto sx nm kind bs ty (pre ++ [QBd.mk x 1 QX.hole]) (fuel - 1)
-       else QHA.mk tr (pre ++ bs)
-   | _ => if pre.isEmpty || !(strEq tr.es.err "") then QHA.mk tr (pre ++ bs) else qHdrAutoMv tr pre bs)
-
 -- v3.22：Lean 的 addAutoBoundImplicits：自動綁定變數的型別裡還沒決定的 metavariable 也變成最前面的隱式參數 {α : …}
 partial def qAutoMvTys (s : QS) (e : QE) (n : Nat) (acc : List Nat) : List Nat :=
   if n == 0 then acc else
@@ -21669,6 +21689,15 @@ def qHdrAutoMv (tr : QER) (pre : List QBd) (bs : List QBd) : QHA :=
      (let ty2 := qAutoMvAbs s ms 0 ty;
       let nbs := qAutoMvBds ms 0;
       QHA.mk (QER.mk ty2 tr.et tr.es) (nbs ++ pre ++ bs)))
+
+-- autoImplicit：標頭裡不認識的單一名稱 x 變成最前面的 {x : Sort _}，重新 elaborate（Lean 的 withAutoBoundImplicit）
+partial def qHdrAuto (sx : QS) (nm : String) (kind : Nat) (bs : List QBd) (ty : QX) (pre : List QBd) (fuel : Nat) : QHA :=
+  (let tr := qElabType { sx with dnm := nm, mpar := 0, mcnt := 1 } (qMkPi (pre ++ bs) ty);
+   match tr.es.err.splitOn "不認識的名稱 " with
+   | [a, x] => if fuel > 0 && strEq a "" && !(strEq x "") && (x.splitOn ".").length == 1 && !(pre.any (fun d => strEq d.bn x))
+       then qHdrAuto sx nm kind bs ty (pre ++ [QBd.mk x 1 QX.hole]) (fuel - 1)
+       else QHA.mk tr (pre ++ bs)
+   | _ => if pre.isEmpty || !(strEq tr.es.err "") then QHA.mk tr (pre ++ bs) else qHdrAutoMv tr pre bs)
 
 -- ---- v3.18：Lean 的 abstractNestedProofs：def 值裡非平凡的證明抽成輔助定理 f._proof_N（Closure.mkAuxTheorem） ----
 structure QAB where
@@ -25408,10 +25437,21 @@ def qxInstPrio (env : QEnv) (n : String) : Nat :=
   | (_, (_, (pr, _))) :: _ => pr
   | [] => 1000
 
+-- v3.22：Lean 的 forallTelescopeReducing：結論的 class 展開後是 Π（DecidableRel、DecidableEq）時，鍵取展開後最裡面的結論
+partial def qxStripPis (e : QE) : QE :=
+  match e with
+  | QE.pi _ _ _ b => qxStripPis b
+  | _ => e
+
+def qxInstConcl (env : QEnv) (c : QE) : QE :=
+  match qWhnf (qFreshS env) c with
+  | QE.pi n bi t b => qxStripPis (QE.pi n bi t b)
+  | _ => c
+
 def qxUserInst (md : String) (env : QEnv) (d : QLD) : OV :=
   (match qnTopPis d.ldt 0 [] with
    | (so, concl) =>
-     qxGlobal (OV.ctor 0 (olList [OV.arr (olList (qxKeysOf env concl)), (kOfE md (QE.cn d.ldn (qlsOf (d.ldps.map (fun p => QL.param p))))).kv,
+     qxGlobal (OV.ctor 0 (olList [OV.arr (olList (qxKeysOf env (qxInstConcl env concl))), (kOfE md (QE.cn d.ldn (qlsOf (d.ldps.map (fun p => QL.param p))))).kv,
        OV.sc (qxInstPrio env d.ldn), qxSome (olName d.ldn).nv, OV.arr (olList (so.map (fun i => OV.sc i)))]) (olBytes [0])))
 
 
