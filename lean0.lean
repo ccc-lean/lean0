@@ -11891,6 +11891,9 @@ def qDfls (fs : List OF) : List (String × (String × Nat)) :=
 def qRedGet0 (t : Array (List Nat)) (k : Nat) : List Nat := t[k]!
 
 -- @[reducible] 的常數（reducibilityCore：(名稱, 狀態)，reducible 是 0）：依名稱雜湊分桶
+-- v3.24：@[instance_reducible]（狀態 4）也放進同一個桶，值加上 2^64 區分（.instances 透明度用）
+def qInstRedTag : Nat := 18446744073709551616
+
 partial def qRedsAdd (fs : List OF) (es : List Nat) (t : Array (List Nat)) : Array (List Nat) :=
   match es with
   | [] => t
@@ -11898,6 +11901,8 @@ partial def qRedsAdd (fs : List OF) (es : List Nat) (t : Array (List Nat)) : Arr
     (let st := ofFld fs e 1;
      if st % 2 == 1 && st / 2 == 0 then
        (let h := ofNameHash fs (ofFld fs e 0); qRedsAdd fs r (t.set! (h % 4096) (h :: qRedGet0 t (h % 4096))))
+     else if st % 2 == 1 && st / 2 == 4 then
+       (let h := ofNameHash fs (ofFld fs e 0); qRedsAdd fs r (t.set! (h % 4096) ((h + qInstRedTag) :: qRedGet0 t (h % 4096))))
      else qRedsAdd fs r t)
 
 -- protected 宣告（Lean.protectedExt 的項目是名稱）：名稱雜湊表
@@ -12573,12 +12578,15 @@ def qRedGet (t : Array (List Nat)) (k : Nat) : List Nat := t[k]!
 def qIsRed (env : QEnv) (n : String) : Bool :=
   (let h := (olName n).nh.toNat; (qRedGet env.reds (h % 4096)).any (fun x => x == h))
 
+def qIsInstRed (env : QEnv) (n : String) : Bool :=
+  (let h := (olName n).nh.toNat; (qRedGet env.reds (h % 4096)).any (fun x => x == h + qInstRedTag))
+
 -- 頭部是可以展開的定義（defn）時，換成它的值（trans = 1 時只展開 @[reducible]，型別類別合成用）
 def qUnfold (s : QS) (e : QE) : Option QE :=
   match qeHead e with
   | QE.cn n ls =>
     (let c := qFind s.env n;
-     if c.qok && qCKind c == 1 && (s.trans == 0 || qIsRed s.env n) then some (qeMkApp (qeInstL (qCValue c) (qCLps c) (qlsL ls)) (qeArgs e)) else none)
+     if c.qok && qCKind c == 1 && (s.trans == 0 || qIsRed s.env n || (s.trans == 2 && qIsInstRed s.env n)) then some (qeMkApp (qeInstL (qCValue c) (qCLps c) (qlsL ls)) (qeArgs e)) else none)
   | _ => none
 
 -- lazy delta 用的高度（ReducibilityHints：opaque 0、regular h、abbrev 最高）
@@ -12869,7 +12877,7 @@ def qlIsMv (l : QL) : Bool :=
   | _ => false
 
 -- 型別類別合成時可以指派外層的 level metavariable（Lean 的 withNewMCtxDepth (allowLevelAssignments := true)）
-def qlRo (s : QS) : Nat := if s.trans == 1 then 0 else s.ro
+def qlRo (s : QS) : Nat := if s.trans == 1 || s.trans == 2 then 0 else s.ro
 
 partial def qlHasAMv (s : QS) (l : QL) : Bool :=
   match l with
@@ -13308,7 +13316,45 @@ partial def qDefEqEta (s : QS) (x : QE) (y : QE) : QB :=
     | _ => qDefEq s x (QE.lam n bi t (QE.app y (QE.bv 0))))
   | _ => (match y with
     | QE.lam n bi t _ => qDefEq s (QE.lam n bi t (QE.app x (QE.bv 0))) y
-    | _ => QB.mk false s)
+    | _ => (let r1 := qDefEqEtaStruct s x y;
+      if r1.ok then r1 else qDefEqEtaStruct s y x))
+
+-- v3.24：結構的 eta（Meta.isDefEqEtaStruct）：b 是結構建構子套用、a 不是時，比較每個欄位與 a 的投影
+partial def qDefEqEtaStruct (s : QS) (a : QE) (b : QE) : QB :=
+  match qeHead b, qeHead a with
+  | QE.cn cn _, QE.cn an _ =>
+    (let cb := qFind s.env cn;
+     let ca := qFind s.env an;
+     if !(cb.qok && cb.qloc.isEmpty && qCKind cb == 6) || (ca.qok && qCKind ca == 6) then QB.mk false s
+     else qDefEqEtaGo s a b cn cb)
+  | QE.cn cn _, _ =>
+    (let cb := qFind s.env cn;
+     if !(cb.qok && cb.qloc.isEmpty && qCKind cb == 6) then QB.mk false s
+     else qDefEqEtaGo s a b cn cb)
+  | _, _ => QB.mk false s
+
+partial def qDefEqEtaGo (s : QS) (a : QE) (b : QE) (cn : String) (cb : QC) : QB :=
+  (let sn := (let cs := cn.splitOn "."; if cs.length < 2 then "" else String.intercalate "." (cs.take (cs.length - 1)));
+   let np := (match qCtorNums cb with
+     | p :: _ => p
+     | [] => 0);
+   let nf := (match qCtorNums cb with
+     | _ :: f :: _ => f
+     | _ => 0);
+   let ags := qeArgs b;
+   if ags.length != np + nf || !(s.env.sts.any (fun q => (match q with
+     | (m, _) => strEq m sn))) then QB.mk false s
+   else
+     (let t := qDefEq s (qInfer s a) (qInfer s b);
+      if !t.ok then QB.mk false s
+      else qDefEqEtaFlds t.st a sn 0 (ags.drop np)))
+
+partial def qDefEqEtaFlds (s : QS) (a : QE) (sn : String) (j : Nat) (fs : List QE) : QB :=
+  match fs with
+  | [] => QB.mk true s
+  | f :: r =>
+    (let x := qDefEq s (QE.proj sn j a) f;
+     if x.ok then qDefEqEtaFlds x.st a sn (j + 1) r else QB.mk false s)
 end
 
 -- ---- `#check` 的表層語法 ----
@@ -17202,6 +17248,13 @@ partial def qStLook (xs : List (String × List (String × String))) (n : String)
   | [] => none
   | (m, v) :: r => if strEq m n then some v else qStLook r n
 
+-- v3.24：n 是結構的投影函式（structureExt 裡有這個欄位）
+def qIsPrjFn (env : QEnv) (n : String) : Bool :=
+  match qStLook env.sts (let cs := n.splitOn "."; if cs.length < 2 then "" else String.intercalate "." (cs.take (cs.length - 1))) with
+  | some fs => fs.any (fun q => (match q with
+    | (fn, _) => strEq fn (qLastComp n)))
+  | none => false
+
 -- v3.17：Lean 的 consumeTypeAnnotations：去掉外層的 optParam／autoParam／outParam／semiOutParam（引數的期望型別用）
 partial def qConsumeAnn (e : QE) : QE :=
   match e with
@@ -18101,7 +18154,29 @@ partial def qsReduceStep (s : QS) (e : QE) : QE :=
     | QE.proj _ _ _ => (match qProjRed { s with trans := 1 } e with
       | some d => d
       | none => e)
-    | _ => e)
+    | _ => (match qeHead e with
+      | QE.proj _ _ _ => (match qProjRed { s with trans := 2 } e with
+        | some d => d
+        | none => e)
+      | QE.cn n ls => qsReduceProjFn s e n ls
+      | _ => e))
+
+-- v3.24：結構的投影函式 S.f ps x（Simp 的 reduceProjFn?：展開成 x.i，x 化簡成建構子時才取欄位）
+partial def qsReduceProjFn (s : QS) (e : QE) (n : String) (ls : QLs) : QE :=
+  (if !(qIsPrjFn s.env n) then e
+   else
+     (let c := qFind s.env n;
+      if !(c.qok && qCKind c == 1) then e
+      else
+        (let v := qCValue c;
+         if qsLamN v > (qeArgs e).length then e
+         else
+           (let u := qeBetaHead (qeMkApp (qeInstL v (qCLps c) (qlsL ls)) (qeArgs e));
+            match qeHead u with
+            | QE.proj _ _ _ => (match qProjRed { s with trans := 1 } u with
+              | some d => d
+              | none => e)
+            | _ => e))))
 
 -- toUnfold：simp [f] 的 f（引數個數不少於值的 lambda 個數時才展開）
 partial def qsUnfoldStep (s : QS) (cx : QSX) (e : QE) : QE :=
@@ -18963,7 +19038,7 @@ partial def qsEnsureEqns (s : QS) (ls : List QSL) : QS :=
               qsEnsureEqns { s with env := { e2 with locs := QLD.mk nm 2 lps ty val :: e2.locs } } r))
          | none => qsEnsureEqns s r)
        | _ => qsEnsureEqns s r)
-    else if !(l.sk.isEmpty) || qIsRed s.env l.sn then qsEnsureEqns s r
+    else if !(l.sk.isEmpty) || qIsRed s.env l.sn || qIsPrjFn s.env l.sn then qsEnsureEqns s r
     else qsEnsureEqns (qsMkEq1 s l.sn) r
 
 -- 非遞迴定義 n 的 n.eq_1 : ∀ xs, n xs = 本體（Eq.refl；backward defeq）
@@ -20964,14 +21039,12 @@ partial def qElabElim (s : QS) (h : QX) (args : List QX) (et : QE) : Option QER 
    let ns := ns0.filter (fun x => !(strEq x "motive"));
    let k := qIdxOfS ns "t" 0;
    let n := ns.length;
-   let mExpl := ns0.length != n;
    if k >= n || args.any (fun a => !(strEq (qNaName a) "")) then none
    else if args.length <= k then
      -- 主要目標還沒給：用期待型別 eta 展開（fun t => I.rec … t）
      (match qWhnf hr.es et with
       | QE.pi _ _ _ _ => some (qElab s (QX.fn "t" 0 QX.hole (qxsOfApp h (args ++ [QX.id "t" false]))) (some et))
       | _ => none)
-   else if args.length <= n && !mExpl then none
    else
      (let mr := qElab hr.es (qNthX args k) none;
       if !(strEq mr.es.err s.err) then none
@@ -22001,10 +22074,7 @@ partial def qPPConstApp (s : QS) (n : String) (h : QE) (ags : List QE) (p : Nat)
    let ags := kept.map (fun q => (match q with
      | (a, _) => a));
    let bis := qBisGo s (qInfer s h) ags [];
-   let isPrj := (match qStLook s.env.sts (qPrefix n) with
-     | some fs => fs.any (fun q => (match q with
-       | (fn, _) => strEq fn (qLastComp n)))
-     | none => false);
+   let isPrj := qIsPrjFn s.env n;
    let fieldOk := !(qMotiveFirst s (qInfer s h) (ags.length + 1)) && (isPrj || qCKind (qFind s.env n) != 2);
    if qLast bis != 0 then qfParen (p > 1024) (qfN (qfLines (qfN (qfT ("@" ++ qCName s n)) :: qPPArgs s ags)))
    else
@@ -23279,6 +23349,14 @@ def qOpenNs (env : QEnv) (a : String) : String :=
    match ps.filter (fun p => env.locs.any (fun d => startsWith d.ldn (p ++ "." ++ a ++ "."))) with
    | p :: _ => p ++ "." ++ a
    | [] => a)
+
+-- v3.24：open A B 依序處理：B 也可以是已開啟的 namespace 底下的名稱（Lean 的 resolveNamespace 會開啟所有符合的）
+def qOpenSeq (env : QEnv) (xs : List String) (opens : List String) : List String :=
+  xs.foldl (fun acc a =>
+    (let a1 := qOpenNs env a;
+     let rel := (acc.filter (fun o => !(strEq o ""))).map (fun o => o ++ "." ++ a);
+     let rel2 := rel.filter (fun x => !(strEq x a1) && !(acc.any (fun o => strEq o x)));
+     a1 :: (rel2 ++ acc))) opens
 
 def qEnd (s : QS) (vs : List QBd) (stk : List QSc) : QCO :=
   match stk with
@@ -25816,7 +25894,7 @@ def qCmd0 (s : QS) (vs : List QBd) (stk : List QSc) (c : String) : QCO :=
          QCO.mk (qSetEnv s { env with nsr := env.cns :: env.nsr }) "" vs (QSc.mk false (idText (tokOf (restOf ts))) env.cns env.opens env.univs vs :: stk)
        else if qTokW ts "end" then qEnd s vs stk
        else if qTokW ts "open" then
-         QCO.mk (qSetEnv s { env with opens := (qIdList (restOf ts) []).map (fun a => qOpenNs env a) ++ env.opens }) "" vs stk
+         QCO.mk (qSetEnv s { env with opens := qOpenSeq env (qIdList (restOf ts) []) env.opens }) "" vs stk
        else if qTokW ts "export" then
          (let ns := qOpenNs env (idText (tokOf (restOf ts)));
           let ns2 := if (qFind env ns).qok || env.locs.any (fun d => startsWith d.ldn (ns ++ ".")) then ns else qResolve env ns;
@@ -26492,10 +26570,45 @@ def qNtCmd (s : QS) (vs : List QBd) (stk : List QSc) (c : String) : QCO :=
 def qCmdD (s : QS) (vs : List QBd) (stk : List QSc) (c : String) : QCO :=
   if qNtIsCmd c then qNtCmd s vs stk c else qCmdD0 s vs stk (qUserPre s.env c)
 
+-- v3.24：`open A B in cmd`：開啟只對下一個指令有效（同一行的後半，或下一個指令片段）
+def qOpenInSplit (c : String) : Option (String × String) :=
+  (let ls := c.splitOn "\n";
+   match ls with
+   | [] => none
+   | l :: more =>
+     (let lt := qTrimS l;
+      if !(startsWith lt "open ") then none
+      else if endsWithS lt " in" then some (strSub lt 0 (strLen lt - 3), String.intercalate "\n" more)
+      else
+        (match lt.splitOn " in " with
+         | a :: b :: bs => some (a, String.intercalate " in " (b :: bs) ++ (if more.isEmpty then "" else "\n" ++ String.intercalate "\n" more))
+         | _ => none)))
+
+-- Lean 把 `open X in cmd` 展開成 `section open X cmd end`：匿名 section 也登記目前的 namespace
+def qRestoreOpens (o : QCO) (ops : List String) : QCO :=
+  QCO.mk (qSetEnv o.ost { o.ost.env with opens := ops, nsr := o.ost.env.cns :: o.ost.env.nsr }) o.ostr o.ovars o.ostk
+
+-- 處理 c（含 open … in）；回傳處理後的狀態與用掉的後續片段數
+def qCmdIn (s : QS) (vs : List QBd) (stk : List QSc) (c : String) (r : List String) : QCO × Nat :=
+  match qOpenInSplit c with
+  | none => (qCmdD s vs stk c, 0)
+  | some (op, rest) =>
+    (let o1 := qCmdD s vs stk op;
+     if rest.toList.any (fun ch => !(ch == ' ' || ch == '\n' || ch == '\t' || ch == '\r')) then
+       (let o2 := qCmdD o1.ost o1.ovars o1.ostk rest;
+        (qRestoreOpens (QCO.mk o2.ost (o1.ostr ++ o2.ostr) o2.ovars o2.ostk) s.env.opens, 0))
+     else
+       (match r with
+        | [] => (qRestoreOpens o1 s.env.opens, 0)
+        | n :: _ =>
+          (let o2 := qCmdD o1.ost o1.ovars o1.ostk n;
+           (qRestoreOpens (QCO.mk o2.ost (o1.ostr ++ o2.ostr) o2.ovars o2.ostk) s.env.opens, 1))))
+
 partial def qCmds (s : QS) (vs : List QBd) (stk : List QSc) (cs : List String) : String :=
   match cs with
   | [] => ""
-  | c :: r => (let o := qCmdD s vs stk c; o.ostr ++ qCmds o.ost o.ovars o.ostk r)
+  | c :: r => (match qCmdIn s vs stk c r with
+    | (o, k) => o.ostr ++ qCmds o.ost o.ovars o.ostk (r.drop k))
 
 -- ---- v3.10：elaborate 出來的常數寫成 .olean（ConstantInfo：defnInfo／thmInfo），交給 leanchecker ----
 -- 定義的高度（ReducibilityHints.regular）：值裡用到的 regular 定義的最大高度 + 1
@@ -26911,7 +27024,8 @@ def qEnvLoadSrc (lib : String) (src : String) : QEnv :=
 partial def qCmdsS (s : QS) (vs : List QBd) (stk : List QSc) (cs : List String) : QS :=
   match cs with
   | [] => s
-  | c :: r => (let o := qCmdD s vs stk c; qCmdsS o.ost o.ovars o.ostk r)
+  | c :: r => (match qCmdIn s vs stk c r with
+    | (o, k) => qCmdsS o.ost o.ovars o.ostk (r.drop k))
 
 def qElabOlean (lib : String) (modName : String) (src : String) : ByteArray :=
   (let s := qCmdsS (qFreshS { (qEnvLoadSrc lib src) with mdn := modName }) [] [] (qCmdSplit (src.splitOn "\n") "" false []);

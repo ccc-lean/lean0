@@ -1,0 +1,6 @@
+x1 (n : Nat) : n.succ = n + 1
+t1 {ρ : Type} {pat : ρ} [String.Slice.Pattern.ForwardPattern pat] {s : String.Slice} :
+  s.skipPrefix? pat = String.Slice.Pattern.ForwardPattern.skipPrefix? pat s
+1 : Nat
+@String.Slice.Pattern.ForwardPattern.skipPrefix? : {ρ : Type} →
+  (pat : ρ) → [self : String.Slice.Pattern.ForwardPattern pat] → (s : String.Slice) → Option s.Pos
