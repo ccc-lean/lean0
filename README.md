@@ -109,7 +109,7 @@
 - defeq 的结构 eta；`.rec` 一律照 elabAsElim 从期待型别推 motive；`open A B` 依序解析，`open … in` 照 Lean 展开成匿名 section。
 - GC 门槛改为存活量的两倍（至少 64 MiB）：lean0 自我编译的回收次数 10 → 7，时间少约 12%。
 - 以上产生的证明项与真 Lean 相同。测试：新增 `tests/decl/tac5`、`tac6`、`tac7`、`range`、`simpproj`、`etarec`、`openin`；`init_sample` 门槛 1738 → 1739。
-- 真 `Init` 逐档：PROBE_LINE
+- 真 `Init` 逐档：没有错误的档案 196 → 198，错误数 16797 → 15080；逾时 13 → 22（范围记法与 `String` Pattern 的档案现在能往下跑更多宣告，超过 60 秒门槛）。
 - `omega`、递回定义的方程式引理（`rw [f]`／`unfold f` 用在递回定义）、`split` 的 `match` 移到 v3.25，自举改为 v3.26。
 
 ## v3.23 变更（tactic 补齐）
