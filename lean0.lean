@@ -3682,6 +3682,7 @@ partial def structFieldTy (ds : DL) (sn : String) (f : String) : Ty :=
   match ds with
   | DL.nil => anyTy
   | DL.cons d r => (match d with
+    | Decl.idxD bk => structFieldTy (bk[hsKey sn]!) sn f
     | Decl.structD n fs tys _ => if strEq n sn then fieldAt fs tys f else structFieldTy r sn f
     | _ => structFieldTy r sn f)
 
@@ -3690,6 +3691,7 @@ partial def structParams (ds : DL) (sn : String) : SL :=
   match ds with
   | DL.nil => SL.nil
   | DL.cons d r => (match d with
+    | Decl.idxD bk => structParams (bk[hsKey sn]!) sn
     | Decl.structD n _ _ ps => if strEq n sn then ps else structParams r sn
     | _ => structParams r sn)
 
@@ -3869,6 +3871,7 @@ partial def structFieldsOf (ds : DL) (sn : String) : SL :=
   match ds with
   | DL.nil => SL.nil
   | DL.cons d r => (match d with
+    | Decl.idxD bk => structFieldsOf (bk[hsKey sn]!) sn
     | Decl.structD n fs _ _ => if strEq n sn then fs else structFieldsOf r sn
     | _ => structFieldsOf r sn)
 
