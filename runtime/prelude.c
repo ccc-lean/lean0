@@ -18,7 +18,7 @@ typedef struct { long n; unsigned int d[]; } Big;
 #define RT_SMALLMAX 4096
 #define RT_NCLS 48
 #define RT_HB 16384
-#define RT_MINGC 33554432
+#define RT_MINGC 67108864
 typedef struct RtChunk { struct RtChunk *next; char *start; char *end; size_t osz; size_t nobj; int cls; int ns; int large; unsigned char lmark; unsigned char *mark; } RtChunk;
 typedef struct RtSE { uintptr_t seg; RtChunk *c; struct RtSE *next; } RtSE;
 typedef struct { const char *k; Str *s; } RtLit;
