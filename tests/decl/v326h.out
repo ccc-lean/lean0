@@ -1,0 +1,2 @@
+@f1 : {α : Type u_1} → [DecidableEq α] → α → Bool
+inferInstance : MyLawful Nat

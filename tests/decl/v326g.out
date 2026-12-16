@@ -1,0 +1,3 @@
+@my_symm : ∀ {a b : Prop}, a ∨ b → b ∨ a
+@my_cast_eq : ∀ {α : Sort u_1} (h : α = α) (a : α), cast h a = a
+@my_subst : ∀ {α β : Sort u_1} {a : α} {b : β} {p : (T : Sort u_1) → T → Prop}, a ≍ b → p α a → p β b

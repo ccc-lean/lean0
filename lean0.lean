@@ -760,7 +760,7 @@ partial def lexAt (src : String) (pos : Nat) (line : Nat) (acc : TL) : TL :=
     | SP.mk s p => lexAt src p (line + countNL src pos p) (pushT src pos line (Tok.str s) acc))
   else if natEq (strByte src pos) 35 && natEq (strByte src (pos + 1)) 91 then lexAt src (pos + 2) line (pushT src pos line (Tok.sym "#[") acc)
   else if natEq (strByte src pos) 46 && 0 < pos && (natEq (strByte src (pos - 1)) 41 || natEq (strByte src (pos - 1)) 93 || natEq (strByte src (pos - 1)) 34 || natEq (strByte src (pos - 1)) 39) && isIdStart (strByte src (pos + 1)) then lexAt src (pos + 1) line (pushT src pos line (Tok.sym "#dot") acc)
-  else if natEq (strByte src pos) 46 && 0 < pos && isDotcPrev (strByte src (pos - 1)) && isIdStart (strByte src (pos + 1)) then lexAt src (scanIdent src (pos + 1)) line (pushT src pos line (Tok.id ("#dotc:" ++ strSub src (pos + 1) (scanIdent src (pos + 1)))) acc)
+  else if natEq (strByte src pos) 46 && 0 < pos && (isDotcPrev (strByte src (pos - 1)) || (2 < pos && natEq (strByte src (pos - 3)) 226 && natEq (strByte src (pos - 2)) 159 && natEq (strByte src (pos - 1)) 168)) && isIdStart (strByte src (pos + 1)) then lexAt src (scanIdent src (pos + 1)) line (pushT src pos line (Tok.id ("#dotc:" ++ strSub src (pos + 1) (scanIdent src (pos + 1)))) acc)
   else if natEq (strByte src pos) 91 && 0 < pos && isIdxPrev (strByte src (pos - 1)) && !(isSym3Prev src pos) then lexAt src (pos + 1) line (pushT src pos line (Tok.sym "[idx") acc)
   else (match symTok src pos with
     | TP.mk tk np => lexAt src np (line + countNL src pos np) (pushT src pos line tk acc))
@@ -12845,9 +12845,33 @@ partial def qIotaRed (s : QS) (c : QE) : Option QE :=
            | _ =>
              (let m0 := qNthE ags mi;
               let mw := qWhnf s m0;
-              if qeEqS m0 mw then none
-              else some (qeMkApp (qeHead c) (ags.take mi ++ [mw] ++ ags.drop (mi + 1)))))))
+              if !(qeEqS m0 mw) then some (qeMkApp (qeHead c) (ags.take mi ++ [mw] ++ ags.drop (mi + 1)))
+              else if ofScB r.qfs v 0 == 1 then qKRed s r (qeHead c) ls ags np ni mi
+              else none))))
   | _ => none
+
+-- v3.26：K 型遞迴子（Eq.rec 等，Lean 的 toCtorWhenK）：主引數換成唯一的建構子套上參數，它的索引要與主引數型別的索引相同
+partial def qKRed (s : QS) (r : QC) (hd : QE) (ls : QLs) (ags : List QE) (np : Nat) (ni : Nat) (mi : Nat) : Option QE :=
+  (let v := ofFld r.qfs r.qa 0;
+   match ofList r.qfs (ofFld r.qfs v 6) with
+   | [a] =>
+     (let k := ofName r.qfs (ofFld r.qfs a 0);
+      let kc := qFind s.env k;
+      if !kc.qok then none
+      else
+        (let ps := ags.take np;
+         let ll := qlsL ls;
+         let kls := ll.drop (ll.length - (qCLps kc).length);
+         let kt := ps.foldl (fun t p => (match t with
+           | QE.pi _ _ _ b => qeInst b 0 p
+           | _ => t)) (qeInstL (qCType kc) (qCLps kc) kls);
+         let kidx := (qeArgs kt).drop np;
+         let midx := (ags.take mi).drop (mi - ni);
+         if kidx.length == ni && (kidx.zip midx).all (fun q => (match q with
+             | (x, y) => qeEqS x y || qeEqS (qWhnf s x) (qWhnf s y)))
+         then some (qeMkApp hd (ags.take mi ++ [qeMkApp (QE.cn k (qlsOf kls)) ps] ++ ags.drop (mi + 1)))
+         else none))
+   | _ => none)
 
 partial def qWhnf (s : QS) (e : QE) : QE :=
   (let c := qWhnfCore s e;
@@ -14612,6 +14636,11 @@ partial def qInsImpl (r : QER) : QER :=
     else (let m := if bi == 3 then qMkPendMv r.es t else qMkMv r.es t; qInsImpl (QER.mk (QE.app r.ee m.ee) (qeInst b 0 m.ee) m.es))
   | _ => r
 
+partial def qPiResS (e : QE) : QE :=
+  match e with
+  | QE.pi _ _ _ b => qPiResS b
+  | _ => e
+
 partial def qDotHead (t : QE) : String :=
   match qeHead t with
   | QE.cn c _ => if strEq c "‹md›borrowed" then (match t with
@@ -14904,10 +14933,12 @@ partial def qTCLocal (s : QS) (g : Nat) (ty : QE) (c : String) (ds : List QD) (r
   match ds with
   | [] => QSy.mk 0 s
   | x :: more =>
-    if !(strEq (qDotHead (qPiBody x.dty)) c) then qTCLocal s g ty c more rest d am ch
+    -- v3.26：區域 instance 的型別先展開（[DecidableEq α] 是 ∀ a b, Decidable (a = b)，Lean 的 isClass? 用 forallTelescopeReducing）
+    (let xt := if strEq (qDotHead (qPiBody x.dty)) c || x.dbi != 3 then x.dty else qWhnf s x.dty;
+    if !(strEq (qDotHead (qPiBody xt)) c) then qTCLocal s g ty c more rest d am ch
     else
       (let s1 := { s with fuel := s.fuel - 1, stk := false };
-       let op := qOpenPis s1 x.dty [] [];
+       let op := qOpenPis s1 xt [] [];
        let b := qDefEq op.os op.ot ty;
        if b.st.stk then QSy.mk 2 s
        else if !b.ok then qTCLocal { s with fuel := s1.fuel } g ty c more rest d am ch
@@ -14916,7 +14947,7 @@ partial def qTCLocal (s : QS) (g : Nat) (ty : QE) (c : String) (ds : List QD) (r
           let s3 := { b.st with asg := (g, v) :: b.st.asg };
           let sub := qInstArgs op.oas op.obis;
           let r := qTCGoals s3 (sub ++ rest) (d + 1) (sub.map (fun m => (m, ch)) ++ am);
-          if r.sr == 0 then qTCLocal { s with fuel := r.ss.fuel } g ty c more rest d am ch else r))
+          if r.sr == 0 then qTCLocal { s with fuel := r.ss.fuel } g ty c more rest d am ch else r)))
 
 -- 目標是 ∀ x, C x：加區域變數，解 C x，再包成 fun（能 η 化簡就化簡）
 partial def qTCPi (s : QS) (g : Nat) (ty : QE) (rest : List Nat) (d : Nat) (am : List (Nat × List String)) (ch : List String) : QSy :=
@@ -21419,8 +21450,12 @@ partial def qElabApp (s : QS) (h0 : QX) (args : List QX) (exp : Option QE) : QER
        qElabApp s (QX.id pn false) args exp)
     else if startsWith n0 "#dotc:" then
       (match exp with
-       | some t =>
-         (let c0 := qDotHead (qeIM s t);
+       | some t0 =>
+         -- v3.26：期待型別是函式型別時用結果型別（Lean 的 resolveDotName 用 forallTelescopeReducing）
+         (let t := (match qeIM s t0 with
+            | QE.pi _ _ _ _ => qPiResS (qeIM s t0)
+            | _ => t0);
+          let c0 := qDotHead (qeIM s t);
           let c1 := if strEq c0 "" then qDotHead (qWhnf s (qeIM s t)) else c0;
           let c := qDotcUnf s (qeIM s t) c1 (strSub n0 6 (strLen n0)) 8;
           if strEq c "" then QER.mk (QE.sort QL.zero) (QE.sort QL.zero) (qErr s ("無法解析 ." ++ strSub n0 6 (strLen n0)))
@@ -24284,8 +24319,10 @@ def qiRecOn (env : QEnv) (ii : QII) : QLD :=
    let mins := (o.ods.drop (ii.qnp + 1)).take nc;
    let idx := (o.ods.drop (ii.qnp + 1 + nc)).take (n - ii.qnp - 2 - nc);
    let t := o.ods.drop (n - 1);
-   qiAbbrev (ii.qin ++ ".recOn") (qiLps ii) (qPiFv (pre ++ idx ++ t ++ mins) o.obody)
-     (qLamFv (pre ++ idx ++ t ++ mins) (qeMkApp (qiC (ii.qin ++ ".rec") ((qiMU ii) :: qiLs ii)) (qiFvs (pre ++ mins ++ idx ++ t)))))
+   -- v3.26：只能消去到 Prop 的遞迴子沒有 motive 的 universe
+   let po := (qCLps (qFind env (ii.qin ++ ".rec"))).length == ii.qlps.length;
+   qiAbbrev (ii.qin ++ ".recOn") (if po then ii.qlps else qiLps ii) (qPiFv (pre ++ idx ++ t ++ mins) o.obody)
+     (qLamFv (pre ++ idx ++ t ++ mins) (qeMkApp (qiC (ii.qin ++ ".rec") (if po then qiLs ii else (qiMU ii) :: qiLs ii)) (qiFvs (pre ++ mins ++ idx ++ t)))))
 
 -- ctorIdx：fun {ps} x => casesOn … 0 1 …（只有一個建構子時是 0）
 def qiCtorIdxA (env : QEnv) (ii : QII) : QLD :=
@@ -25906,7 +25943,9 @@ def qiElab (s0 : QS) (nm : String) (bs0 : List QBd) (ty : QX) (cps : List QIP) (
    let tyX := if auto then QX.sort false (QL.param "‹r›") else ty;
    let ids := cps.foldl (fun a c => qxIds c.ipty (c.ipbs.foldl (fun a2 d => qxIds d.bt a2) a)) (qxIds tyX (bs0.foldl (fun a d => qxIds d.bt a) []));
    let ha := qHdrAuto sx nm 1 bs0 tyX (qPickVars vs ids) 16;
-   let s1 := qSynthFinal ha.htr.es;
+   let s1a := qSynthFinal ha.htr.es;
+   -- v3.26：標頭剩下的 level metavariable 變成 universe 參數 u_1…（Lean 的 levelMVarToParam）
+   let s1 := qGenLvls s1a (qEMvs (qeIM s1a ha.htr.ee) []) 1;
    if !(strEq s1.err "") then qiFail s1.err
    else
      (let t0 := qeIM s1 ha.htr.ee;
@@ -26522,6 +26561,32 @@ def qAxiomCmd (s : QS) (ts : TL) (vs : List QBd) (stk : List QSc) : QCO :=
          | d :: r => (let e := o.ost.env; QCO.mk (qSetEnv o.ost { e with locs := QLD.mk d.ldn 0 d.ldps d.ldt (QE.sort QL.zero) :: r }) "" o.ovars o.ostk)
          | [] => o)))
 
+-- v3.26：structure／class 的 protected 欄位登記到 protectedExt
+def qiProtAdd (o : QCO) (nm : String) (c : String) : QCO :=
+  if !(strEq o.ostr "") then o
+  else
+    (let fs := (c.splitOn "\n").foldl (fun acc l => (let w := (qCharsS (l.toList.dropWhile (fun ch => ch == ' ' || ch == '\t'))).splitOn " ";
+       match w with
+       | k :: f :: _ => if strEq k "protected" && !(strEq f "") && !(strEq f "def") && !(strEq f "theorem") then (nm ++ "." ++ f) :: acc else acc
+       | _ => acc)) [];
+     if fs.isEmpty then o
+     else (let e := o.ost.env; QCO.mk (qSetEnv o.ost { e with prots := fs ++ e.prots }) o.ostr o.ovars o.ostk))
+
+def qCmd0S (s : QS) (vs : List QBd) (stk : List QSc) (c : String) (ts : TL) : QCO :=
+     (let env := s.env;
+       if qTokW ts "class" then
+         (let cn := idText (tokOf (restOf ts));
+          (let r := qiCmd s (qCheckPre c) ts vs "class";
+           match qIndAdd { env with lcls := cn :: qFullName env cn :: env.lcls } (qNsWrap env cn (qClassSrc c)) with
+           | (e2, err) => if strEq err "" && (!r.ieok || qiOldSame e2 r.iet) then QCO.mk (qSetEnv s (qiAux e2 (e2.knm.drop env.knm.length))) "" vs stk
+             else if r.ieok then QCO.mk (qiAddInd s r.iet) "" vs stk else QCO.mk s r.ieerr vs stk))
+       else if qTokW ts "inductive" || qTokW ts "structure" then
+         (let r := qiCmd s (qCheckPre c) ts vs (if qTokW ts "inductive" then "inductive" else "structure");
+          match qIndAdd env (qNsWrap env (idText (tokOf (restOf ts))) c) with
+          | (e2, err) => if strEq err "" && (!r.ieok || qiOldSame e2 r.iet) then QCO.mk (qSetEnv s (qiAux e2 (e2.knm.drop env.knm.length))) "" vs stk
+            else if r.ieok then QCO.mk (qiAddInd s r.iet) "" vs stk else QCO.mk s r.ieerr vs stk)
+       else QCO.mk s "" vs stk)
+
 def qCmd0 (s : QS) (vs : List QBd) (stk : List QSc) (c : String) : QCO :=
   if startsWith c "#check " || startsWith c "#check\n" then QCO.mk s (qCheckOne s (strSub c 7 (strLen c)) ++ "\n") vs stk
   else
@@ -26556,18 +26621,8 @@ def qCmd0 (s : QS) (vs : List QBd) (stk : List QSc) (c : String) : QCO :=
        else if qTokW ts "instance" then qInstCmd s c (restOf ts) vs stk
        -- v3.25：scoped／local instance 先當成一般 instance（還沒有 scoped 的啟用範圍）
        else if (qTokW ts "scoped" || qTokW ts "local") && qTokW (restOf ts) "instance" then qInstCmd s c (restOf (restOf ts)) vs stk
-       else if qTokW ts "class" then
-         (let cn := idText (tokOf (restOf ts));
-          (let r := qiCmd s (qCheckPre c) ts vs "class";
-           match qIndAdd { env with lcls := cn :: qFullName env cn :: env.lcls } (qNsWrap env cn (qClassSrc c)) with
-           | (e2, err) => if strEq err "" && (!r.ieok || qiOldSame e2 r.iet) then QCO.mk (qSetEnv s (qiAux e2 (e2.knm.drop env.knm.length))) "" vs stk
-             else if r.ieok then QCO.mk (qiAddInd s r.iet) "" vs stk else QCO.mk s r.ieerr vs stk))
-       else if qTokW ts "inductive" || qTokW ts "structure" then
-         (let r := qiCmd s (qCheckPre c) ts vs (if qTokW ts "inductive" then "inductive" else "structure");
-          match qIndAdd env (qNsWrap env (idText (tokOf (restOf ts))) c) with
-          | (e2, err) => if strEq err "" && (!r.ieok || qiOldSame e2 r.iet) then QCO.mk (qSetEnv s (qiAux e2 (e2.knm.drop env.knm.length))) "" vs stk
-            else if r.ieok then QCO.mk (qiAddInd s r.iet) "" vs stk else QCO.mk s r.ieerr vs stk)
-       else QCO.mk s "" vs stk)
+       else if qTokW ts "class" || qTokW ts "structure" then qiProtAdd (qCmd0S s vs stk c ts) (qFullName env (idText (tokOf (restOf ts)))) c
+       else qCmd0S s vs stk c ts)
 
 -- v3.25：保留名稱 f.eq_i（Lean 的 realizeGlobalConstNoOverload）：命令裡用到還沒產生的 f.eq_i 時先產生 f 的等式定理
 partial def qRealizeEqn (s : QS) (x : String) : QS :=
