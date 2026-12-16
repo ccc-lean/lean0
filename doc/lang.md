@@ -385,6 +385,16 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   - 依值 match：`match h with | rfl => …`（不必寫 `b`）、`| Eq.refl _ => …`、index 是式子的 pattern（`def h : P [3] → Nat | .b x => x`）。
   - `nomatch e`、`nofun`：`e` 的型別沒有建構子（`False`、`Empty`、空的 `inductive`）。
   - 還不支援：`nomatch` 要靠 `noConfusion` 推出矛盾的情形（`(h : 1 = 2)`、`(h : n < 0)`）、`| .refl _ =>`。
+- v3.22：
+  - `nomatch h`／`nofun` 的矛盾情形（`(h : 1 = 2)`、`(h : n < 0)`、`Fin 0`）；`contradiction` tactic（`False`、`¬ p` 與 `p`、`a ≠ a`、`¬ (a = a)`、不同建構子的等式、`decide` 為假）。
+  - `match` 的值 pattern：字串、字元、`UInt8` 等、負的 `Int`（`| "x" => … | 'a' => …`），照 Lean 用 `dite` 與 `Decidable` instance。
+  - `match` 自動推廣：型別依賴判別式的區域變數（`(h : f b = 1)`）會一起被 match，分支裡看到的是精煉過的 `h`。
+  - 巢狀 `match` 依 `|` 的欄位判斷分支歸屬，可以不加括號；分支 `|` 可以從第 0 欄開始。
+  - 標頭裡自動綁定的變數，型別裡沒決定的部分變成最前面的 `{α}`（`theorem getD_none : (none : Option α).getD a = a`）。
+  - `Bool` 放在型別位置時當成 `b = true`；`instance … : DecidableRel r | p₁ => … | p₂ => …`（instance 的值用分支寫）。
+  - tactic 區塊裡的 `match x, y with | … => tac`；`<|>`、`>>`。
+  - `Empty.rec`、`False.rec` 這類遞迴子少給主要目標時照 Lean 做 eta 展開。
+  - 還不支援：tactic `match` 產生的變數名稱與真 Lean 的 macro scope 不同（證明值相同但綁定子名稱不同）、`.refl _` 的點號建構子參數。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean

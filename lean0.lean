@@ -12442,6 +12442,7 @@ structure QS where
   sstep : Nat
   lets : List Nat
   gclr : List Nat
+  edep : Nat
   deriving Inhabited
 
 partial def qAsgLook (xs : List (Nat × QE)) (i : Nat) : Option QE :=
@@ -13129,6 +13130,12 @@ partial def qeFvsIn (xs : List QD) (e : QE) : Bool :=
   | QE.proj _ _ x => qeFvsIn xs x
   | _ => true
 
+-- v3.22：型別是 class（有 instance 的型別）的 metavariable
+def qIsClsTy (s : QS) (t : QE) : Bool :=
+  match qeHead (qeIM s t) with
+  | QE.cn c _ => s.env.insts.any (fun p => (match p with | (k, _) => strEq k c))
+  | _ => false
+
 partial def qeAnyMv (e : QE) : Bool :=
   match e with
   | QE.mv _ => true
@@ -13211,7 +13218,7 @@ partial def qAssign (s : QS) (m : Nat) (v : QE) : QB :=
       match qAsgLook s.mty m with
       | some t => (let it := qInfer s2 w; let r := qDefEq s2 t it; if r.ok then r
           -- v3.22：兩邊型別都沒有未知數而且不相等：指派型別錯誤，不接受（例如 ?inst : BEq α := instBEqOption α _）
-          else if !(qeAnyMv (qeIM s2 t)) && !(qeAnyMv (qeIM s2 it)) && !r.st.stk && qeFvsIn s.ctx w then QB.mk false s
+          else if !(qeAnyMv (qeIM s2 t)) && !(qeAnyMv (qeIM s2 it)) && !r.st.stk && qeFvsIn s.ctx w && qIsClsTy s2 t then QB.mk false s
           else QB.mk true s2)
       | none => QB.mk true s2))
 
@@ -15902,12 +15909,13 @@ partial def qMcComp (s : QS) (vs : List QD) (cur : List QE) (mot : QE) (ulv : QL
 -- v3.22：沒有分支（Lean 的 Match：目標不是 False 時先 exfalso，
 --   然後對歸納型別的變數做 cases；遞迴型別的 cases 若留下子目標就丟掉這個變數）
 partial def qMcEmpty (s : QS) (v : QD) (vr : List QD) (cur : List QE) (mot : QE) (ulv : QL) (lc : List QD) : QNr :=
-  match mot, cur with
-  | QE.cn mn _, [] =>
-    if strEq mn "False" then qMcEmpVs s (v :: vr) lc
+  match qeHead mot with
+  | QE.cn mn _ =>
+    if strEq mn "False" && cur.isEmpty then qMcEmpVs s (v :: vr) lc
+    -- 試探用的 cases 不再往下拆（避免遞迴型別無限展開）
     else if strEq mn "False‹rec›" then QNr.mk (QE.sort QL.zero) (qErr s "match 缺少情況")
     else qMcExF s v vr cur mot ulv lc
-  | _, _ => qMcExF s v vr cur mot ulv lc
+  | _ => qMcExF s v vr cur mot ulv lc
 
 partial def qMcExF (s : QS) (v : QD) (vr : List QD) (cur : List QE) (mot : QE) (ulv : QL) (lc : List QD) : QNr :=
   (let r := qMcEmpVs s (v :: vr) lc;
@@ -15922,19 +15930,25 @@ partial def qMcEmpVs (s : QS) (vs : List QD) (lc : List QD) : QNr :=
      | some pf => QNr.mk (qeMkApp (QE.cn "False.elim" (QLs.cons QL.zero QLs.nil)) [fl, pf]) s
      | none => QNr.mk (QE.sort QL.zero) (qErr s "match 缺少情況"))
   | v :: vr =>
+    -- v3.22：矛盾的 cases 最多拆 8 層（遞迴型別與依值等式會一直產生新變數）
+    if s.edep > 8 then QNr.mk (QE.sort QL.zero) (qErr s "match 缺少情況") else
     (let t := qWhnf s v.dty;
      match qeHead t with
      | QE.cn ind ils =>
        (let ic := qFind s.env ind;
         if !(ic.qok && qCKind ic == 5) then qMcEmpVs s vr lc
         else
-          (let pr := if qIndIsRec ic && !(qIndCtors ic).isEmpty then qMcCases s v vr (QE.cn "False‹rec›" QLs.nil) lc ind ic ils t else QNr.mk (QE.sort QL.zero) s;
+          (let pr := if qIndIsRec ic && !(qIndCtors ic).isEmpty then qMcCasesD s v vr (QE.cn "False‹rec›" QLs.nil) lc ind ic ils t else QNr.mk (QE.sort QL.zero) s;
            if !(strEq pr.ns.err s.err) then qMcEmpVs s vr lc
            else
-             (let r := qMcCases s v vr (QE.cn "False" QLs.nil) lc ind ic ils t;
+             (let r := qMcCasesD s v vr (QE.cn "False" QLs.nil) lc ind ic ils t;
               if strEq r.ns.err s.err then r
               else (let r2 := qMcEmpVs s vr lc; if strEq r2.ns.err s.err then r2 else r))))
      | _ => qMcEmpVs s vr lc)
+
+partial def qMcCasesD (s : QS) (v : QD) (vr : List QD) (mot : QE) (lc : List QD) (ind : String) (ic : QC) (ils : QLs) (t : QE) : QNr :=
+  (let r := qMcCases { s with edep := s.edep + 1 } v vr mot lc ind ic ils t;
+   QNr.mk r.ne { r.ns with edep := s.edep })
 
 partial def qMcCases (s : QS) (v : QD) (vr : List QD) (mot : QE) (lc : List QD) (ind : String) (ic : QC) (ils : QLs) (t : QE) : QNr :=
   if (qeArgs t).length > qIndNParams ic then qMcCtorG s v vr [] mot QL.zero [] [] [] lc ind ic ils t
@@ -21015,7 +21029,7 @@ partial def qCmdSplit (ls : List String) (cur : String) (inBlk : Bool) (acc : Li
     else if startsWith l " " || startsWith l "\t" || startsWith l "|" then qCmdSplit r (if strEq cur "" then "" else cur ++ "\n" ++ l) false acc
     else qCmdSplit r l false (if strEq cur "" then acc else cur :: acc)
 
-def qFreshS (env : QEnv) : QS := QS.mk env [] [] [] [] 1 "" [] 0 false 0 0 [] false "" 0 1 [] [] 0 [] []
+def qFreshS (env : QEnv) : QS := QS.mk env [] [] [] [] 1 "" [] 0 false 0 0 [] false "" 0 1 [] [] 0 [] [] 0
 
 -- section／namespace 的堆疊：進入前的 namespace、open、universe、variable
 structure QSc where

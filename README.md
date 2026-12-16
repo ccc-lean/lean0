@@ -99,6 +99,16 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.22 变更（match 与矛盾）
+
+- `nomatch`／`nofun` 的矛盾情形与 `contradiction` tactic（`¬ p` 与 `p`、`a ≠ a`、`¬ (a = a)`、不同建构子的等式、`decide` 为假），空 match、Decidable pattern 都照 Lean 产生。
+- match：值 pattern（字串、字元、`UIntN`、负 `Int`）、自动推广依赖判别式的区域变数、巢状 match 依栏位判断分支、第 0 栏的 `|`。
+- matcher 与 `_sparseCasesOn` 的编号照 Lean 的 `DeclNameGenerator`（theorem 本体用 `match_p_i`）。
+- 自动绑定变数型别里的未知数变成 `{α}`、`Bool` 当型别、instance 的值用分支写、栏位的 `private`、tactic `match`、`<|>`／`>>`、递回子 eta 展开。
+- class 型别的 metavariable 指派先做型别检查；instance 键展开 `DecidableRel`；缺少情况的 match 不再在递回型别上无限展开。
+- 测试：新增 `tests/decl/match2`。
+- 真 `Init` 逐档：没有错误的档案 193 → 195，逾时 9 → 11（`String/Pattern/Char` 的 instance 搜寻变正确但变慢）。`omega`／`simpa`／模组系统移到 v3.23，自举改为 v3.24。
+
 ## v3.21 变更（依值型别族）
 
 - 有 index 的型别（`Vec α n`、`Tm : Ty → Type`）：结构递回（`Vec.map` 本体）与 `below`／`brecOn`／`brecOn.eq`，`ctorIdx`、`ctorElim`、`sizeOf`、`noConfusion`、`C.noConfusion`、`inj`／`injEq` 都与真 Lean 相同。
