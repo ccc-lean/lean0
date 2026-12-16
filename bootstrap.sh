@@ -67,7 +67,8 @@ LEAN0_GC=262144 ./build/stage2 lean0.lean > build/stage3_gcstress.c
 cmp build/stage3.c build/stage3_gcstress.c
 ./build/stage2 tests/io_gc_long.lean > build/gc_long.c
 $CC -O2 -w build/gc_long.c -o build/gc_long
-LEAN0_MEM=1 ./build/gc_long > /dev/null 2> build/mem_gc_long.txt
+# GC 最小門檻預設 64MB；這裡固定 32MB，檢查長時間配置時記憶體仍然有界
+LEAN0_MEM=1 LEAN0_GC=33554432 ./build/gc_long > /dev/null 2> build/mem_gc_long.txt
 PEAK=$(sed -E 's/.*peak=([0-9]+).*/\1/' build/mem_gc_long.txt)
 [ "$PEAK" -le 67108864 ] || { echo "io_gc_long 記憶體峰值超過 64MB：$(cat build/mem_gc_long.txt)"; exit 1; }
 echo "  io_gc_long: $(cat build/mem_gc_long.txt)"
