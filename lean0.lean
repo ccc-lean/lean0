@@ -570,8 +570,18 @@ structure TP where
 def isThreeSym (s : String) : Bool :=
   strEq s "&&&" || strEq s "|||" || strEq s "^^^" || strEq s "<<<" || strEq s ">>>" || strEq s "|>." || strEq s "<;>"
 
+-- v3.24：多型範圍記法 a...=b、a<...<b、*...*、a...* 等（Init.Data.Range.Polymorphic.PRange）
+def rangeSymLen (src : String) (pos : Nat) : Nat :=
+  (let s5 := strSub src pos (pos + 5);
+   let s4 := strSub src pos (pos + 4);
+   let s3 := strSub src pos (pos + 3);
+   if strEq s5 "<...=" || strEq s5 "<...<" || strEq s5 "<...*" || strEq s5 "*...=" || strEq s5 "*...<" || strEq s5 "*...*" then 5
+   else if strEq s4 "...=" || strEq s4 "...<" || strEq s4 "...*" || strEq s4 "<..." || strEq s4 "*..." then 4
+   else if strEq s3 "..." then 3 else 0)
+
 def symTok (src : String) (pos : Nat) : TP :=
-  if isThreeSym (strSub src pos (pos + 3)) then TP.mk (Tok.sym (strSub src pos (pos + 3))) (pos + 3)
+  if rangeSymLen src pos > 0 then TP.mk (Tok.sym (strSub src pos (pos + rangeSymLen src pos))) (pos + rangeSymLen src pos)
+  else if isThreeSym (strSub src pos (pos + 3)) then TP.mk (Tok.sym (strSub src pos (pos + 3))) (pos + 3)
   else if isTwoAt src pos then TP.mk (Tok.sym (strSub src pos (pos + 2))) (pos + 2)
   else TP.mk (Tok.sym (strSub src pos (pos + 1))) (pos + 1)
 
@@ -10010,6 +10020,16 @@ def ofOpen (path : String) : List OF :=
       if ofOk s then [ofMk b, ofMk s] else [ofMk b])
    else [ofMk b])
 
+-- v3.24：讀環境用的模組：有 X.olean.private 就用它的 ModuleData（完整的常數與擴充項目，等於 import all），
+-- 物件位址可能指向 X.olean、X.olean.server
+def ofOpenAll (path : String) : List OF :=
+  (let b := baRead path;
+   if !(ofOk b) then []
+   else
+     (let p := baRead (path ++ ".private");
+      let sv := baRead (path ++ ".server");
+      if ofOk p then [ofMk p, ofMk b] ++ (if ofOk sv then [ofMk sv] else []) else [ofMk b]))
+
 -- --olean-info=檔案：與 ruolean inspect 相同的摘要（imports、常數數、環境擴充與項目數）
 def ofInfo (path : String) : String :=
   (let fs := ofOpen path;
@@ -11890,7 +11910,7 @@ partial def qLoad (lib : String) (ms : List String) (mi : Nat) (mods : Array (Li
   match ms with
   | [] => QEnv.mk mods t als cs sts ans mts ins dfs rds [] "" [] [] "" [] "" [] [] [] [] [] [] [] [] [] sms [] [] [] [] [] [] phs Array.empty
   | m :: r =>
-    (let fs := ofOpen (ofModPath lib m ".olean");
+    (let fs := ofOpenAll (ofModPath lib m ".olean");
      let root := ofRoot fs;
      let nms := ofFld fs root 1;
      let t2 := qIdxMod fs mi nms (ofFld fs root 2) 0 (ofArrN fs nms) t;
@@ -13475,7 +13495,7 @@ def qStartsAtom (ts : TL) : Bool :=
   | Tok.id s => startsWith s "⁅uL" || !(strEq s "fun" || strEq s "λ" || strEq s "∀" || strEq s "∃" || strEq s "forall" || strEq s "⌐" || qIsOpSym s || qIsTermKw s)
   | Tok.num _ => true
   | Tok.str _ => true
-  | Tok.sym s => strEq s "(" || strEq s "@" || strEq s "_" || strEq s "[" || strEq s "·" || strEq s "{" || strEq s "⟨" || strEq s ".." || (strEq s "." && qTok (restOf ts) "." && !(qStartsAtom1 (restOf (restOf ts))))
+  | Tok.sym s => strEq s "(" || strEq s "@" || strEq s "_" || strEq s "[" || strEq s "·" || strEq s "{" || strEq s "⟨" || strEq s ".." || startsWith s "*..." || (strEq s "." && qTok (restOf ts) "." && !(qStartsAtom1 (restOf (restOf ts))))
   | Tok.eof => false
 
 -- 中綴運算子：符號、優先序、右邊的優先序、種類、函式
@@ -13502,7 +13522,9 @@ def qOps : List QOpI :=
    QOpI.mk "⁅shl⁆" 75 76 6 "HShiftLeft.hShiftLeft", QOpI.mk "⁅shr⁆" 75 76 6 "HShiftRight.hShiftRight",
    QOpI.mk "⁅fmap⁆" 100 100 6 "Functor.map", QOpI.mk "⁅bind⁆" 55 56 6 "Bind.bind",
    QOpI.mk "⁅orelse⁆" 20 20 1 "HOrElse.hOrElse", QOpI.mk "⁅andthen⁆" 60 60 1 "HAndThen.hAndThen",
-   QOpI.mk "<|" 10 10 9 "", QOpI.mk "|>" 10 11 10 "", QOpI.mk "▸" 75 75 11 ""]
+   QOpI.mk "<|" 10 10 9 "", QOpI.mk "|>" 10 11 10 "", QOpI.mk "▸" 75 75 11 "",
+   QOpI.mk "...=" 51 52 6 "Std.Rcc.mk", QOpI.mk "...<" 51 52 6 "Std.Rco.mk", QOpI.mk "..." 51 52 6 "Std.Rco.mk",
+   QOpI.mk "<...=" 51 52 6 "Std.Roc.mk", QOpI.mk "<...<" 51 52 6 "Std.Roo.mk", QOpI.mk "<..." 51 52 6 "Std.Roo.mk"]
 
 def qFindOp (ts : TL) : Option QOpI :=
   (let t := (match tokOf ts with
@@ -14061,6 +14083,8 @@ partial def qpOpMore0 (l : QP) (minp : Nat) : QP :=
     (match tokOf (restOf l.pr) with
      | Tok.id f => (let a := qpAppMore (QP.mk ((f.splitOn ".").foldl (fun acc g => QX.dot acc g) l.px) (restOf (restOf l.pr))); qpOpMore a minp)
      | _ => QP.mk (QX.err "|>. 後面需要名稱") l.pr)
+  else if (qTok l.pr "...*" || qTok l.pr "<...*") && 51 >= minp then
+    qpOpMore (QP.mk (QX.app (QX.id (if qTok l.pr "...*" then "Std.Rci.mk" else "Std.Roi.mk") false) l.px) (restOf l.pr)) minp
   else
   match qFindOp l.pr with
   | some o =>
@@ -14251,6 +14275,9 @@ partial def qpAtom1 (ts : TL) : QP :=
       QP.mk (QX.id ("‹?›" ++ qTokText (restOf ts)) false) (restOf (restOf ts))
     else if strEq s "·" then QP.mk (QX.id "·" false) (restOf ts)
     else if strEq s ".." then QP.mk (QX.id "‹..›" false) (restOf ts)
+    else if strEq s "*...*" then QP.mk (QX.id "Std.Rii.mk" false) (restOf ts)
+    else if strEq s "*...=" || strEq s "*...<" || strEq s "*..." then
+      (let r := qpOp (restOf ts) 52; QP.mk (QX.app (QX.id (if strEq s "*...=" then "Std.Ric.mk" else "Std.Rio.mk") false) r.px) r.pr)
     else if strEq s "." && qTok (restOf ts) "." then QP.mk (QX.id "‹..›" false) (restOf (restOf ts))
     else if strEq s "[" then
       (if qTok (restOf ts) "]" then QP.mk (QX.id "List.nil" false) (restOf (restOf ts))
@@ -17600,6 +17627,30 @@ partial def qCtxFind (ds : List QD) (n : String) : Option QD :=
   | d :: r => if strEq d.dn n then some d else qCtxFind r n
 
 partial def qTacRw1 (s : QS) (g : QG) (rest : List QG) (sym : Bool) (x : QX) (loc : String) : QTR :=
+  match x with
+  | QX.id n ex =>
+    (match qCtxFind g.gctx n with
+     | some _ => qTacRw1b s g rest sym x loc
+     | none =>
+       (let rn := qResolve s.env n;
+        let c := qFind s.env rn;
+        if c.qok && qCKind c == 1 && !(qeHasCnR (qCValue c)) && !(qeHasMatchC (qCValue c)) then
+          qTacRw1b (qsMkEq1 s rn) g rest sym (QX.id (rn ++ ".eq_1") ex) loc
+        else qTacRw1b s g rest sym x loc))
+  | _ => qTacRw1b s g rest sym x loc
+
+-- v3.24：rw [f]（f 是定義）照 Lean 用等式定理 f.eq_1；本體有 match 的還不支援（Lean 會拆成 eq_1…eq_n）
+partial def qeHasMatchC (e : QE) : Bool :=
+  match e with
+  | QE.cn n _ => (n.splitOn ".match_").length > 1
+  | QE.app f a => qeHasMatchC f || qeHasMatchC a
+  | QE.lam _ _ t b => qeHasMatchC t || qeHasMatchC b
+  | QE.pi _ _ t b => qeHasMatchC t || qeHasMatchC b
+  | QE.lete _ t v b => qeHasMatchC t || qeHasMatchC v || qeHasMatchC b
+  | QE.proj _ _ x => qeHasMatchC x
+  | _ => false
+
+partial def qTacRw1b (s : QS) (g : QG) (rest : List QG) (sym : Bool) (x : QX) (loc : String) : QTR :=
   (let s1 := { s with ctx := g.gctx };
    let r := qElab s1 x none;
    let s2 := qSynthLoop r.es;
@@ -18913,11 +18964,14 @@ partial def qsEnsureEqns (s : QS) (ls : List QSL) : QS :=
          | none => qsEnsureEqns s r)
        | _ => qsEnsureEqns s r)
     else if !(l.sk.isEmpty) || qIsRed s.env l.sn then qsEnsureEqns s r
-    else
-      (let en := l.sn ++ ".eq_1";
-       if (qFind s.env en).qok then qsEnsureEqns s r
+    else qsEnsureEqns (qsMkEq1 s l.sn) r
+
+-- 非遞迴定義 n 的 n.eq_1 : ∀ xs, n xs = 本體（Eq.refl；backward defeq）
+partial def qsMkEq1 (s : QS) (sn : String) : QS :=
+      (let en := sn ++ ".eq_1";
+       if (qFind s.env en).qok then s
        else
-         (let c := qFind s.env l.sn;
+         (let c := qFind s.env sn;
           let v := qCValue c;
           let lps := qCLps c;
           let k := qsLamN v;
@@ -18925,11 +18979,11 @@ partial def qsEnsureEqns (s : QS) (ls : List QSL) : QS :=
           let so := qsOpenLams s v [];
           let fvs := (List.range k).map (fun i => QE.fv (s.nx + i));
           let u := qsLvl so (qeInstAll al fvs.reverse);
-          let lhs := qsBvApp (QE.cn l.sn (qlsOf (lps.map (fun p => QL.param p)))) k 0;
+          let lhs := qsBvApp (QE.cn sn (qlsOf (lps.map (fun p => QL.param p)))) k 0;
           let ty := qsEqTy v (qeMkApp (QE.cn "Eq" (qlsOf [u])) [al, lhs, qsLamBody v]);
           let val := qsEqBody v (qeMkApp (QE.cn "Eq.refl" (qlsOf [u])) [al, lhs]);
           let e2 := s.env;
-          qsEnsureEqns { s with env := { e2 with locs := QLD.mk en 2 lps ty val :: e2.locs, bdfqs := en :: e2.bdfqs } } r))
+          { s with env := { e2 with locs := QLD.mk en 2 lps ty val :: e2.locs, bdfqs := en :: e2.bdfqs } }))
 
 partial def qsCx (s : QS) (g : QG) (only : Bool) (names : List String) : Option QSX :=
   match qsArgLems { s with ctx := g.gctx } g names [] with
@@ -21947,7 +22001,11 @@ partial def qPPConstApp (s : QS) (n : String) (h : QE) (ags : List QE) (p : Nat)
    let ags := kept.map (fun q => (match q with
      | (a, _) => a));
    let bis := qBisGo s (qInfer s h) ags [];
-   let fieldOk := !(qMotiveFirst s (qInfer s h) (ags.length + 1)) && qCKind (qFind s.env n) != 2;
+   let isPrj := (match qStLook s.env.sts (qPrefix n) with
+     | some fs => fs.any (fun q => (match q with
+       | (fn, _) => strEq fn (qLastComp n)))
+     | none => false);
+   let fieldOk := !(qMotiveFirst s (qInfer s h) (ags.length + 1)) && (isPrj || qCKind (qFind s.env n) != 2);
    if qLast bis != 0 then qfParen (p > 1024) (qfN (qfLines (qfN (qfT ("@" ++ qCName s n)) :: qPPArgs s ags)))
    else
      (let xs := qExplArgs ags bis;
