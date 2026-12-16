@@ -115,7 +115,7 @@
   `below`、`brecOn.go`、`brecOn`、投影、`_flat_ctor`）照 Lean 产生，层级照 `mkLevelMax'`／`mkLevelIMax'` 化简。
 - 文件头照 `module`／`prelude`／`import` 只载入 import 闭包。
 - 修好 C 后端 `match` 的列顺序错误（`[(v, w)]` 写在 `(v, (t, l)) :: r` 之前时会配错）。
-- 测试：新增 `tests/decl/dind.lean`（101 个常数、185 笔扩充项目与真 Lean 相同）、`tests/match_order.lean`。
+- 测试：新增 `tests/decl/dind.lean`（101 个常数、185 笔扩充项目与真 Lean 相同）、`tests/io_match_order.lean`。
 - 真 `Init` 逐档：没有错误的档案 157 → 173，「无法产生 inductive」90 → 0。`extends`、有 index 的类型的辅助常数移到 v3.17。
 
 ## v3.15 变更（Tactic II）
