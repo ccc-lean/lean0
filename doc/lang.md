@@ -402,6 +402,15 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   - `rcases h with ⟨a, b⟩ | c`、`obtain ⟨x, hx, rfl⟩ := h`、`rintro ⟨a, b⟩ (c | d)`、`by_cases h : p`、`let ⟨a, b⟩ := h`、
     `replace h : t := e`、`rename_i a b`、`intro ⟨a, b⟩`、`left`／`right`、`revert h`、`generalize h : e = x`、`infer_instance`、`unfold f g`（非遞迴定義）。
   - 還不支援：`omega`、`simp_all`、`split`、`ext`、`dsimp`、遞迴定義的 `unfold`、`case`、`conv`；`let ⟨⟩`／`intro ⟨⟩`／tactic `match` 的 motive 少了 Lean 的 `noImplicitLambda` 標記（證明正確，olean 比對差這一點）。
+- v3.24：
+  - `simp_all`（每個命題假設輪流用其他假設化簡，最後化簡目標）；simp 會進入 `p → q` 與 `∀ x, p x`（`simp_all` 是 contextual：化簡 `q` 時可以用 `p`）。
+  - `split`：目標裡的 `if c then … else …`／`if h : c then … else …` 分成兩個目標（假設名稱 `h✝`，用 `rename_i` 取名）。
+  - `rw [f]`、`unfold f`：非遞迴定義用 `f.eq_1`；也看得到只有 `import all` 才看得到本體的 `Init` 定義（例如 `Nat.isPowerOfTwo`）。
+  - 多型範圍記法：`a...=b`、`a...<b`、`a...b`、`a<...=b`、`a<...<b`、`a<...b`、`a...*`、`a<...*`、`*...=b`、`*...<b`、`*...b`、`*...*`（`Std.Rcc` 等）。
+  - `simp` 會化簡 `(Pt.mk a b).x` 這類投影；`simp [Rxc.HasSize.size]` 這類類別投影會展開 instance 的欄位。
+  - `rfl : (p.1, p.2) = p`（結構的 eta）；`h.rec m`、`Eq.rec m h` 從期待型別推 motive（照 Lean 的 elabAsElim）。
+  - `open A B` 的 `B` 可以是 `A` 底下的 namespace（`open String.Slice Pattern`）；`open X in cmd` 只對 `cmd` 有效。
+  - 還不支援：`omega`、遞迴定義（結構與 well-founded）的 `rw [f]`／`unfold f`、`split` 的 `match` 與 `split at h`、`ext`、`dsimp`、`fun_induction`、自動 congruence（`X.congr_simp`）。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean

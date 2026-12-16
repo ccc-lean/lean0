@@ -6813,7 +6813,7 @@ def prelude : String := "#include <stdio.h>\n" ++
 "  rt_markstack();\n" ++
 "  for (i = 0; i < H->nroots; i++) { rt_markw((uintptr_t)*H->roots[i]); rt_drain(); }\n" ++
 "  rt_sweep();\n" ++
-"  H->ngc++; H->since = 0; H->thresh = (H->gcfix || H->live < H->mingc) ? H->mingc : H->live;\n" ++
+"  H->ngc++; H->since = 0; H->thresh = (H->gcfix || 2 * H->live < H->mingc) ? H->mingc : 2 * H->live;\n" ++
 "}\n" ++
 "static void rt_gcinit(void *base) { if (!rt_H.init) rt_hinit(); rt_H.stackbase = (char*)base; }\n" ++
 "static void rt_memstat(void) { fprintf(stderr, \"[lean0-mem] total=%llu chunks=%llu gc=%llu live=%llu peak=%llu\", rt_H.total, (unsigned long long)(rt_H.peak / RT_SEG), rt_H.ngc, (unsigned long long)rt_H.live, (unsigned long long)rt_H.peak); fputc(10, stderr); }\n" ++

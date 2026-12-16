@@ -99,6 +99,19 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.24 变更（Init 逐档 VI）
+
+- `simp_all`（照 `Lean.Meta.SimpAll`）；simp 进入 `→` 与 `∀`（`implies_congr`／`forall_congr`，contextual 时用 `implies_congr_ctx`）；假设当 simp 规则时照 Lean 的前处理。
+- `split`：目标里的 `if`／`dite`，照 `findSplit?`、`byCasesDec`、`simpIfTarget`。
+- `rw [f]`／`unfold f` 用 `f.eq_1`；读 `.olean.private`，看得到 `import all` 才看得到的本体。
+- 多型范围记法 `a...=b`、`a<...<b`、`*...*`、`a...*` 等（`Init.Data.Range.Polymorphic`）。
+- simp 化简结构投影函数（`reduceProjFn?`）、`simp [类别投影]` 在 `.instances` 透明度展开 instance（读 `@[instance_reducible]`）。
+- defeq 的结构 eta；`.rec` 一律照 elabAsElim 从期待型别推 motive；`open A B` 依序解析，`open … in` 照 Lean 展开成匿名 section。
+- GC 门槛改为存活量的两倍（至少 64 MiB）：lean0 自我编译的回收次数 10 → 7，时间少约 12%。
+- 以上产生的证明项与真 Lean 相同。测试：新增 `tests/decl/tac5`、`tac6`、`tac7`、`range`、`simpproj`、`etarec`、`openin`；`init_sample` 门槛 1738 → 1739。
+- 真 `Init` 逐档：PROBE_LINE
+- `omega`、递回定义的方程式引理（`rw [f]`／`unfold f` 用在递回定义）、`split` 的 `match` 移到 v3.25，自举改为 v3.26。
+
 ## v3.23 变更（tactic 补齐）
 
 - `simpa`（`using e`）、`rw`／`simp` 接受 `↔` 规则；`?_` 与 `refine`、`exists`、`suffices`、`funext`、`rwa`、`change`、`next`、`try`、`first`、`all_goals`、`repeat`、`( … )`、`{ … }`；`trivial` 照 Lean 的顺序。
@@ -521,7 +534,7 @@
   區段雜湊表把任意位址（含內部指標）對回物件。根為 C 堆疊（`main` 以
   `rt_gcinit(__builtin_frame_address(0))` 記下堆疊底，`setjmp` 溢出暫存器）與
   `rt_root` 登記的靜態槽（零參數常數的 CAF 快取）。`Str`/`Big` 不掃描內容，`Node`/閉包掃描。
-- 回收時機：自上次回收後配置量超過 `max(存活量, 32 MiB)`；空區段回收再利用。
+- 回收時機：自上次回收後配置量超過 `max(2 × 存活量, 64 MiB)`（v3.24 起是存活量的兩倍，lean0 自我編譯的回收次數 10 → 7、時間少約 12%，堆積峰值約 170 → 285 MB）；空區段回收再利用。
 - 字串字面量改為 `rt_lit`：以字面量位址快取一個指向靜態資料的 `Str`，不再每次複製。
 - 分檔編譯：每個模組都帶一份 runtime，但所有狀態放在弱符號 `rt_H`，鏈結後共用同一個堆積。
 - 環境變數：
