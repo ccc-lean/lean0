@@ -379,6 +379,12 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   - 分支失敗時自動把判別式型別裡的 index 加成判別式（`Vec.map` 的 `| .nil => … | .cons a v => …`）。
   - class 的 instance-implicit 欄位 `[inh : Inhabited α]` 可以不寫，會合成 instance；`‹C α›.1`、`(inferInstance : C α).f`。
   - 還不支援：有 index 的型別的結構遞迴（改用其他參數遞迴）、同建構子的 injection、`match h with | rfl`（沒寫 `b`）、`nomatch`／`nofun`。
+- v3.21：
+  - 有 index 的型別可以做結構遞迴（`def Vec.map (f : α → β) : Vec α n → Vec β n | .nil => .nil | .cons a v => .cons (f a) (v.map f)`），
+    也會產生 `noConfusion`、`injEq`、`sizeOf_spec` 等輔助常數。
+  - 依值 match：`match h with | rfl => …`（不必寫 `b`）、`| Eq.refl _ => …`、index 是式子的 pattern（`def h : P [3] → Nat | .b x => x`）。
+  - `nomatch e`、`nofun`：`e` 的型別沒有建構子（`False`、`Empty`、空的 `inductive`）。
+  - 還不支援：`nomatch` 要靠 `noConfusion` 推出矛盾的情形（`(h : 1 = 2)`、`(h : n < 0)`）、`| .refl _ =>`。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean

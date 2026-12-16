@@ -52,8 +52,9 @@
 | v3.18 ✓ | Init 逐檔 II | instance：`abbrev class` 展開、父 instance 合成、`[x : C]` binder、instance 參數的 binder 種類照 Lean（各輔助常數保留或改成隱式）；`Prop` 結構與證明欄位（`noConfusion`／`inj`／`injEq` 略過證明欄位、證明投影是 theorem）；`subst`；鬆散變數的 β 代換；`@&` 借用標記；`protected`；綁定子述詞（`∀ x ∈ s`、`∃ x < n`）與 `∉`；`f a ..`；`_root_` 宣告與 namespace 內的 `deriving instance`；二元運算子延後需要期待型別的一側；defeq 先對 matcher／`casesOn`／`_sparseCasesOn` 做 iota、Nat 運算直接計算、mvar 指派保留原式。模組系統、`omega`、`termination_by` 等移到 v3.19 | 新測試 `inst2`／`inst3`／`pf1`／`elab10`／`dv2`／`ns3`／`defeq2` 與真 Lean 相同；真 `Init` 逐檔：沒有錯誤 181 → 188，逾時 13 → 7，當機 4 → 1（80% 的目標未達，改列 v3.19） |
 | v3.19 ✓ | Init 逐檔 III | `protected` 名稱不參與短名解析（含讀 olean 的 `protectedExt`）、Miller pattern（`?m x₁…xₙ =?= t`）、universe 約束延後檢查、`export`、參數預設值（`optParam`）、`show … from`、`.c` 展開期待型別再找、期待型別傳播照 Lean 4.36、`f do …`、`match d with | y => b` 展成 `let`；simp：套用式引理參數（`abstractMVars`）、全域 simp 引理只解碼一次、步數上限；CI 修正（IR 後端 `match` 的「_」分支順序、`io_gc_long` 的記憶體門檻）。`omega`／`simpa`、模組系統、依值 match 移到 v3.20–v3.21 | 新測試 `optp`／`elab11`／`simparg` 與真 Lean 相同；真 `Init` 逐檔：沒有錯誤 188 → 190，逾時維持 7（中途一度 12 個，都修回來了）；80% 的目標未達，改列 v3.21 |
 | v3.20 ✓ | 依值 match | 有 index 的型別的 `casesOn` 照 Lean 的 `generalizeIndices`（`(h : is = as) → HEq v x → goal`）再由 `unifyEqs` 消去（`subst` 用 `Eq.ndrec` 並 revert 依賴的變數、Nat 位移用 `Nat.Internal.elimOffset`、不同建構子用 `noConfusion` 推出矛盾）；後面判別式的型別裡的前面判別式換成對應的 pattern；判別式精煉（分支失敗時把判別式型別的 index 加成判別式，pattern 是 `?n`）；最上層的 `_` 先當 metavariable；建構子 pattern 裡沒被決定的隱式引數成為 pattern 變數；matcher 的分支型別用 `mdata _inaccessible` 標出不可存取的 pattern；`rfl` pattern 展成 `@Eq.refl _ _`；class 的 instance-implicit 欄位沒給值時合成 instance；`e.f` 在 `f` 只有 `[self : C]` 時把 `e` 當 `self`；`‹t›`。還沒做：有 index 的型別的結構遞迴（`Vec.map` 本體）、同建構子的 injection、`match h with | rfl` 的自動精煉、`nomatch`／`nofun`、有 index 的型別的 `noConfusion`／`ctorIdx`／`sizeOf_spec` 等輔助常數，移到 v3.21 | `Vec.head`／`Vec.tail`／`Vec.map` 的 `match_1` 與真 Lean 相同；新測試 `tests/decl/dmatch`、`tests/check/dmatch` 與真 Lean 相同；真 `Init` 逐檔：沒有錯誤 190 → 193，逾時 7 → 8（`Init/Data/Array/Lemmas` 在 v3.19 就要 58–68 秒，失敗的 match 多了精煉重試，變成約 81 秒） |
-| v3.21 | Init 逐檔 IV | 依值 match 剩下的部分（有 index 的型別的結構遞迴與 `below`、injection、`match h with | rfl` 的自動精煉、`nomatch`／`nofun`、有 index 的型別的輔助常數）；`omega`、`simpa`、`rwa`、`macro_rules` 剩下的樣式、強制轉型（`↑`）卡住的情形、「太多引數」、模組系統（`public`／`private`、`@[expose]`、公開 olean 只放 axiom） | `Init` 的檔案 elaborate 沒有錯誤的比例 ≥ 80%；產出的 olean 抽樣與真 Lean 相同 |
-| v3.22 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用）；lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
+| v3.21 ✓ | 依值型別族 | 有 index 的型別的結構遞迴（`Vec.map` 本體）與 `below`／`brecOn`／`brecOn.eq`；`ctorIdx`／`ctorElim`／`C.elim`／`sizeOf`／`sizeOf_spec`；`noConfusionType`（3 個以上建構子用線性形式）／`noConfusion`／`C.noConfusion`（只有欄位決定的 index 才有等式，否則用 `HEq`）；`inj`／`injEq` 共用出現在 index 裡的欄位；reflexive 欄位（`Nat → Tm b`）的 `sizeOf`／`below`／`brecOn`；依值 match：同建構子的 injection（`C.noConfusion`）、判別式精煉到 index 的子項（`P [3]`、`Q (some (1, true))`）、`match h with \| rfl`（不寫 `b`）、`Eq.refl _` 的參數位置；`nomatch`／`nofun`（空型別）；matcher 重用照 `Expr.eqv`（不比綁定子資訊）且不重用別的 theorem 的 matcher；空型別的 `noConfusion`／`ctorIdx._impl`；index 型別的 simp／instance 鍵與 `noConfusionExt`。`omega`／`simpa`／模組系統、`nomatch` 的矛盾情形（`1 = 2`、`n < 0`）移到 v3.22 | 新測試 `tests/decl/vec`、`tests/decl/match_eq` 的常數與環境擴充項目都與真 Lean 相同；真 `Init` 逐檔：沒有錯誤維持 193，逾時 8 → 9（`Init/Data/List/Lemmas` 單獨跑 58–61 秒，v3.20 也一樣，平行跑時超過 60 秒的門檻） |
+| v3.22 | Init 逐檔 IV | `omega`、`simpa`、`rwa`、`macro_rules` 剩下的樣式、強制轉型（`↑`）卡住的情形、「太多引數」、`nomatch`／`nofun` 的矛盾情形（`noConfusion`、Nat 位移）、模組系統（`public`／`private`、`@[expose]`、公開 olean 只放 axiom） | `Init` 的檔案 elaborate 沒有錯誤的比例 ≥ 80%；產出的 olean 抽樣與真 Lean 相同 |
+| v3.23 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用）；lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
 | v4.x | Mathlib 與速度 | 見 [roadmap4.x.md](roadmap4.x.md)：平行建置、`Std`／`Lean` 套件、Batteries／Aesop、Mathlib 的 tactic、全量建置與速度追平 | Mathlib 全部建置；時間與真 Lean 比較 |
 
 ## 3. 速度目標
@@ -316,3 +317,17 @@
   真 `Init` 逐檔：沒有錯誤 190 → 193，逾時 7 → 8（`Init/Data/Array/Lemmas` 在 v3.19 就要 58–68 秒，失敗的 match 多了精煉重試，變成約 81 秒；v3.21 處理）。還沒做的：有 index 的型別的結構遞迴（`Vec.map` 本體真 Lean 對 `Vec` 遞迴、lean0 改對 `n`）、
   同建構子的 injection、`match h with | rfl`（不寫 `b`）的自動精煉、`nomatch`／`nofun`、有 index 的型別的 `noConfusion`／`ctorIdx`／
   `sizeOf_spec` 等輔助常數；這些併入 v3.21。
+- 2026-12-16（v3.21）：依值型別族。有 index 的型別（`Vec α n`、`Tm : Ty → Type`、`Fin2 : Nat → Type`）的輔助常數全部照 Lean 產生：
+  結構遞迴與 `below`／`brecOn`／`brecOn.go`／`brecOn.eq`（index 是欄位本身時 `Eq.ndrec` 代入並 revert 依賴的欄位）、`ctorIdx`、
+  `ctorElimType`／`ctorElim`／`C.elim`、`_sizeOf_1`／`_sizeOf_inst`／`sizeOf_spec`、`noConfusionType`（3 個以上建構子用
+  `ctorIdx` 的線性形式）、`noConfusion`、`C.noConfusion`（只有含欄位的 index 才有等式；有這種 index 就用 `HEq`）、`inj`／`injEq`
+  （出現在結果 index 裡的欄位兩邊共用，沒有其他欄位就不產生）；reflexive 欄位（`(Nat → Tm b)`）的 IH 是 `Π ys, motive (f ys)`，
+  `sizeOf` 跳過它。依值 match：同建構子的 injection 用 `C.noConfusion`；判別式精煉照 `getIndexToInclude?` 找到 index 的子項
+  （`P [3]` 的 `3`）；`match h with | rfl`（Lean 先 elaborate pattern，型別不符才精煉；lean0 以前把卡住的 coercion 當成成功）；
+  不寫 `@` 時建構子的明確參數（`Eq.refl _` 的 `a`）也是不可存取的；`nomatch`／`nofun` 在空型別上產生
+  `False.elim (motive x) (I.casesOn (fun _ => False) x)`。matcher 重用照 `Expr.eqv`（不比綁定子資訊，`(a b)` 與 `{a b}` 共用），
+  別的 theorem 的 matcher 在另一個非同步環境裡，不重用。空型別的 `noConfusion` 走一般形式並有 `ctorIdx._impl`。olean 的環境
+  擴充項目：index 型別的 `_sizeOf_inst` 鍵是 `I/(np+ni)`、`injEq`／`sizeOf_spec` 的 simp 鍵帶 index 的式子、`noConfusionExt` 的位置
+  算進 index、`perCtor` 的欄位數包含 index 裡的欄位。新測試 `tests/decl/vec`、`tests/decl/match_eq`。真 `Init` 逐檔：沒有錯誤維持 193，逾時 8 → 9（`Init/Data/List/Lemmas` 單獨跑 58–61 秒，v3.20 也一樣，平行跑時超過 60 秒的門檻）。
+  還沒做的：`nomatch` 的矛盾情形（`1 = 2`、`n < 0`、`Fin 0` 要 `noConfusion` 與 Nat 位移）、`.refl _` 這種點號建構子的參數位置；
+  `omega`／`simpa`／模組系統移到 v3.22，自舉改為 v3.23。

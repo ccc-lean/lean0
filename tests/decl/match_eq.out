@@ -1,0 +1,9 @@
+@eqSymm3 : ∀ {α : Type} {a b : α}, a = b → b = a
+f3 : (a b : Nat) → a = b → Nat
+@castTo9 : {α β : Type} → α = β → α → β
+n4 : Em → Nat
+t2 : Empty → Nat
+t3 : ∀ (a : Nat), False → a = a + 1
+@gg : {a b : Ty2} → Tm2 (a.arr b) → Nat
+hh : P2 [3] → Nat
+qq : Q2 (some (1, true)) → Nat × Bool

@@ -99,6 +99,15 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.21 变更（依值型别族）
+
+- 有 index 的型别（`Vec α n`、`Tm : Ty → Type`）：结构递回（`Vec.map` 本体）与 `below`／`brecOn`／`brecOn.eq`，`ctorIdx`、`ctorElim`、`sizeOf`、`noConfusion`、`C.noConfusion`、`inj`／`injEq` 都与真 Lean 相同。
+- reflexive 栏位（`(Nat → Tm b)`）的 `sizeOf`／`below`／`brecOn`；3 个以上建构子的 `noConfusionType` 用线性形式。
+- 依值 match：同建构子的 injection、判别式精炼到 index 的子项（`P [3]`）、`match h with | rfl`、`Eq.refl _`；`nomatch`／`nofun`（空型别）。
+- matcher 重用不比绑定子资讯，也不重用别的 theorem 的 matcher。
+- 测试：新增 `tests/decl/vec`、`tests/decl/match_eq`（常数与环境扩充项目都与真 Lean 相同）。
+- 真 `Init` 逐档：没有错误的档案维持 193，逾时 8 → 9（`Init/Data/List/Lemmas` 单独跑约 60 秒，v3.20 也一样，平行跑时超过门槛）。`omega`／`simpa`／模组系统与 `nomatch` 的矛盾情形移到 v3.22，自举改为 v3.23。
+
 ## v3.20 变更（依值 match）
 
 - 有 index 的型别的 `casesOn` 照 Lean 的 `generalizeIndices` 与 `unifyEqs`（`subst`、`Nat.Internal.elimOffset`、`noConfusion` 推出矛盾）。
