@@ -11744,6 +11744,7 @@ structure QEnv where
   qkc : List (String × OV)
   qkent : List (String × (String × OV))
   prots : List String
+  prh : Array (List Nat)
   deriving Inhabited
 
 def qBk (h : Nat) : Nat := h % 65536
@@ -11867,18 +11868,24 @@ partial def qRedsAdd (fs : List OF) (es : List Nat) (t : Array (List Nat)) : Arr
        (let h := ofNameHash fs (ofFld fs e 0); qRedsAdd fs r (t.set! (h % 4096) (h :: qRedGet0 t (h % 4096))))
      else qRedsAdd fs r t)
 
-partial def qLoad (lib : String) (ms : List String) (mi : Nat) (mods : Array (List OF)) (t : Array (List QIx)) (als : List (String × String)) (cs : List (String × List Nat)) (sts : List (String × List (String × String))) (ans : List String) (mts : List (String × (List Nat × List String))) (ins : List (String × (String × (Nat × List Nat)))) (dfs : List (String × (String × Nat))) (rds : Array (List Nat)) (sms : Array (List (Nat × Nat))) : QEnv :=
+-- protected 宣告（Lean.protectedExt 的項目是名稱）：名稱雜湊表
+partial def qProtsAdd (fs : List OF) (es : List Nat) (t : Array (List Nat)) : Array (List Nat) :=
+  match es with
+  | [] => t
+  | e :: r => (let h := ofNameHash fs e; qProtsAdd fs r (t.set! (h % 4096) (h :: qRedGet0 t (h % 4096))))
+
+partial def qLoad (lib : String) (ms : List String) (mi : Nat) (mods : Array (List OF)) (t : Array (List QIx)) (als : List (String × String)) (cs : List (String × List Nat)) (sts : List (String × List (String × String))) (ans : List String) (mts : List (String × (List Nat × List String))) (ins : List (String × (String × (Nat × List Nat)))) (dfs : List (String × (String × Nat))) (rds : Array (List Nat)) (sms : Array (List (Nat × Nat))) (phs : Array (List Nat)) : QEnv :=
   match ms with
-  | [] => QEnv.mk mods t als cs sts ans mts ins dfs rds [] "" [] [] "" [] "" [] [] [] [] [] [] [] [] [] sms [] [] [] [] [] []
+  | [] => QEnv.mk mods t als cs sts ans mts ins dfs rds [] "" [] [] "" [] "" [] [] [] [] [] [] [] [] [] sms [] [] [] [] [] [] phs
   | m :: r =>
     (let fs := ofOpen (ofModPath lib m ".olean");
      let root := ofRoot fs;
      let nms := ofFld fs root 1;
      let t2 := qIdxMod fs mi nms (ofFld fs root 2) 0 (ofArrN fs nms) t;
-     qLoad lib r (mi + 1) (mods.push fs) t2 (qAliases fs ++ als) (qCoes fs ++ cs) (qStructs fs ++ sts) (qAnons fs ++ ans) (qMatchers fs ++ mts) (qInsts fs ++ ins) (qDfls fs ++ dfs) (qRedsAdd fs (ofExt fs "reducibilityCore") rds) (qSimsAdd fs mi (qGlobalEnts fs "Lean.Meta.simpExtension") sms))
+     qLoad lib r (mi + 1) (mods.push fs) t2 (qAliases fs ++ als) (qCoes fs ++ cs) (qStructs fs ++ sts) (qAnons fs ++ ans) (qMatchers fs ++ mts) (qInsts fs ++ ins) (qDfls fs ++ dfs) (qRedsAdd fs (ofExt fs "reducibilityCore") rds) (qSimsAdd fs mi (qGlobalEnts fs "Lean.Meta.simpExtension") sms) (qProtsAdd fs (ofExt fs "Lean.protectedExt") phs))
 
 def qEnvLoad (lib : String) : QEnv :=
-  qLoad lib (ofModules lib "Init") 0 Array.empty (Array.replicate 65536 []) [] [] [] [] [] [] [] (Array.replicate 4096 []) (Array.replicate 4097 [])
+  qLoad lib (ofModules lib "Init") 0 Array.empty (Array.replicate 65536 []) [] [] [] [] [] [] [] (Array.replicate 4096 []) (Array.replicate 4097 []) (Array.replicate 4096 [])
 
 
 -- v3.11：記憶體裡的模組（kernel 常數的 .olean 位元組）加進環境：索引、structureExt
@@ -12409,6 +12416,7 @@ structure QS where
   dthm : Bool
   mcnt : Nat
   tdly : List QDly
+  lpp : List (QL × QL)
   deriving Inhabited
 
 partial def qAsgLook (xs : List (Nat × QE)) (i : Nat) : Option QE :=
@@ -12877,7 +12885,10 @@ partial def qlDefEqG (s : QS) (a : QL) (b : QL) : QB :=
          if r2.sr != 0 then QB.mk (r2.sr == 1) r2.sst
          else if !(qlHasAMv s a) && !(qlHasAMv s b) then
            QB.mk false (if qlIsMv a || qlIsMv b then { s with stk := true } else s)
-         else qlDefEqSt s a b)))
+         else (let r3 := qlDefEqSt s a b;
+           if r3.ok then r3
+           else if qlHasAMv s a || qlHasAMv s b then QB.mk true { s with lpp := (a, b) :: s.lpp }
+           else r3))))
 
 partial def qlSolve (s : QS) (u : QL) (v : QL) : QLSv :=
   match u with
@@ -13035,6 +13046,52 @@ def qOffBase (s : QS) (x : QE) : QE :=
   | some a => a.ob
   | none => x
 
+-- higher-order pattern：?m x₁ … xₙ（相異的區域變數）=?= t ⇒ ?m := fun x₁ … xₙ => t（Lean 的 Miller pattern）
+partial def qeFvOcc (e : QE) (i : Nat) : Bool :=
+  match e with
+  | QE.fv j => i == j
+  | QE.app f a => qeFvOcc f i || qeFvOcc a i
+  | QE.lam _ _ t b => qeFvOcc t i || qeFvOcc b i
+  | QE.pi _ _ t b => qeFvOcc t i || qeFvOcc b i
+  | QE.lete _ t x b => qeFvOcc t i || qeFvOcc x i || qeFvOcc b i
+  | QE.proj _ _ x => qeFvOcc x i
+  | _ => false
+
+partial def qNodupN (xs : List Nat) : Bool :=
+  match xs with
+  | [] => true
+  | x :: r => !(r.any (fun y => y == x)) && qNodupN r
+
+def qPatFvs (s : QS) (e : QE) : List Nat :=
+  if qIsMvA s (qeHead e) then
+    (let as := qeArgs e;
+     let ids := as.filterMap (fun a => match a with
+       | QE.fv i => some i
+       | _ => none);
+     if !ids.isEmpty && ids.length == as.length && qNodupN ids then ids else [])
+  else []
+
+partial def qPatLam (s : QS) (ids : List Nat) (t : QE) : QE :=
+  match ids with
+  | [] => t
+  | i :: r => (let d := qCtxLook s.ctx i; QE.lam d.dn 0 d.dty (qeAbst (qPatLam s r t) i 0))
+
+partial def qFvsEq (es : List QE) (ids : List Nat) : Bool :=
+  match es with
+  | [] => ids.isEmpty
+  | e :: r => (match ids with
+    | [] => false
+    | i :: q => (match e with
+      | QE.fv j => j == i && qFvsEq r q
+      | _ => false))
+
+def qPatVal (s : QS) (ids : List Nat) (t : QE) : QE :=
+  (let n := ids.length;
+   let ta := qeArgs t;
+   let hd := qeMkApp (qeHead t) (ta.take (ta.length - n));
+   if ta.length >= n && qFvsEq (ta.drop (ta.length - n)) ids && !(ids.any (fun i => qeFvOcc hd i)) then hd
+   else qPatLam s ids t)
+
 mutual
 partial def qDefEqOff (s : QS) (x : QE) (y : QE) : QB :=
   match qNatOff s x with
@@ -13052,6 +13109,8 @@ partial def qDefEq (s : QS) (a : QE) (b : QE) : QB :=
    if qeEqS x y then QB.mk true s
    else if qIsMvA s x then qAssign s (qMvId x) (qNoWhnfV s b y)
    else if qIsMvA s y then qAssign s (qMvId y) (qNoWhnfV s a x)
+   else if !(qPatFvs s x).isEmpty then qAssign s (qMvId (qeHead x)) (qPatVal s (qPatFvs s x) (qNoWhnfV s b y))
+   else if !(qPatFvs s y).isEmpty then qAssign s (qMvId (qeHead y)) (qPatVal s (qPatFvs s y) (qNoWhnfV s a x))
    else if qIsMvU s x || qIsMvU s y then QB.mk false { s with stk := true }
    else if (match qNatV s x with
      | some _ => true
@@ -13507,6 +13566,28 @@ partial def qMkTuple (xs : List QX) : QX :=
   | [x] => x
   | x :: r => QX.app (QX.app (QX.id "Prod.mk" false) x) (qMkTuple r)
 
+-- v3.19：截到最外層（括號深度 0）的 do 為止，後面補 eof；回傳截下的 token 數
+partial def qCutDo (ts : TL) (d : Nat) (acc : TL) (n : Nat) : (TL × Nat) :=
+  match ts with
+  | TL.nil => (revTL acc TL.nil, n)
+  | TL.cons t p r =>
+    (match t with
+     | Tok.eof => (revTL (TL.cons t p acc) TL.nil, n)
+     | Tok.id x => if d == 0 && strEq x "do" then (revTL (TL.cons Tok.eof p acc) TL.nil, n) else qCutDo r d (TL.cons t p acc) (n + 1)
+     | Tok.sym x =>
+       if d == 0 && strEq x "do" then (revTL (TL.cons Tok.eof p acc) TL.nil, n)
+       else if strEq x "(" || strEq x "[" || strEq x "{" || strEq x "⟨" || strEq x "[idx" then qCutDo r (d + 1) (TL.cons t p acc) (n + 1)
+       else if strEq x ")" || strEq x "]" || strEq x "}" || strEq x "⟩" then qCutDo r (d - 1) (TL.cons t p acc) (n + 1)
+       else qCutDo r d (TL.cons t p acc) (n + 1)
+     | _ => qCutDo r d (TL.cons t p acc) (n + 1))
+
+partial def qTLLen (ts : TL) (n : Nat) : Nat :=
+  match ts with
+  | TL.nil => n
+  | TL.cons t _ r => (match t with
+    | Tok.eof => n
+    | _ => qTLLen r (n + 1))
+
 partial def qMkFn (bs : List QBd) (b : QX) : QX :=
   match bs with
   | [] => b
@@ -13622,7 +13703,7 @@ partial def qpTerm (ts : TL) : QP :=
   else if qTok ts "let" || qTok ts "have" then qpLet (restOf ts) (qTok ts "have") (qTCol ts)
   else if qTok ts "show" then
     (let t := qpTerm (restOf ts);
-     if qTok t.pr "from" then (let e := qpTerm (restOf t.pr); QP.mk (QX.lt "this⁑" t.px e.px (QX.id "this" false)) e.pr)
+     if qTok t.pr "from" then (let e := qpTerm (restOf t.pr); QP.mk (QX.app (QX.app (QX.id "‹show›" false) t.px) e.px) e.pr)
      else QP.mk (QX.err "show 後面需要 from") t.pr)
   else qpArrow ts
 
@@ -13750,7 +13831,7 @@ partial def qpDoEl (ts : TL) : QP :=
      if !(qTok ds.prl "with") then QP.mk (QX.err "match 需要 with") ds.prl
      else (let al := qpDoAlts (restOf ds.prl); QP.mk (QX.app (QX.id "‹match›" false) (QX.mt (qxsOf ds.pxs) al.palts)) al.par))
   else if qTok ts "unless" then
-    (let c := qpTerm (restOf ts);
+    (let c := qpTermNoDo (restOf ts);
      if !(qTok c.pr "do") then QP.mk (QX.err "unless 需要 do") c.pr
      else (let b := qpDo (restOf c.pr);
        QP.mk (QX.app (QX.app (QX.app (QX.id "‹if›" false) c.px) (QX.dob QXs.nil QDK.pur QDK.pur [])) b.px) b.pr))
@@ -13758,7 +13839,7 @@ partial def qpDoEl (ts : TL) : QP :=
     (match tokOf (restOf ts) with
      | Tok.id x =>
        (if !(qTok (restOf (restOf ts)) "in") then QP.mk (QX.err "for 需要 in") (restOf ts)
-        else (let xs := qpTerm (restOf (restOf (restOf ts)));
+        else (let xs := qpTermNoDo (restOf (restOf (restOf ts)));
           if !(qTok xs.pr "do") then QP.mk (QX.err "for 需要 do") xs.pr
           else (let b := qpDo (restOf xs.pr);
             QP.mk (QX.app (QX.app (QX.id "‹for›" false) xs.px) (QX.fn x 0 QX.hole b.px)) b.pr)))
@@ -13770,6 +13851,14 @@ partial def qpDoEl (ts : TL) : QP :=
         else if qTok (restOf ts) "<-" then (let v := qpTerm (restOf (restOf ts)); QP.mk (QX.lt n QX.hole v.px (QX.num 6)) v.pr)
         else qpTerm ts)
      | _ => qpTerm ts)
+
+-- v3.19：for x in e do／unless c do 的 e、c 不能把 do 當成尾隨引數（Lean 的 withForbidden "do"）：在最外層的 do 前截斷再剖析
+partial def qpTermNoDo (ts : TL) : QP :=
+  (let cut := qCutDo ts 0 TL.nil 0;
+   let pre := (match cut with | (a, _) => a);
+   let n := (match cut with | (_, b) => b);
+   let r := qpTerm pre;
+   QP.mk r.px (skipN ts (n - qTLLen r.pr 0)))
 
 -- do 裡的 match：右邊是 do 序列
 partial def qpDoAlts (ts : TL) : QPA :=
@@ -13816,7 +13905,17 @@ partial def qpBinders (ts : TL) (acc : List QBd) : QPB :=
         if qTok ns.pbr ":" then
           (let t := qpTerm (restOf ns.pbr);
            if qTok t.pr close then qpBinders (restOf t.pr) ((ns.pbs.map (fun d => QBd.mk d.bn bi t.px)).reverse ++ acc)
+           else if bi == 0 && qTok t.pr ":=" then
+             (let v := qpTerm (restOf t.pr);
+              let ot := QX.app (QX.app (QX.id "optParam" false) t.px) v.px;
+              if qTok v.pr close then qpBinders (restOf v.pr) ((ns.pbs.map (fun d => QBd.mk d.bn bi ot)).reverse ++ acc)
+              else QPB.mk acc v.pr)
            else QPB.mk acc t.pr)
+        else if bi == 0 && qTok ns.pbr ":=" then
+          (let v := qpTerm (restOf ns.pbr);
+           let ot := QX.app (QX.app (QX.id "optParam" false) QX.hole) v.px;
+           if qTok v.pr close then qpBinders (restOf v.pr) ((ns.pbs.map (fun d => QBd.mk d.bn bi ot)).reverse ++ acc)
+           else QPB.mk acc v.pr)
         else if qTok ns.pbr close then qpBinders (restOf ns.pbr) ((ns.pbs.map (fun d => QBd.mk d.bn bi QX.hole)).reverse ++ acc)
         else QPB.mk acc ns.pbr))
   else
@@ -13905,7 +14004,7 @@ partial def qpApp (ts : TL) : QP :=
 partial def qpAppMore (f : QP) : QP :=
   if qStartsAtom f.pr then
     (let a := qpAtom f.pr; qpAppMore (QP.mk (QX.app f.px a.px) a.pr))
-  else if isKw (tokOf f.pr) "fun" || isSym (tokOf f.pr) "fun" || isKw (tokOf f.pr) "λ" || isSym (tokOf f.pr) "λ" then
+  else if isKw (tokOf f.pr) "fun" || isSym (tokOf f.pr) "fun" || isKw (tokOf f.pr) "λ" || isSym (tokOf f.pr) "λ" || isKw (tokOf f.pr) "do" || isSym (tokOf f.pr) "do" then
     (let a := qpTerm f.pr; QP.mk (QX.app f.px a.px) a.pr)
   else f
 
@@ -14165,6 +14264,16 @@ partial def qNsPrefixes (ns : String) : List String :=
   else (let cs := ns.splitOn ".";
     ns :: qNsPrefixes (String.intercalate "." (cs.take (cs.length - 1))))
 
+def qIsProt (env : QEnv) (n : String) : Bool :=
+  env.prots.any (fun p => strEq p n) ||
+  (let h := (olName n).nh.toNat; (qRedGet0 env.prh (h % 4096)).any (fun x => x == h))
+
+-- 單一名稱 n 不能透過 namespace／open 找到 protected 的宣告
+partial def qFirstInP (env : QEnv) (ps : List String) (n : String) : String :=
+  match ps with
+  | [] => ""
+  | p :: r => (let f := p ++ "." ++ n; if (qFind env f).qok && !(qIsProt env f) then f else qFirstInP env r n)
+
 partial def qFirstIn (env : QEnv) (ps : List String) (n : String) : String :=
   match ps with
   | [] => ""
@@ -14173,11 +14282,12 @@ partial def qFirstIn (env : QEnv) (ps : List String) (n : String) : String :=
 partial def qResolve (env : QEnv) (n : String) : String :=
   if startsWith n "_root_." then strSub n 7 (strLen n)
   else
-    (let a := qFirstIn env (qNsPrefixes env.cns) n;
+    (let one := (n.splitOn ".").length == 1;
+     let a := if one then qFirstInP env (qNsPrefixes env.cns) n else qFirstIn env (qNsPrefixes env.cns) n;
      if !(strEq a "") then a
      else if (qFind env n).qok then n
      else
-       (let b := qFirstIn env env.opens n;
+       (let b := if one then qFirstInP env env.opens n else qFirstIn env env.opens n;
         if !(strEq b "") then b
         else (match env.als.filter (fun p => (match p with | (a, _) => strEq a n)) with
           | (_, t) :: _ => t
@@ -14684,8 +14794,19 @@ partial def qDefPrios (s : QS) (ps : List Nat) : QPd :=
   | p :: r => (let x := qDefMvs s s.pend p; if x.pdp then x else qDefPrios s r)
 
 -- 最後：反覆合成，沒進展就用預設 instance，還是卡住就是錯誤
+-- 延後的 universe 約束（imax ?u ?v =?= 1 之類）：其他約束解完後再檢查一次
+partial def qLppGo (s : QS) (ps : List (QL × QL)) (keep : List (QL × QL)) : QS :=
+  match ps with
+  | [] => { s with lpp := keep }
+  | (a, b) :: r =>
+    (let s0 := { s with lpp := [] };
+     let x := qlDefEq s0 a b;
+     if x.ok then qLppGo { x.st with lpp := [] } r (x.st.lpp ++ keep)
+     else qLppGo (qErr s "universe 層級不符") r keep)
+
 partial def qSynthFinal (s : QS) : QS :=
-  (let s1 := qSynthLoop s;
+  (let s0 := qSynthLoop s;
+   let s1 := qLppGo s0 s0.lpp [];
    let left := s1.pend.filter (fun m => !(qIsAsg s1 m));
    if left.isEmpty then
      (if (s1.pco.filter (fun p => !(qIsAsg s1 p.pm))).isEmpty then { s1 with pend := [], pco := [] }
@@ -14834,9 +14955,7 @@ def qPropagate (s : QS) (fty : QE) (n : Nat) (expl : Bool) (et : QE) : Option QS
     else
       (let cs := qConsts body [];
        if cs.any (fun c => strEq c "optParam" || strEq c "autoParam") then none
-       else (match qeHead body with
-         | QE.mv _ => some s
-         | _ => (let b := qDefEq s (qeIM s et) body; some (if b.ok then b.st else s))))
+       else (let b := qDefEq s (qeIM s et) body; some (if b.ok then b.st else s)))
   | none => none
 
 partial def qLParams (l : QL) (acc : List String) : List String :=
@@ -17749,8 +17868,23 @@ partial def qElab0 (s : QS) (x : QX) (exp : Option QE) : QER :=
        else if strEq n "‹borrowed›" then (match x with
          | QX.app _ a => (let r := qElab s a exp; QER.mk (QE.app (QE.cn "‹md›borrowed" QLs.nil) r.ee) r.et r.es)
          | _ => qElabApp s (qAppSpine x []).px (qAppArgs x []) exp)
+       else if strEq n "‹show›" then (match qAppArgs x [] with
+         | [tx, ex] =>
+           -- v3.19：Lean 的 elabShow：先 elaborate 型別、和期望型別 unify（失敗不算錯），再 have this : T := e; this
+           (let tr := qElabType s tx;
+            let s2 := (match exp with
+              | some et => (let d := qDefEq tr.es (qeIM tr.es et) (qeIM tr.es tr.ee); if d.ok then d.st else tr.es)
+              | none => tr.es);
+            qElab s2 (QX.lt "this⁑" (QX.pre (qeIM s2 tr.ee) (qeIM s2 tr.et)) ex (QX.id "this" false)) exp)
+         | _ => qElabApp s (qAppSpine x []).px (qAppArgs x []) exp)
        else if strEq n "‹noexp›" then (match x with
-         | QX.app _ a => qUnify (qElab s a none) exp
+         | QX.app _ a =>
+           -- v3.19：沒有期望型別失敗（例如裡面的 .ok 需要期望型別）時，帶著期望型別再試一次（近似 Lean 的延後）
+           (let r0 := qElab s a none;
+            if strEq r0.es.err s.err then qUnify r0 exp
+            else (match exp with
+              | some _ => (let r1 := qElab s a exp; if strEq r1.es.err s.err then qUnify r1 exp else qUnify r0 exp)
+              | none => qUnify r0 exp))
          | _ => qElabApp s (qAppSpine x []).px (qAppArgs x []) exp)
        else qElabApp s (qAppSpine x []).px (qAppArgs x []) exp
      | h => qElabApp s h (qAppArgs x []) exp)
@@ -17888,6 +18022,23 @@ partial def qElab0 (s : QS) (x : QX) (exp : Option QE) : QER :=
      qUnify (QER.mk (qeMkApp (QE.cn "OfScientific.ofScientific" lv) [a.ee, im.ee, QE.lit m, QE.cn (if sg then "Bool.true" else "Bool.false") QLs.nil, QE.lit k]) a.ee im.es) exp)
 
 partial def qElabMatch (s : QS) (ds : List QX) (al : QAl) (exp : Option QE) : QER :=
+  -- v3.19：match d with | y => rhs（y 是 pattern 變數）展開成 let y := d; rhs（Lean 的 expandSimpleMatch）
+  (match qSimpleMatch s ds al with
+   | some x => qElab s x exp
+   | none => qElabMatch0 s ds al exp)
+
+partial def qSimpleMatch (s : QS) (ds : List QX) (al : QAl) : Option QX :=
+  match ds with
+  | [d] => (match al with
+    | QAl.cons ps rhs QAl.nil => (match qxsL ps with
+      | [p] => (match p with
+        | QX.id y _ => if qPatIsCtor s y || startsWith y "#dotc:" || (y.splitOn ".").length > 1 then none else some (QX.lt y QX.hole d rhs)
+        | _ => none)
+      | _ => none)
+    | _ => none)
+  | _ => none
+
+partial def qElabMatch0 (s : QS) (ds : List QX) (al : QAl) (exp : Option QE) : QER :=
   (let dr := qElabDs s ds [] [];
    let s1 := qSynthLoop dr.mdst;
    let des := dr.mdes.map (fun e => qeIM s1 e);
@@ -18255,6 +18406,15 @@ partial def qElabHead (s : QS) (h : QX) : QER :=
         QER.mk (QE.cn full (qlsOf ls)) (qeInstL (qCType c) (qCLps c) ls) fr.es))
   | _ => qElab s h none
 
+-- v3.19：.c 的 C.c 找不到時，展開期望型別的定義再找（Lean 的 resolveDotName 用 unfoldDefinition?）
+partial def qDotcUnf (s : QS) (ty : QE) (c : String) (f : String) (fuel : Nat) : String :=
+  if strEq c "" || fuel == 0 then c
+  else if (qFind s.env (c ++ "." ++ f)).qok then c
+  else (match qUnfold s (qWhnfCore s (qPiBody ty)) with
+    | some t2 => (let t3 := qWhnfCore s t2; let c2 := qDotHead t3;
+      if strEq c2 "" then c else (let r := qDotcUnf s t3 c2 f (fuel - 1); if (qFind s.env (r ++ "." ++ f)).qok then r else c))
+    | none => c)
+
 partial def qElabApp (s : QS) (h0 : QX) (args : List QX) (exp : Option QE) : QER :=
   match h0 with
   | QX.id n0 _ =>
@@ -18265,7 +18425,8 @@ partial def qElabApp (s : QS) (h0 : QX) (args : List QX) (exp : Option QE) : QER
       (match exp with
        | some t =>
          (let c0 := qDotHead (qeIM s t);
-          let c := if strEq c0 "" then qDotHead (qWhnf s (qeIM s t)) else c0;
+          let c1 := if strEq c0 "" then qDotHead (qWhnf s (qeIM s t)) else c0;
+          let c := qDotcUnf s (qeIM s t) c1 (strSub n0 6 (strLen n0)) 8;
           if strEq c "" then QER.mk (QE.sort QL.zero) (QE.sort QL.zero) (qErr s ("無法解析 ." ++ strSub n0 6 (strLen n0)))
           else qElabApp s (QX.id (c ++ "." ++ strSub n0 6 (strLen n0)) false) args exp)
        | none => QER.mk (QE.sort QL.zero) (QE.sort QL.zero) (qErr s ("." ++ strSub n0 6 (strLen n0) ++ " 需要期望型別")))
@@ -19116,6 +19277,14 @@ def qRangeSyms (n : String) : List String :=
   else if strEq n "Std.Ric.mk" then ["*...=", ""] else if strEq n "Std.Rio.mk" then ["*...", ""]
   else if strEq n "Std.Rii.mk" then ["*...*", ""] else []
 
+-- v3.19：常數的型別裡有 optParam／autoParam 綁定子時，#check @c 要印出 @（Lean 的 delabConst）
+partial def qHasOptB (t : QE) : Bool :=
+  match t with
+  | QE.pi _ _ u b => (match qeHead u with
+    | QE.cn c _ => strEq c "optParam" || strEq c "autoParam" || qHasOptB b
+    | _ => qHasOptB b)
+  | _ => false
+
 mutual
 -- tuple 的其餘部分：(a, b, c) 是 Prod.mk a (Prod.mk b c)
 partial def qPPTup (s : QS) (e : QE) : List QF :=
@@ -19145,7 +19314,7 @@ partial def qPP0 (s : QS) (e : QE) (p0 : Nat) : QF :=
      | some uf => uf
      | none =>
       (match qWhnf s (qInfer s e) with
-       | QE.pi _ bi _ _ => if bi != 0 then qfN (qfT ("@" ++ qCName s n)) else qfT (qCName s n)
+       | QE.pi _ bi t b => if bi != 0 || qHasOptB (QE.pi "" bi t b) then qfN (qfT ("@" ++ qCName s n)) else qfT (qCName s n)
        | _ => qfT (qCName s n)))
   | QE.app _ _ => qPPApp s e p
   | QE.lam _ _ _ _ => QF.opn (qfCat [qfT "fun", qfN (qPPLamBs s e), QF.line, qPPLamBody s e])
@@ -19615,7 +19784,7 @@ partial def qCmdSplit (ls : List String) (cur : String) (inBlk : Bool) (acc : Li
     else if startsWith l " " || startsWith l "\t" then qCmdSplit r (if strEq cur "" then "" else cur ++ "\n" ++ l) false acc
     else qCmdSplit r l false (if strEq cur "" then acc else cur :: acc)
 
-def qFreshS (env : QEnv) : QS := QS.mk env [] [] [] [] 1 "" [] 0 false 0 0 [] false "" false 1 []
+def qFreshS (env : QEnv) : QS := QS.mk env [] [] [] [] 1 "" [] 0 false 0 0 [] false "" false 1 [] []
 
 -- section／namespace 的堆疊：進入前的 namespace、open、universe、variable
 structure QSc where
@@ -20454,6 +20623,18 @@ def qAbstractProofs (env : QEnv) (nm : String) (e : QE) : (QEnv × QE) :=
    if qAnIsProof s e then (env, e)
    else (let r := qAnVisit s nm [] e; (r.ans.env, r.ane)))
 
+-- v3.19：def 的值裡，參數的型別去掉 optParam／autoParam（Lean 用 forallBoundedTelescope 的 cleanupAnnotations）
+partial def qBdNoOpt (bs : List QBd) : List QBd :=
+  bs.map (fun d => match d.bt with
+    | QX.app (QX.app (QX.id c _) t) _ => if strEq c "optParam" || strEq c "autoParam" then QBd.mk d.bn d.bb t else d
+    | _ => d)
+
+partial def qPiNoOpt (e : QE) (n : Nat) : QE :=
+  if n == 0 then e else
+  match e with
+  | QE.pi x bi t b => QE.pi x bi (qConsumeAnn t) (qPiNoOpt b (n - 1))
+  | _ => e
+
 def qDeclElab (s0 : QS) (kind : Nat) (red : Bool) (nm0 : String) (bs0 : List QBd) (ty : QX) (v : QX) (vs : List QBd) (stk : List QSc) : QCO :=
   (let nm1 := qFullName s0.env nm0;
    let nmc := nm1.splitOn ".";
@@ -20472,7 +20653,7 @@ def qDeclElab (s0 : QS) (kind : Nat) (red : Bool) (nm0 : String) (bs0 : List QBd
    let s1r := if recOk then { s1 with env := { s1.env with locs := QLD.mk nm 0 [] ty0 (QE.sort QL.zero) :: s1.env.locs } } else s1;
    -- 沒寫結果型別且有參數：結果型別可能依賴參數，直接從值推斷整個型別（避免 ?R 帶著參數的 fvar）
    let dep := qIsHole ty && !bs.isEmpty && kind != 9;
-   let vr := qElab s1r (qMkFn bs v) (if dep then none else some ty0);
+   let vr := qElab s1r (qMkFn (qBdNoOpt bs) v) (if dep then none else some (qPiNoOpt ty0 bs.length));
    let s2 := qSynthFinal vr.es;
    if !(strEq s2.err "") then QCO.mk s0 (nm ++ ": 錯誤: " ++ s2.err ++ "\n") vs stk
    else
@@ -22629,6 +22810,13 @@ def qProtName (env : QEnv) (n : String) : String :=
    if env.locs.any (fun d => strEq d.ldn full) then full
    else if env.locs.any (fun d => strEq d.ldn n) then n else "")
 
+-- protected def／theorem：宣告本身在本體裡也不能用短名（遞迴呼叫要寫全名）
+def qProtPre (s : QS) (ts0 : TL) : QS :=
+  (let pn := qModsProt ts0 false false;
+   if strEq pn "" then s
+   else (let full := if strEq s.env.cns "" then pn else s.env.cns ++ "." ++ pn;
+     qSetEnv s { s.env with prots := full :: s.env.prots }))
+
 -- 宣告之後：`:= rfl` 的定理照 Lean 標記 @[defeq]（defeqAttr 與 backwardDefeqAttr）；@[simp] 加進本檔的 simp 定理
 def qAttrDone (ts0 : TL) (o : QCO) : QCO :=
   if !(strEq o.ostr "") then o
@@ -22638,7 +22826,7 @@ def qAttrDone (ts0 : TL) (o : QCO) : QCO :=
        (let e1 := o.ost.env;
         let e2a := if qEndsRfl ts0 false then { e1 with dfqs := d.ldn :: e1.dfqs } else e1;
         let pn := qProtName e2a (qModsProt ts0 false false);
-        let e2 := if strEq pn "" then e2a else { e2a with prots := pn :: e2a.prots };
+        let e2 := if strEq pn "" || e2a.prots.any (fun p => strEq p pn) then e2a else { e2a with prots := pn :: e2a.prots };
         let s2 := qSetEnv o.ost e2;
         if qModsHas ts0 "simp" false then
           (match qsConstLem s2 d.ldn with
@@ -22682,9 +22870,9 @@ def qCmd0 (s : QS) (vs : List QBd) (stk : List QSc) (c : String) : QCO :=
      let env := s.env;
      match m with
      | (ts, red) =>
-       if qTokW ts "def" then qDeclU s (restOf ts) (fun s2 t2 => qAttrDone ts0 (qDeclCmdW s2 1 red t2 vs stk c))
+       if qTokW ts "def" then qDeclU (qProtPre s ts0) (restOf ts) (fun s2 t2 => qAttrDone ts0 (qDeclCmdW s2 1 red t2 vs stk c))
        else if qTokW ts "abbrev" then qDeclU s (restOf ts) (fun s2 t2 => qAbbrevDone (qDeclCmdW s2 1 true t2 vs stk c))
-       else if qTokW ts "theorem" then qDeclU s (restOf ts) (fun s2 t2 => qAttrDone ts0 (qDeclCmdW s2 2 red t2 vs stk c))
+       else if qTokW ts "theorem" then qDeclU (qProtPre s ts0) (restOf ts) (fun s2 t2 => qAttrDone ts0 (qDeclCmdW s2 2 red t2 vs stk c))
        else if qTokW ts "example" then qDeclCmd s 9 red (restOf ts) vs stk
        else if qTokW ts "namespace" then
          (let n := idText (tokOf (restOf ts));
@@ -22694,6 +22882,12 @@ def qCmd0 (s : QS) (vs : List QBd) (stk : List QSc) (c : String) : QCO :=
        else if qTokW ts "end" then qEnd s vs stk
        else if qTokW ts "open" then
          QCO.mk (qSetEnv s { env with opens := (qIdList (restOf ts) []).map (fun a => qOpenNs env a) ++ env.opens }) "" vs stk
+       else if qTokW ts "export" then
+         (let ns := qOpenNs env (idText (tokOf (restOf ts)));
+          let ns2 := if (qFind env ns).qok || env.locs.any (fun d => startsWith d.ldn (ns ++ ".")) then ns else qResolve env ns;
+          let xs := qIdList (restOf (restOf (restOf ts))) [];
+          let prs := xs.map (fun x => (if strEq env.cns "" then x else env.cns ++ "." ++ x, ns2 ++ "." ++ x));
+          QCO.mk (qSetEnv s { env with als := prs ++ env.als }) "" vs stk)
        else if qTokW ts "universe" then QCO.mk (qSetEnv s { env with univs := env.univs ++ qIdList (restOf ts) [] }) "" vs stk
        else if qTokW ts "variable" then
          (let b := qpBinders (restOf ts) [];
@@ -23743,7 +23937,7 @@ def qEnvLoadSrc (lib : String) (src : String) : QEnv :=
   (let roots := qHdrRoots src;
    let ms := if (match roots with | [r0] => strEq r0 "Init" | _ => false) then ofModules lib "Init"
      else List.reverse (ofClosureL lib roots (OCl.mk (Array.replicate 4096 []) [])).cout;
-   qLoad lib ms 0 Array.empty (Array.replicate 65536 []) [] [] [] [] [] [] [] (Array.replicate 4096 []) (Array.replicate 4097 []))
+   qLoad lib ms 0 Array.empty (Array.replicate 65536 []) [] [] [] [] [] [] [] (Array.replicate 4096 []) (Array.replicate 4097 []) (Array.replicate 4096 []))
 
 -- 跑完整個檔案的命令，回傳最後的狀態
 partial def qCmdsS (s : QS) (vs : List QBd) (stk : List QSc) (cs : List String) : QS :=

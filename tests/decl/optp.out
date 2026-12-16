@@ -1,0 +1,6 @@
+@f1 : Nat → optParam Nat 3 → Nat
+@f2 : Nat → optParam Bool true → Nat
+@h1 : Nat → {y : Nat} → optParam Bool true → Nat
+f2 5 : Nat
+f1 2 4 : Nat
+@g : (n : Nat) → optParam Bool true → optParam Nat (n + 1) → Nat
