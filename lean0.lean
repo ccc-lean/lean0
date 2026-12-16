@@ -6695,13 +6695,13 @@ def prelude : String := "#include <stdio.h>\n" ++
 "#define RT_NCLS 48\n" ++
 "#define RT_HB 16384\n" ++
 "#define RT_MINGC 67108864\n" ++
-"typedef struct RtChunk { struct RtChunk *next; char *start; char *end; size_t osz; size_t nobj; int cls; int ns; int large; unsigned char lmark; unsigned char *mark; } RtChunk;\n" ++
+"typedef struct RtChunk { struct RtChunk *next; char *start; char *end; size_t osz; size_t nobj; uint64_t rcp; int cls; int ns; int large; unsigned char lmark; unsigned char *mark; } RtChunk;\n" ++
 "typedef struct RtSE { uintptr_t seg; RtChunk *c; struct RtSE *next; } RtSE;\n" ++
 "typedef struct { const char *k; Str *s; } RtLit;\n" ++
 "typedef struct {\n" ++
 "  int init, gcoff, gcfix; char *stackbase;\n" ++
 "  RtSE *ht[RT_HB]; RtChunk *chunks; void *freel[2][RT_NCLS]; size_t csz[RT_NCLS];\n" ++
-"  char *segp, *sege; void *segfree; uintptr_t lo, hi;\n" ++
+"  char *segp, *sege; void *segfree; uintptr_t lo, hi; uintptr_t *sst; size_t sstn, sstc;\n" ++
 "  size_t since, thresh, mingc, live, heap, peak; unsigned long long total, ngc;\n" ++
 "  V **roots; size_t nroots, croots; uintptr_t *mstk; size_t msp, mcap;\n" ++
 "  RtLit *lits; size_t nlits, clits;\n" ++
@@ -6721,15 +6721,23 @@ def prelude : String := "#include <stdio.h>\n" ++
 "static void rt_bounds(char *a, char *b) { if ((uintptr_t)a < rt_H.lo) rt_H.lo = (uintptr_t)a; if ((uintptr_t)b > rt_H.hi) rt_H.hi = (uintptr_t)b; }\n" ++
 "static void rt_htadd(char *a, char *b, RtChunk *c) { uintptr_t s; for (s = (uintptr_t)a >> 16; s <= ((uintptr_t)b - 1) >> 16; s++) { RtSE *e = (RtSE*)malloc(sizeof(RtSE)); e->seg = s; e->c = c; e->next = rt_H.ht[s & (RT_HB - 1)]; rt_H.ht[s & (RT_HB - 1)] = e; } rt_bounds(a, b); }\n" ++
 "static void rt_htdel(char *a, char *b, RtChunk *c) { uintptr_t s; for (s = (uintptr_t)a >> 16; s <= ((uintptr_t)b - 1) >> 16; s++) { RtSE **pp = &rt_H.ht[s & (RT_HB - 1)]; while (*pp) { if ((*pp)->seg == s && (*pp)->c == c) { RtSE *d = *pp; *pp = d->next; free(d); break; } pp = &(*pp)->next; } } }\n" ++
+"static size_t rt_shash(uintptr_t s, size_t m) { return (size_t)((s * 0x9E3779B97F4A7C15ull) >> 20) & m; }\n" ++
+"static void rt_sadd(uintptr_t s) {\n" ++
+"  RtHeap *H = &rt_H; size_t h, m;\n" ++
+"  if (2 * (H->sstn + 1) > H->sstc) { size_t oc = H->sstc, nc = oc ? oc * 2 : 1024, k; uintptr_t *nt = (uintptr_t*)calloc(nc, sizeof(uintptr_t)); for (k = 0; k < oc; k++) if (H->sst[k]) { h = rt_shash(H->sst[k], nc - 1); while (nt[h]) h = (h + 1) & (nc - 1); nt[h] = H->sst[k]; } free(H->sst); H->sst = nt; H->sstc = nc; }\n" ++
+"  m = H->sstc - 1; h = rt_shash(s, m); while (H->sst[h]) h = (h + 1) & m; H->sst[h] = s; H->sstn++;\n" ++
+"}\n" ++
+"static inline int rt_shas(uintptr_t s) { RtHeap *H = &rt_H; size_t m = H->sstc - 1, h; if (!H->sstc) return 0; h = rt_shash(s, m); while (H->sst[h]) { if (H->sst[h] == s) return 1; h = (h + 1) & m; } return 0; }\n" ++
 "static RtChunk *rt_find(uintptr_t w, size_t *idx) {\n" ++
 "  RtSE *e; if (w < rt_H.lo || w >= rt_H.hi) return 0;\n" ++
+"  if (rt_shas(w >> 16)) { RtChunk *c = (RtChunk*)(w & ~(uintptr_t)(RT_SEG - 1)); if (w >= (uintptr_t)c->start && w < (uintptr_t)c->end) { *idx = (size_t)(((uint64_t)(w - (uintptr_t)c->start) * c->rcp) >> 32); return c; } return 0; }\n" ++
 "  for (e = rt_H.ht[(w >> 16) & (RT_HB - 1)]; e; e = e->next) if (e->seg == (w >> 16)) { RtChunk *c = e->c; if (w >= (uintptr_t)c->start && w < (uintptr_t)c->end) { *idx = c->large ? 0 : (w - (uintptr_t)c->start) / c->osz; return c; } }\n" ++
 "  return 0;\n" ++
 "}\n" ++
 "static char *rt_newseg(void) {\n" ++
 "  char *s; RtHeap *H = &rt_H;\n" ++
 "  if (H->segfree) { s = (char*)H->segfree; H->segfree = *(void**)s; return s; }\n" ++
-"  if (H->segp == H->sege) { char *r = (char*)malloc(RT_SEG * 65); if (!r) { fputs(\"lean0: out of memory\", stderr); fputc(10, stderr); exit(1); } H->segp = (char*)(((uintptr_t)r + RT_SEG - 1) & ~(uintptr_t)(RT_SEG - 1)); H->sege = H->segp + RT_SEG * 64; }\n" ++
+"  if (H->segp == H->sege) { char *r = (char*)malloc(RT_SEG * 65); if (!r) { fputs(\"lean0: out of memory\", stderr); fputc(10, stderr); exit(1); } H->segp = (char*)(((uintptr_t)r + RT_SEG - 1) & ~(uintptr_t)(RT_SEG - 1)); H->sege = H->segp + RT_SEG * 64; for (s = H->segp; s < H->sege; s += RT_SEG) { ((RtChunk*)s)->start = ((RtChunk*)s)->end = 0; rt_sadd((uintptr_t)s >> 16); } rt_bounds(H->segp, H->sege); }\n" ++
 "  s = H->segp; H->segp += RT_SEG; return s;\n" ++
 "}\n" ++
 "static void rt_gc(void);\n" ++
@@ -6741,8 +6749,8 @@ def prelude : String := "#include <stdio.h>\n" ++
 "  n = (RT_SEG - sizeof(RtChunk) - 16) / (osz + 1);\n" ++
 "  for (;;) { char *st = (char*)(((uintptr_t)(seg + sizeof(RtChunk) + n) + 15) & ~(uintptr_t)15); if (st + n * osz <= seg + RT_SEG) { c->start = st; break; } n--; }\n" ++
 "  c->mark = (unsigned char*)(seg + sizeof(RtChunk)); memset(c->mark, 0, n);\n" ++
-"  c->end = c->start + n * osz; c->osz = osz; c->nobj = n; c->cls = cls; c->ns = ns; c->large = 0;\n" ++
-"  c->next = H->chunks; H->chunks = c; rt_htadd(seg, seg + RT_SEG, c); H->heap += RT_SEG; if (H->heap > H->peak) H->peak = H->heap;\n" ++
+"  c->end = c->start + n * osz; c->osz = osz; c->nobj = n; c->cls = cls; c->ns = ns; c->large = 0; c->rcp = ((uint64_t)1 << 32) / osz + 1;\n" ++
+"  c->next = H->chunks; H->chunks = c; H->heap += RT_SEG; if (H->heap > H->peak) H->peak = H->heap;\n" ++
 "  fl = H->freel[ns][cls];\n" ++
 "  for (i = n; i > 0; i--) { p = c->start + (i - 1) * osz; *(uintptr_t*)p = ~(uintptr_t)fl; fl = p; }\n" ++
 "  H->freel[ns][cls] = fl;\n" ++
@@ -6757,17 +6765,18 @@ def prelude : String := "#include <stdio.h>\n" ++
 "  if (!ns) memset(p, 0, n);\n" ++
 "  return p;\n" ++
 "}\n" ++
-"static void *rt_allocK(size_t n, int ns) {\n" ++
+"static inline __attribute__((always_inline)) void *rt_allocQ(size_t n, int ns, int z) {\n" ++
 "  RtHeap *H = &rt_H; int cls; void *p; size_t sz;\n" ++
-"  if (!H->init) rt_hinit();\n" ++
-"  if (n > RT_SMALLMAX) return rt_allocL(n, ns);\n" ++
-"  cls = rt_clsOf(n);\n" ++
-"  if (!H->freel[ns][cls]) rt_refill(cls, ns);\n" ++
+"  if (__builtin_expect(!H->init, 0)) rt_hinit();\n" ++
+"  if (__builtin_expect(n > RT_SMALLMAX, 0)) return rt_allocL(n, ns);\n" ++
+"  cls = n <= 256 ? (n == 0 ? 0 : (int)((n - 1) >> 3)) : rt_clsOf(n);\n" ++
+"  if (__builtin_expect(!H->freel[ns][cls], 0)) rt_refill(cls, ns);\n" ++
 "  p = H->freel[ns][cls]; H->freel[ns][cls] = (void*)~(*(uintptr_t*)p);\n" ++
 "  sz = H->csz[cls]; H->since += sz; H->total += sz;\n" ++
-"  if (!ns) memset(p, 0, sz);\n" ++
+"  if (!ns) { if (z) memset(p, 0, sz); else if (sz > n) memset((char*)p + n, 0, sz - n); }\n" ++
 "  return p;\n" ++
 "}\n" ++
+"static void *rt_allocK(size_t n, int ns) { return rt_allocQ(n, ns, 1); }\n" ++
 "static void *rt_alloc(size_t n) { return rt_allocK(n, 0); }\n" ++
 "static void rt_root(V *p) {\n" ++
 "  RtHeap *H = &rt_H;\n" ++
@@ -6801,7 +6810,7 @@ def prelude : String := "#include <stdio.h>\n" ++
 "    } else {\n" ++
 "      size_t used = 0; void *fl = H->freel[c->ns][c->cls]; void *keep = fl;\n" ++
 "      for (i = c->nobj; i > 0; i--) { if (c->mark[i - 1]) { c->mark[i - 1] = 0; used++; } else { char *p = c->start + (i - 1) * c->osz; *(uintptr_t*)p = ~(uintptr_t)fl; fl = p; } }\n" ++
-"      if (used == 0) { char *seg = (char*)c; *pp = c->next; rt_htdel(seg, seg + RT_SEG, c); H->heap -= RT_SEG; *(void**)seg = H->segfree; H->segfree = seg; H->freel[c->ns][c->cls] = keep; }\n" ++
+"      if (used == 0) { char *seg = (char*)c; *pp = c->next; c->end = c->start; H->heap -= RT_SEG; *(void**)seg = H->segfree; H->segfree = seg; H->freel[c->ns][c->cls] = keep; }\n" ++
 "      else { H->freel[c->ns][c->cls] = fl; live += used * c->osz; pp = &c->next; }\n" ++
 "    }\n" ++
 "  }\n" ++
@@ -6844,7 +6853,7 @@ def prelude : String := "#include <stdio.h>\n" ++
 "  return (V)s;\n" ++
 "}\n" ++
 "#define RT_LIT(p, n) ({ static V rt_lc_ = 0; rt_lc_ ? rt_lc_ : (rt_lc_ = rt_lit(p, n)); })\n" ++
-"static V rt_node(long tag, long n, V *f) { Node *x = (Node*)rt_allocK(sizeof(Node) + n * sizeof(V), 0); long i; x->tag = tag; for (i = 0; i < n; i++) x->f[i] = f[i]; return (V)x; }\n" ++
+"static V rt_node(long tag, long n, V *f) { Node *x = (Node*)rt_allocQ(sizeof(Node) + n * sizeof(V), 0, 0); long i; x->tag = tag; for (i = 0; i < n; i++) x->f[i] = f[i]; return (V)x; }\n" ++
 "static inline __attribute__((always_inline)) int rt_isS(V v) { return (v & 1) != 0 || v == 0; }\n" ++
 "static inline __attribute__((always_inline)) long long rt_getS(V v) { return v == 0 ? 0 : ((long long)v) >> 1; }\n" ++
 "static inline __attribute__((always_inline)) V rt_small(long long v) { return v == 0 ? 0 : (V)((((unsigned long long)v) << 1) | 1); }\n" ++
@@ -6890,7 +6899,7 @@ def prelude : String := "#include <stdio.h>\n" ++
 "static V rt_strCat(V a, V b) { long na = rt_sn(a), nb = rt_sn(b); V r; char *q; if (na == 0) return b; if (nb == 0) return a; if (na + nb > 256) { RtRope *x = (RtRope*)rt_allocK(sizeof(RtRope), 0); x->n = na + nb; x->p = 0; x->l = a; x->r = b; return (V)x; } r = rt_mkS(na + nb); q = (char*)rt_s(r)->p; memcpy(q, rt_s(a)->p, na); memcpy(q + na, rt_s(b)->p, nb); return r; }\n" ++
 "static V rt_strConcat(V xs) { long total = 0, pos = 0; V p = xs, r; char *q; while (((Node*)p)->tag != 0) { total += rt_s(((Node*)p)->f[0])->n; p = ((Node*)p)->f[1]; } r = rt_mkS(total); q = (char*)rt_s(r)->p; p = xs; while (((Node*)p)->tag != 0) { V s = ((Node*)p)->f[0]; long n = rt_s(s)->n; memcpy(q + pos, rt_s(s)->p, n); pos += n; p = ((Node*)p)->f[1]; } return r; }\n" ++
 "static V rt_readfile(const char *path) { FILE *f = fopen(path, \"rb\"); long n; V r; if (!f) { fprintf(stderr, \"cannot open %s\", path); fputc(10, stderr); exit(1); } fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET); r = rt_mkS(n); if (fread((char*)rt_s(r)->p, 1, n, f) != (size_t)n) { fprintf(stderr, \"cannot read %s\", path); fputc(10, stderr); exit(1); } fclose(f); return r; }\n" ++
-"static V rt_strEq(V a, V b) { return rt_s(a)->n == rt_s(b)->n && memcmp(rt_s(a)->p, rt_s(b)->p, rt_s(a)->n) == 0 ? rt_small(1) : 0; }\n" ++
+"static V rt_strEq(V a, V b) { long n; const char *x, *y; if (a == b) return rt_small(1); n = rt_sn(a); if (n != rt_sn(b)) return 0; if (n == 0) return rt_small(1); x = rt_s(a)->p; y = rt_s(b)->p; return x[0] == y[0] && memcmp(x, y, n) == 0 ? rt_small(1) : 0; }\n" ++
 "static V rt_clo(void *fp, V np, V nc, V *caps) { V f[64]; long i; f[0] = (V)fp; f[1] = np; for (i = 0; i < nc; i++) f[2 + i] = caps[i]; return rt_node(1000000007L, 2 + nc, f); } static V rt_apply(V c, V n, V *a) { Node *x = (Node *)c; if (n != x->f[1]) exit(1); return ((V (*)(V, V *))(void *)x->f[0])(c, a); } static V rt_ap0(V c) { Node *x = (Node *)c; return ((V (*)(V, V *))(void *)x->f[0])(c, 0); } static V rt_ap1(V c, V a0) { Node *x = (Node *)c; V a[1]; a[0] = a0; return ((V (*)(V, V *))(void *)x->f[0])(c, a); } static V rt_ap2(V c, V a0, V a1) { Node *x = (Node *)c; V a[2]; a[0] = a0; a[1] = a1; return ((V (*)(V, V *))(void *)x->f[0])(c, a); } static V rt_ap3(V c, V a0, V a1, V a2) { Node *x = (Node *)c; V a[3]; a[0] = a0; a[1] = a1; a[2] = a2; return ((V (*)(V, V *))(void *)x->f[0])(c, a); }\n" ++
 "static V rt_println(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stdout); fputc(10, stdout); return 0; }\n" ++
 "static V rt_eprint(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stderr); return 0; }\n" ++
