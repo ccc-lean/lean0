@@ -254,7 +254,7 @@
   `HEq`；新產生 `below`、`brecOn.go`、`brecOn`（`PProd` 右巢狀）與結構的 `_flat_ctor`。`casesOn` 與投影不再標成
   reducible（與 Lean 相同）。檔頭照 `module`／`prelude`／`import` 只載入 import 閉包。順便修好 C 後端的 `match` 錯誤：
   `[(v, w)]` 這種「_」列寫在 `(v, (t, l)) :: r` 之前時，舊的分組把「_」列接到建構子組的最後，長度 2 的串列會配到第二列；
-  現在分組時保持由上到下的順序（新測試 `tests/match_order.lean`）。新測試 `tests/decl/dind.lean`：101 個常數與 185 筆
+  現在分組時保持由上到下的順序（新測試 `tests/io_match_order.lean`）。新測試 `tests/decl/dind.lean`：101 個常數與 185 筆
   擴充項目與真 Lean 相同。真 `Init` 逐檔：沒有錯誤的檔案 157 → 173，「無法產生 inductive」的檔案 90 → 0。還沒做：
   `structure … extends`（16 個檔案）、有 index 的型別只產生 `rec`／`casesOn`／`recOn`（缺 `noConfusion`、`inj`、`sizeOf`、
   `ctorIdx`、`below`），`Prop` 遞迴型別的 `below`，都移到 v3.17。

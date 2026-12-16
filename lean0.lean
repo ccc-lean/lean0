@@ -1227,6 +1227,14 @@ partial def appendNGL (a : NGL) (b : NGL) : NGL :=
   | NGL.nil => b
   | NGL.cons x r => NGL.cons x (appendNGL r b)
 
+-- v3.17：「_」組放到最後。C 後端把「_」當預設分支，IR 後端（--olean-ir、ruolean、真 Lean import）照順序比對，
+-- 「_」組在前面會先吃掉後面建構子組的列（match_order 的 f、g 在 IR 上錯）
+partial def wildLastN (g : NGL) (ws : NGL) : NGL :=
+  match g with
+  | NGL.nil => ws
+  | NGL.cons grp rest => (match grp with
+    | NGrp.mk k _ _ _ => if strEq k "_" then wildLastN rest (appendNGL ws (NGL.cons grp NGL.nil)) else NGL.cons grp (wildLastN rest ws))
+
 partial def groupO (pfx : String) (rows : NRL) (rest_s : EL) (s : Expr) (ws : NRL) (acc : NGL) : NGL :=
   match rows with
   | NRL.nil => acc
@@ -1300,7 +1308,7 @@ partial def compileP (ss : EL) (rows : NRL) : Expr :=
       (let g := groupN (fieldPfx s) rows rest NGL.nil;
        if allWildN g then wildN s g
        else if allWildLitN g then litN s (pushLitN g (defRowsN g) (defVarsN g) s)
-       else Expr.mat s (alN (groupO (fieldPfx s) rows rest s NRL.nil NGL.nil))))
+       else Expr.mat s (alN (wildLastN (groupO (fieldPfx s) rows rest s NRL.nil NGL.nil) NGL.nil))))
 end
 
 -- v2.9 do 區塊的元組重新賦值 (a, b) := e → match e with | (_tq_a, _tq_b) => a := _tq_a; b := _tq_b
