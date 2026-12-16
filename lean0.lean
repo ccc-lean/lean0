@@ -12643,6 +12643,12 @@ def qSortOf (s : QS) (t : QE) : QL :=
   | QE.sort l => l
   | _ => QL.zero
 
+-- mdata（‹md›borrowed 等）包住的式子：型別推導看穿它（v3.18 的修正移回 v3.17）
+def qIsMdC (f : QE) : Bool :=
+  match f with
+  | QE.cn n _ => startsWith n "‹md›"
+  | _ => false
+
 -- 型別推導（不產生新的 metavariable）
 mutual
 partial def qInfer (s : QS) (e : QE) : QE :=
@@ -12653,9 +12659,9 @@ partial def qInfer (s : QS) (e : QE) : QE :=
     | none => QE.sort QL.zero)
   | QE.sort l => QE.sort (QL.succ l)
   | QE.cn n ls => qConstType s n ls
-  | QE.app f a => (match qWhnf s (qInfer s f) with
+  | QE.app f a => (if qIsMdC f then qInfer s a else (match qWhnf s (qInfer s f) with
     | QE.pi _ _ _ b => qeInstB b 0 a
-    | _ => QE.sort QL.zero)
+    | _ => QE.sort QL.zero))
   | QE.lam n bi t b =>
     (let x := s.nx;
      let s2 := qAddLocal s n bi t;
