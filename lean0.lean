@@ -17279,6 +17279,7 @@ partial def qTac1b (s : QS) (gs : List QG) (it : TL) : QTR :=
      else if strEq w "infer_instance" then qTacExact s g rest (QX.id "inferInstance" false)
      else if strEq w "revert" then qTacRevert s g rest (qTNames a [])
      else if strEq w "generalize" then qTacGeneralize s g rest a
+     else if strEq w "unfold" then qTacUnfold s g rest (qTNames a [])
      else if strEq w "intro" && (qRiPats a []).any (fun p => strEq (qRcName p) "" && !(qTok p "_")) then qTacIntroPats s (g :: rest) (qRiPats a [])
      else if strEq w "intro" || strEq w "intros" then qTacIntros s g rest (qTNames a [])
      else if strEq w "apply" then qTacApply s g rest (qpTerm a).px
@@ -19507,6 +19508,61 @@ partial def qTacGeneralize (s : QS) (g : QG) (rest : List QG) (a : TL) : QTR :=
          qTacKeepRest rest (qTacIntroN s5 (QG.mk gid g.gctx pt) [xn, hn] (if strEq hn "" then 1 else 2)))))
 
 partial def qTacKeepRest (rest : List QG) (o : QTR) : QTR := QTR.mk o.tst (o.tgs ++ rest)
+
+-- unfold f g …（目標）：非遞迴定義照 Lean 的 deltaExpand（每個 f a… 換成值再 beta），用 replaceTargetDefEq（id 包住）
+partial def qeHasCnR (e : QE) : Bool :=
+  match e with
+  | QE.cn n _ => strEq n "WellFounded.fix" || (n.splitOn ".brecOn").length > 1
+  | QE.app f a => qeHasCnR f || qeHasCnR a
+  | QE.lam _ _ t b => qeHasCnR t || qeHasCnR b
+  | QE.pi _ _ t b => qeHasCnR t || qeHasCnR b
+  | QE.lete _ t v b => qeHasCnR t || qeHasCnR v || qeHasCnR b
+  | QE.proj _ _ x => qeHasCnR x
+  | _ => false
+
+partial def qDeltaX (s : QS) (ns : List String) (e : QE) : QE :=
+  (match qeHead e with
+   | QE.cn n ls =>
+     if ns.any (fun x => strEq x n) then
+       (let c := qFind s.env n;
+        if c.qok && qCKind c == 1 then qDeltaX s ns (qeBetaHead (qeMkApp (qeInstL (qCValue c) (qCLps c) (qlsL ls)) (qeArgs e)))
+        else qDeltaCh s ns e)
+     else qDeltaCh s ns e
+   | _ => qDeltaCh s ns e)
+
+partial def qDeltaCh (s : QS) (ns : List String) (e : QE) : QE :=
+  match e with
+  | QE.app _ _ =>
+    (let h := qeHead e;
+     let h2 := (match h with
+       | QE.app _ _ => h
+       | _ => qDeltaX s ns h);
+     qeMkApp h2 ((qeArgs e).map (fun a => qDeltaX s ns a)))
+  | QE.lam n bi t b => QE.lam n bi (qDeltaX s ns t) (qDeltaX s ns b)
+  | QE.pi n bi t b => QE.pi n bi (qDeltaX s ns t) (qDeltaX s ns b)
+  | QE.lete n t v b => QE.lete n (qDeltaX s ns t) (qDeltaX s ns v) (qDeltaX s ns b)
+  | QE.proj n i x => QE.proj n i (qDeltaX s ns x)
+  | _ => e
+
+partial def qTacUnfold (s : QS) (g : QG) (rest : List QG) (ns0 : List String) : QTR :=
+  (let ns := ns0.map (fun n => qResolve s.env n);
+   let bad := ns.filter (fun n => (let c := qFind s.env n; !c.qok || qCKind c != 1 || qeHasCnR (qCValue c)));
+   if !bad.isEmpty then QTR.mk (qErr s ("unfold：還不支援（遞迴或不是定義）" ++ String.intercalate ", " bad)) (g :: rest)
+   else qTacUnfold1 s g rest ns)
+
+partial def qTacUnfold1 (s : QS) (g : QG) (rest : List QG) (ns : List String) : QTR :=
+  match ns with
+  | [] => QTR.mk s (g :: rest)
+  | n :: r =>
+    (let old := qeIM s g.gty;
+     let t := qDeltaX s [n] old;
+     if qeEqS t old then QTR.mk (qErr s ("unfold：沒有可以展開的 " ++ n)) (g :: rest)
+     else
+       (let s1 := { s with ctx := g.gctx };
+        let gid := s1.nx;
+        let s2 := qNewMv s1 t;
+        let u := qlNorm (qSortOf s2 (qInfer s2 old));
+        qTacUnfold1 { (qGAsg s2 g.gm (qeMkApp (QE.cn "id" (qlsOf [u])) [old, QE.mv gid])) with ctx := s.ctx } (QG.mk gid g.gctx t) rest r))
 
 -- constructor：依序試目標型別的建構子
 partial def qTacCtor (s : QS) (g : QG) (rest : List QG) : QTR :=

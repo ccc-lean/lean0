@@ -395,6 +395,13 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   - tactic 區塊裡的 `match x, y with | … => tac`；`<|>`、`>>`。
   - `Empty.rec`、`False.rec` 這類遞迴子少給主要目標時照 Lean 做 eta 展開。
   - 還不支援：tactic `match` 產生的變數名稱與真 Lean 的 macro scope 不同（證明值相同但綁定子名稱不同）、`.refl _` 的點號建構子參數。
+- v3.23：
+  - `simpa [lemmas] using e`、`simpa`（有 `this` 時 simp at this）；`rw [foo_iff]`、`simp [foo_iff]`（`↔` 規則）。
+  - `refine ⟨?_, h⟩`、`exists x, y`、`suffices h : t by tac`、`funext x`、`rwa`、`change t`、`next => tac`、`try tac`、`first | t₁ | t₂`、
+    `all_goals tac`、`repeat tac`、`skip`、`classical`、`(tac; tac)`、`{ tac }`。
+  - `rcases h with ⟨a, b⟩ | c`、`obtain ⟨x, hx, rfl⟩ := h`、`rintro ⟨a, b⟩ (c | d)`、`by_cases h : p`、`let ⟨a, b⟩ := h`、
+    `replace h : t := e`、`rename_i a b`、`intro ⟨a, b⟩`、`left`／`right`、`revert h`、`generalize h : e = x`、`infer_instance`、`unfold f g`（非遞迴定義）。
+  - 還不支援：`omega`、`simp_all`、`split`、`ext`、`dsimp`、遞迴定義的 `unfold`、`case`、`conv`；`let ⟨⟩`／`intro ⟨⟩`／tactic `match` 的 motive 少了 Lean 的 `noImplicitLambda` 標記（證明正確，olean 比對差這一點）。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean

@@ -99,6 +99,15 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.23 变更（tactic 补齐）
+
+- `simpa`（`using e`）、`rw`／`simp` 接受 `↔` 规则；`?_` 与 `refine`、`exists`、`suffices`、`funext`、`rwa`、`change`、`next`、`try`、`first`、`all_goals`、`repeat`、`( … )`、`{ … }`；`trivial` 照 Lean 的顺序。
+- `rcases`／`obtain`／`rintro`（`⟨a, b⟩`、`h₁ | h₂`、`rfl`、`_`、`-`）、`by_cases`、tactic `let`、`replace`、`rename_i`、`intro ⟨…⟩`、`left`／`right`、`revert`、`generalize`、`infer_instance`、非递回定义的 `unfold`。
+- simp 的前处理照 Lean 产生辅助引理：`@[simp]` 的 `↔`／`¬`／`≠`／`∧`／一般命题定理产生 `X._simp_k`，simp 引数产生 `decl._simp_1_k`。
+- 以上产生的证明项与真 Lean 相同；match 的建构子栏位型别照 Lean 做 beta。
+- 测试：新增 `tests/decl/tac3`、`tests/decl/tac4`。
+- 真 `Init` 逐档：没有错误的档案 195 → 196，错误数下降（`Nat/Lemmas` 300 → 260），逾时 11 → 12。`omega`／`simp_all`／`split`／模组系统移到 v3.24，自举改为 v3.25。
+
 ## v3.22 变更（match 与矛盾）
 
 - `nomatch`／`nofun` 的矛盾情形与 `contradiction` tactic（`¬ p` 与 `p`、`a ≠ a`、`¬ (a = a)`、不同建构子的等式、`decide` 为假），空 match、Decidable pattern 都照 Lean 产生。

@@ -1,0 +1,4 @@
+u3 : ∀ (a : Nat), tw dbl a = a + a + (a + a)
+h2 : ∀ (f : Nat → Nat) (a : Nat), (∀ (y : Nat), f y = y) → f (a + 1) = a + 1
+g3 : ∀ (a b : Nat), a = b → b = a
+C.lt_irrefl : ∀ (a : C), ¬a < a
