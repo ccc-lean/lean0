@@ -1,0 +1,3 @@
+pm : (xs : List Nat) → (∀ (x : Nat), x ∈ xs → x > 0) → Nat
+bp1 : ∃ x, x < 3 ∧ x = 1
+Nat.add2 : Nat → Nat → Nat

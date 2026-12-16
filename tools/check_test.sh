@@ -3,7 +3,8 @@
 #   1. tests/check/basic.lean：lean0 的 `LEAN0_OPTS=--check=LIB` 輸出必須與真 Lean 的輸出（basic.out）完全相同。
 #   2. tests/check/notation.lean（v3.8）：記法、排版器、match、結構實例等 96 條，也必須完全相同。
 #   3. tests/check/elab.lean（v3.9）：型別類別合成、運算子、強制轉型、預設 instance、if／let／⟨⟩／索引等 186 條，也必須完全相同。
-#   4. tests/check/init_sample.lean：從 Init 每 23 個常數取一個（共 1810 個）的 #check，
+#   4. tests/check/dmatch.lean（v3.20）：依值 match（Vec 的 head／tail／map 與它們的 matcher），也必須完全相同。
+#   5. tests/check/init_sample.lean：從 Init 每 23 個常數取一個（共 1810 個）的 #check，
 #      與真 Lean 的輸出逐條比對，相同的條數不能低於 init_sample.min（只能往上調）。
 # 環境變數：LEAN_LIB=Lean 4.36 的 lib/lean（預設用 PATH 上 lean 的 --print-libdir）。
 set -u
@@ -32,6 +33,12 @@ if diff -q tests/check/elab.out "$T/elab.out" > /dev/null; then
   echo "  check：elab.lean 的 $(grep -c '^#check' tests/check/elab.lean) 條 #check（型別類別、運算子、強制轉型…）與真 Lean 完全相同"
 else
   fail=1; echo "  check：elab.lean 與真 Lean 不同"; diff tests/check/elab.out "$T/elab.out" | head -20
+fi
+LEAN0_OPTS="--check=$LIB" "$L0" tests/check/dmatch.lean > "$T/dmatch.out" 2>&1
+if diff -q tests/check/dmatch.out "$T/dmatch.out" > /dev/null; then
+  echo "  check：dmatch.lean 的 $(grep -c '^#check' tests/check/dmatch.lean) 條 #check（依值 match）與真 Lean 完全相同"
+else
+  fail=1; echo "  check：dmatch.lean 與真 Lean 不同"; diff tests/check/dmatch.out "$T/dmatch.out" | head -20
 fi
 LEAN0_OPTS="--check=$LIB" "$L0" tests/check/init_sample.lean > "$T/init.out" 2>&1
 read ok total < <(python3 tools/check_cmp.py tests/check/init_sample.out "$T/init.out" "${CHECK_DIFF:-/dev/null}")

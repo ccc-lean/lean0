@@ -1,0 +1,7 @@
+k : Option Nat → Option Nat
+@c1 : {m : Type u_1 → Type u_2} → {ε : Type u_1} → [Monad m] → {α : Type u_1} → m α → m (Except ε α)
+@b3 : {m : Type u_1 → Type u_2} →
+  {ε : Type u_1} → [Monad m] → {α β : Type u_1} → m (Except ε α × Except ε β) → m (Except ε (α × β))
+@s3 : {ε : Type} → ExceptT ε Id (Nat × Nat)
+c4 : Nat → Nat
+u1 : List Nat → IO Unit

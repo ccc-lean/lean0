@@ -1,0 +1,5 @@
+@castTo.match_1 : {α : Type} →
+  (motive : (β : Type) → α = β → Sort u_1) → (β : Type) → (h : α = β) → (Unit → motive α ⋯) → motive β h
+@castTo : {α β : Type} → α = β → α → β
+K.inh : Inhabited Nat
+@f2 : {α : Type} → [Z α] → α

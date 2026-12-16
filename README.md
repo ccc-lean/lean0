@@ -99,6 +99,51 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.21 变更（依值型别族）
+
+- 有 index 的型别（`Vec α n`、`Tm : Ty → Type`）：结构递回（`Vec.map` 本体）与 `below`／`brecOn`／`brecOn.eq`，`ctorIdx`、`ctorElim`、`sizeOf`、`noConfusion`、`C.noConfusion`、`inj`／`injEq` 都与真 Lean 相同。
+- reflexive 栏位（`(Nat → Tm b)`）的 `sizeOf`／`below`／`brecOn`；3 个以上建构子的 `noConfusionType` 用线性形式。
+- 依值 match：同建构子的 injection、判别式精炼到 index 的子项（`P [3]`）、`match h with | rfl`、`Eq.refl _`；`nomatch`／`nofun`（空型别）。
+- matcher 重用不比绑定子资讯，也不重用别的 theorem 的 matcher。
+- 测试：新增 `tests/decl/vec`、`tests/decl/match_eq`（常数与环境扩充项目都与真 Lean 相同）。
+- 真 `Init` 逐档：没有错误的档案维持 193，逾时 8 → 9（`Init/Data/List/Lemmas` 单独跑约 60 秒，v3.20 也一样，平行跑时超过门槛）。`omega`／`simpa`／模组系统与 `nomatch` 的矛盾情形移到 v3.22，自举改为 v3.23。
+
+## v3.20 变更（依值 match）
+
+- 有 index 的型别的 `casesOn` 照 Lean 的 `generalizeIndices` 与 `unifyEqs`（`subst`、`Nat.Internal.elimOffset`、`noConfusion` 推出矛盾）。
+- 判别式精炼：分支失败时把判别式型别的 index 加成判别式；最上层的 `_` 先当 metavariable；`rfl` pattern 展成 `@Eq.refl _ _`。
+- `Vec.head`／`Vec.tail`／`Vec.map` 的 `match_1`、`match b, h with | _, rfl` 的 matcher 与证明都与真 Lean 相同。
+- class 的 instance-implicit 栏位没给值时合成 instance，`e.f` 在 `f` 只有 `[self : C]` 时把 `e` 当 `self`，`‹t›`。
+- 测试：新增 `tests/decl/dmatch`、`tests/check/dmatch`。
+- 真 `Init` 逐档：没有错误的档案 190 → 193，逾时 7 → 8（`Init/Data/Array/Lemmas` 原本就接近 60 秒的门槛，失败的 match 多了精炼重试）。有 index 的型别的结构递回、injection、`nomatch` 等移到 v3.21。
+
+## v3.19 变更（Init 逐档 III）
+
+- 名称：`protected` 宣告不能用短名解析，`export NS (a b)`。
+- elaborator：Miller pattern、universe 约束延后检查、参数预设值 `(x : T := v)`（`optParam`）、`show T from e`、`.c` 展开期待型别再找、期待型别传播照 Lean 4.36、`f do …`、`match d with | y => b` 展成 `let`。
+- simp：`simp [f (g _ _) (h _ _)]` 这类套用式参数（证明项与真 Lean 相同）、全域 simp 引理只解码一次、步数上限；`Init/Data/Array/Range.lean` 从逾时变成 7 秒。
+- CI：IR 后端 `match` 的「_」分支排到最后（真 Lean `import` 与 ruolean 上 `match_order` 的结果修正），`match_order` 改名 `io_match_order`；`io_gc_long` 的记忆体门槛。
+- 测试：新增 `tests/decl/optp`、`elab11`、`simparg`。
+- 真 `Init` 逐档：没有错误的档案 188 → 190，逾时维持 7。依值 match 移到 v3.20，`omega`／`simpa`／模组系统移到 v3.21，自举改为 v3.22。
+
+## v3.18 变更（Init 逐档 II）
+
+- instance：`abbrev class`、父 instance 合成、`[x : C]` binder、`Prop` 的 instance 写成 theorem；instance 参数在各辅助常数里的 binder 种类与真 Lean 相同。
+- 证明栏位：`noConfusion`／`inj`／`injEq` 略过证明栏位，证明投影是 theorem。
+- `subst`、`@&` 借用标记、`protected`、`∀ x ∈ s`／`∃ x < n`、`∉`、`p.1`／`p.2`、`f a ..`、`_root_` 宣告、namespace 内的 `deriving instance`。
+- defeq：matcher／`casesOn`／`_sparseCasesOn` 先 iota 再比对、Nat 运算直接计算、`?m := t` 指派原式。
+- 测试：新增 `tests/decl/inst2`、`inst3`、`pf1`、`elab10`、`dv2`、`ns3`、`defeq2`。
+- 真 `Init` 逐档：没有错误的档案 181 → 188，逾时 13 → 7，当机 4 → 1。80% 的目标顺延到 v3.19（Init 逐档 III），自举改为 v3.20。
+
+## v3.17 变更（structure 与 class）
+
+- `structure … extends`（父结构的子物件栏位、`toParent` 投影、预设值与 `_inherited_default`），产生的常数与真 Lean 相同。
+- 具名引数、明确 universe `f.{u}`、宣告的 universe 参数、`<|`／`|>`／`|>.`、implicit lambda。
+- `outParam`／`semiOutParam`：期待类型去掉注记、class 投影照 `inferImplicit`、`classExtension` 的 `outLevelParams`。
+- `syntax (name := …)`、同一行的 `instance … where`、auto-bound 隐式引数的类型是 `_`。
+- 测试：新增 `tests/decl/outp.lean`、`tests/decl/syn.lean`，`tests/decl/macro.lean` 加上 `syntax (name := …)`。
+- 真 `Init/Coe.lean` 的 155 个常数与真 Lean 相同；真 `Init` 逐档没有错误的档案 173 → 181。模组系统与其余错误类别移到 v3.18，自举顺延为 v3.19。
+
 ## v3.16 变更（依值 inductive）
 
 - `inductive`／`structure`／`class` 改走依值 elaborator：参数与 index 可以是任意类型，universe 多型、`Prop`，结果 universe 自动推断。
@@ -106,7 +151,7 @@
   `below`、`brecOn.go`、`brecOn`、投影、`_flat_ctor`）照 Lean 产生，层级照 `mkLevelMax'`／`mkLevelIMax'` 化简。
 - 文件头照 `module`／`prelude`／`import` 只载入 import 闭包。
 - 修好 C 后端 `match` 的列顺序错误（`[(v, w)]` 写在 `(v, (t, l)) :: r` 之前时会配错）。
-- 测试：新增 `tests/decl/dind.lean`（101 个常数、185 笔扩充项目与真 Lean 相同）、`tests/match_order.lean`。
+- 测试：新增 `tests/decl/dind.lean`（101 个常数、185 笔扩充项目与真 Lean 相同）、`tests/io_match_order.lean`。
 - 真 `Init` 逐档：没有错误的档案 157 → 173，「无法产生 inductive」90 → 0。`extends`、有 index 的类型的辅助常数移到 v3.17。
 
 ## v3.15 变更（Tactic II）

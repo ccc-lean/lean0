@@ -1,0 +1,7 @@
+Q.mk : P → Nat → Q
+Q.mk._flat_ctor : Nat → Nat → Nat → Q
+@C2.toC1 : {α : Type u_1} → [self : C2 α] → C1 α
+k2 : Cfg2
+@Mo.mapConst._inherited_default : {m : Type u_1 → Type u_2} →
+  ({α β : Type u_1} → (α → β) → m α → m β) → {α β : Type u_1} → α → m β → m α
+Tri.mk : Cfg → Inhabited Nat → Nat → Tri

@@ -17,3 +17,8 @@ def u5 (n : Nat) : Nat := sq (dbl n) + ⟪n⟫
 #check dbl (1 + 2)
 #check 1 ⊞ 2 ⊞ 3
 #check fun (n : Nat) => sq (dbl n) + ⟪n⟫
+syntax (name := tripleStx) "triple" term:max : term
+macro_rules
+  | `(triple $x) => `($x * 3)
+def u6 : Nat := triple 4
+#check triple 4

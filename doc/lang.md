@@ -352,6 +352,39 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
     `below`／`brecOn`、投影、`_flat_ctor`）與真 Lean 相同。
   - 還不支援：`structure … extends`；有 index 的型別只有 `rec`／`casesOn`／`recOn`；`Prop` 遞迴型別的 `below`。
   - `match`：「_」或變數列寫在建構子列之前時保持由上到下的順序（v3.16 之前 C 後端在這種情形會配錯列）。
+- v3.17：
+  - `structure … extends A, B`、欄位預設值（可覆寫父結構的預設值）、`{ s with … }` 與 `{ x := …, … }` 填父結構的欄位。
+  - 具名引數 `f (x := e)`、明確 universe `f.{u}`、`def f.{u} …`、`<|`、`|>`、`x |>.f`、implicit lambda。
+  - `class C (α : Type) (β : outParam Type)`、`semiOutParam`；`instance … where f a := …` 寫在同一行。
+  - `syntax (name := n) …`。
+  - 還不支援：模組系統的公開 olean（`@[expose]`）、有 index 的型別的 `noConfusion`／`inj`／`sizeOf`。
+- v3.18：
+  - `instance` 的參數可以寫 `[x : C α]`；`abbrev class`；`Prop` 的 instance 是 theorem。
+  - `Prop` 結構與證明欄位：證明投影是 theorem，`inj`／`injEq` 只比對資料欄位。
+  - tactic `subst h`。
+  - `@&` 借用參數、`protected def`、`∀ x ∈ s, p`、`∃ x < n, p`、`a ∉ s`、`p.1`／`p.2`、`f a ..`（其餘明確引數填 `_`）。
+  - `inductive _root_.X`／`structure _root_.X`／`def _root_.X.y` 寫在 namespace 裡；namespace 內的 `deriving instance C for T`。
+  - `decide` 與 `rfl` 遇到 `2^16 < 2^32` 這類 Nat 運算時直接算，不再一元展開。
+- v3.19：
+  - 可選參數 `(x : T := v)`、`(x := v)`：型別是 `optParam T v`，`#check @f` 照 Lean 印出 `@`，定義本體看到的參數型別去掉註記。
+  - `show T from e`、`show T; e`（先跟期待型別合一，再寫成 `have this : T := e; this`）；`.c` 在期待型別找不到 `C.c` 時先展開定義再找。
+  - `f do …`（`do` 當最後一個引數），`for x in e do`／`unless c do` 的條件裡不吃 `do`。
+  - `export NS (a b)`；`protected` 宣告不能用短名解析。
+  - 單一判別式、單一變數樣式的 `match d with | y => b` 照 Lean 展成 `let y := d; b`。
+  - `simp [f (g _ _) (h _ _)]`、`simp [h.symm]`：複合項當 simp 引理，剩下的 `_` 照 Lean 的 `abstractMVars` 抽成參數。
+  - 還不支援：判別式的型別依賴前一個判別式的 `match`（`match a, h with`）、自動推廣、矛盾情形與 `nomatch`。
+- v3.20：
+  - 依值 `match`：有 index 的型別（`inductive Vec (α : Type) : Nat → Type`）的 pattern，例如 `def Vec.head : Vec α (n+1) → α | .cons a _ => a`
+    只需要 `cons` 一種情況；`match b, h with | _, rfl => …` 讓 `b` 由 `rfl` 決定。
+  - 分支失敗時自動把判別式型別裡的 index 加成判別式（`Vec.map` 的 `| .nil => … | .cons a v => …`）。
+  - class 的 instance-implicit 欄位 `[inh : Inhabited α]` 可以不寫，會合成 instance；`‹C α›.1`、`(inferInstance : C α).f`。
+  - 還不支援：有 index 的型別的結構遞迴（改用其他參數遞迴）、同建構子的 injection、`match h with | rfl`（沒寫 `b`）、`nomatch`／`nofun`。
+- v3.21：
+  - 有 index 的型別可以做結構遞迴（`def Vec.map (f : α → β) : Vec α n → Vec β n | .nil => .nil | .cons a v => .cons (f a) (v.map f)`），
+    也會產生 `noConfusion`、`injEq`、`sizeOf_spec` 等輔助常數。
+  - 依值 match：`match h with | rfl => …`（不必寫 `b`）、`| Eq.refl _ => …`、index 是式子的 pattern（`def h : P [3] → Nat | .b x => x`）。
+  - `nomatch e`、`nofun`：`e` 的型別沒有建構子（`False`、`Empty`、空的 `inductive`）。
+  - 還不支援：`nomatch` 要靠 `noConfusion` 推出矛盾的情形（`(h : 1 = 2)`、`(h : n < 0)`）、`| .refl _ =>`。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean

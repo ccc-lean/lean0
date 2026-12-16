@@ -1,0 +1,12 @@
+@Vec.head : {α : Type} → {n : Nat} → Vec α (n + 1) → α
+@Vec.head.match_1 : {α : Type} →
+  {n : Nat} →
+    (motive : Vec α (n + 1) → Sort u_1) →
+      (x : Vec α (n + 1)) → ((a : α) → (a_1 : Vec α n) → motive (Vec.cons a a_1)) → motive x
+@Vec.tail : {α : Type} → {n : Nat} → Vec α (n + 1) → Vec α n
+@Vec.map : {α β : Type} → {n : Nat} → (α → β) → Vec α n → Vec β n
+@Vec.map.match_1 : {α : Type} →
+  (motive : (n : Nat) → Vec α n → Sort u_1) →
+    (n : Nat) →
+      (x : Vec α n) →
+        (Unit → motive 0 Vec.nil) → ((n : Nat) → (a : α) → (v : Vec α n) → motive (n + 1) (Vec.cons a v)) → motive n x

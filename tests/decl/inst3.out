@@ -1,0 +1,5 @@
+@Rt.CR : {m : Type → Type} → [self : Rt m] → {α : Type} → m α → α → Prop
+@LRt.mk : ∀ {m : Type → Type} [inst : Functor m] [inst_1 : Rt m],
+  (∀ {α : Type} {P : α → Prop} {x : m (Subtype P)} {a : α}, Rt.CR (Subtype.val <$> x) a → P a) → LRt m
+SP : Prop
+CP (n : Nat) : Prop
