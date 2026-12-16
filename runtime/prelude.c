@@ -137,7 +137,7 @@ static void __attribute__((noinline)) rt_gc(void) {
   rt_markstack();
   for (i = 0; i < H->nroots; i++) { rt_markw((uintptr_t)*H->roots[i]); rt_drain(); }
   rt_sweep();
-  H->ngc++; H->since = 0; H->thresh = (H->gcfix || H->live < H->mingc) ? H->mingc : H->live;
+  H->ngc++; H->since = 0; H->thresh = (H->gcfix || 2 * H->live < H->mingc) ? H->mingc : 2 * H->live;
 }
 static void rt_gcinit(void *base) { if (!rt_H.init) rt_hinit(); rt_H.stackbase = (char*)base; }
 static void rt_memstat(void) { fprintf(stderr, "[lean0-mem] total=%llu chunks=%llu gc=%llu live=%llu peak=%llu", rt_H.total, (unsigned long long)(rt_H.peak / RT_SEG), rt_H.ngc, (unsigned long long)rt_H.live, (unsigned long long)rt_H.peak); fputc(10, stderr); }
