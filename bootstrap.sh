@@ -13,6 +13,8 @@
 # 任何一步不一致都会立即失败（set -e + cmp）。
 set -eu
 cd "$(dirname "$0")"
+# 編譯器在整個 token 串列上遞迴，lean0.lean 變大後 8MB 的預設堆疊會不夠：盡量放大
+ulimit -s unlimited 2>/dev/null || ulimit -s 65520 2>/dev/null || true
 LEAN=${LEAN:-lean}
 CC=${CC:-cc}
 FULL=${FULL:-0}
