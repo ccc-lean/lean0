@@ -99,6 +99,15 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.18 变更（Init 逐档 II）
+
+- instance：`abbrev class`、父 instance 合成、`[x : C]` binder、`Prop` 的 instance 写成 theorem；instance 参数在各辅助常数里的 binder 种类与真 Lean 相同。
+- 证明栏位：`noConfusion`／`inj`／`injEq` 略过证明栏位，证明投影是 theorem。
+- `subst`、`@&` 借用标记、`protected`、`∀ x ∈ s`／`∃ x < n`、`∉`、`p.1`／`p.2`、`f a ..`、`_root_` 宣告、namespace 内的 `deriving instance`。
+- defeq：matcher／`casesOn`／`_sparseCasesOn` 先 iota 再比对、Nat 运算直接计算、`?m := t` 指派原式。
+- 测试：新增 `tests/decl/inst2`、`inst3`、`pf1`、`elab10`、`dv2`、`ns3`、`defeq2`。
+- 真 `Init` 逐档：没有错误的档案 181 → 188，逾时 13 → 7，当机 4 → 1。80% 的目标顺延到 v3.19（Init 逐档 III），自举改为 v3.20。
+
 ## v3.17 变更（structure 与 class）
 
 - `structure … extends`（父结构的子物件栏位、`toParent` 投影、预设值与 `_inherited_default`），产生的常数与真 Lean 相同。

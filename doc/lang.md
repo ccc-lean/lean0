@@ -358,6 +358,13 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   - `class C (α : Type) (β : outParam Type)`、`semiOutParam`；`instance … where f a := …` 寫在同一行。
   - `syntax (name := n) …`。
   - 還不支援：模組系統的公開 olean（`@[expose]`）、有 index 的型別的 `noConfusion`／`inj`／`sizeOf`。
+- v3.18：
+  - `instance` 的參數可以寫 `[x : C α]`；`abbrev class`；`Prop` 的 instance 是 theorem。
+  - `Prop` 結構與證明欄位：證明投影是 theorem，`inj`／`injEq` 只比對資料欄位。
+  - tactic `subst h`。
+  - `@&` 借用參數、`protected def`、`∀ x ∈ s, p`、`∃ x < n, p`、`a ∉ s`、`p.1`／`p.2`、`f a ..`（其餘明確引數填 `_`）。
+  - `inductive _root_.X`／`structure _root_.X`／`def _root_.X.y` 寫在 namespace 裡；namespace 內的 `deriving instance C for T`。
+  - `decide` 與 `rfl` 遇到 `2^16 < 2^32` 這類 Nat 運算時直接算，不再一元展開。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean

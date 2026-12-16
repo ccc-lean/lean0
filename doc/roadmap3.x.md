@@ -49,8 +49,9 @@
 | v3.15 ✓ | Tactic II | `decide`、`simp`（全域 simp set 的 DiscrTree 查詢、`simp only`、`simp [h, f, ←e]`、`simp at h`／`at *`、Nat 的 simproc、`ite`／`dite` 化簡、交換律類引理照 `acLt` 排序、使用者 `@[simp]`、`simp [f]` 產生 `f.eq_1`）、`defeqAttr` 標記；`omega` 與 simp 剩下的部分移到 v4.2，「`Init` 全部建置」併入 v3.16 | `simp`／`decide` 的測試檔產出的證明項與 olean 擴充項目與真 Lean 相同，`leanchecker` 接受 |
 | v3.16 ✓ | Elab VI：依值 inductive | `inductive`／`structure`／`class` 改走依值 elaborator：任意型別的參數與 index、universe 多型與 `Prop`、結果 universe 的推斷；kernel 的 `InductiveVal`／`ConstructorVal`／`RecursorVal`（含 rule、大消去判定）與輔助常數（`casesOn`、`recOn`、`noConfusionType`、`noConfusion`、`ctorIdx`、`injEq`／`inj`、`sizeOf`、`below`／`brecOn`、投影、`_flat_ctor`）照 Lean 產生；檔頭（`module`、`prelude`、`import`）只載入 import 閉包；修好 C 後端 `match` 的列順序錯誤。`extends`、有 index 的型別的輔助常數（`noConfusion`／`inj`／`sizeOf`）、`Prop` 遞迴型別的 `below` 移到 v3.17 | `tests/decl/dind.lean`（依值、universe 多型、遞迴）產出的 101 個常數與 185 筆擴充項目與真 Lean 相同；真 `Init` 裡「無法產生 inductive」的檔案從 90 個降到 0 個 |
 | v3.17 ✓ | Elab VII：structure 與 class | `structure … extends`（父結構的子物件欄位、`toParent` 投影、預設值與 `_inherited_default`、`{ p with … }` 的父欄位）、implicit lambda、具名引數 `(x := e)`、明確 universe `f.{u}`、宣告的 universe 參數、`<|`／`|>`／`|>.`；`outParam`／`semiOutParam`（引數期待型別去掉註記、class 投影照 `inferImplicit` 決定 binder、`classExtension` 的 `outParams`／`outLevelParams`、輔助常數哪些保留註記）；auto-bound 隱式引數的型別是 `_`；同一行的 `instance … where f a := …`；尾端 `fun` 當最後一個引數；binder 結束時以範圍內的 instance 與預設 instance 合成；`syntax (name := …)` | `tests/decl/outp.lean`（161 筆擴充項目）、`tests/decl/syn.lean` 與真 Lean 相同；真 `Init/Coe.lean` 的 155 個常數相同（剩 3 個記法 parser 在模組系統裡是 axiom）；真 `Init` 逐檔沒有錯誤的檔案 173 → 181 |
-| v3.18 | Init 逐檔 II | 依錯誤統計補齊：模組系統（`public`／`private`、`@[expose]`、公開 olean 只放 axiom）、有 index 的型別的輔助常數、欄位記法的剩餘形式、`instance` 的值、`termination_by`、tactic（`omega` 以外）等；namespace 擴充項目濾掉 import 裡已有的 | `Init` 的檔案 elaborate 沒有錯誤的比例 ≥ 80%（v3.17 時是 181／667）；產出的 olean 抽樣與真 Lean 相同 |
-| v3.19 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用）；lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
+| v3.18 ✓ | Init 逐檔 II | instance：`abbrev class` 展開、父 instance 合成、`[x : C]` binder、instance 參數的 binder 種類照 Lean（各輔助常數保留或改成隱式）；`Prop` 結構與證明欄位（`noConfusion`／`inj`／`injEq` 略過證明欄位、證明投影是 theorem）；`subst`；鬆散變數的 β 代換；`@&` 借用標記；`protected`；綁定子述詞（`∀ x ∈ s`、`∃ x < n`）與 `∉`；`f a ..`；`_root_` 宣告與 namespace 內的 `deriving instance`；二元運算子延後需要期待型別的一側；defeq 先對 matcher／`casesOn`／`_sparseCasesOn` 做 iota、Nat 運算直接計算、mvar 指派保留原式。模組系統、`omega`、`termination_by` 等移到 v3.19 | 新測試 `inst2`／`inst3`／`pf1`／`elab10`／`dv2`／`ns3`／`defeq2` 與真 Lean 相同；真 `Init` 逐檔：沒有錯誤 181 → 188，逾時 13 → 7，當機 4 → 1（80% 的目標未達，改列 v3.19） |
+| v3.19 | Init 逐檔 III | 依錯誤統計補齊：還不支援的 tactic（`omega`、`simpa`、`rwa`、`nofun`／`nomatch`…）、`instance` 的值、欄位記法剩下的形式、`(·.1)` 的延後、`protected` 名稱不參與短名解析、模組系統（`public`／`private`、`@[expose]`、公開 olean 只放 axiom）、剩下的逾時與當機 | `Init` 的檔案 elaborate 沒有錯誤的比例 ≥ 80%；產出的 olean 抽樣與真 Lean 相同 |
+| v3.20 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用）；lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
 | v4.x | Mathlib 與速度 | 見 [roadmap4.x.md](roadmap4.x.md)：平行建置、`Std`／`Lean` 套件、Batteries／Aesop、Mathlib 的 tactic、全量建置與速度追平 | Mathlib 全部建置；時間與真 Lean 比較 |
 
 ## 3. 速度目標
@@ -270,3 +271,17 @@
   計畫調整：80% 的目標這版達不到，`Init` 逐檔拆成 v3.17（structure／class）與 v3.18（模組系統、有 index 的型別的輔助
   常數、其餘錯誤類別），自舉順延為 v3.19。目前最多的錯誤：欄位記法無法解析、太多引數、還不支援的 tactic、
   `instance` 的值無法 elaborate、`theorem` 的 binder 語法。
+- 2026-12-16（v3.18）：Init 逐檔 II。instance：錯誤訊息、`abbrev class` 展開成本體的 class、父 instance 合成、
+  `[x : C]` 具名 instance binder、`Prop` 的 instance 寫成 theorem、重複 instance 去重；instance 參數在 `rec`／`casesOn`／
+  `noConfusionType`／`sizeOf_spec`／`injEq` 保留 instImplicit，在 `noConfusion`／`inj`／`ctorIdx` 改成隱式，`_sizeOf_inst`
+  照 Lean 處理。證明欄位：`noConfusion` 的每個建構子欄位數、`inj`／`injEq` 的等式都略過證明欄位，只有證明欄位的建構子
+  不產生 `inj`；證明投影是 theorem。elaborator：`subst`、β 代換遇到鬆散變數時先提升（修好 `GetElem` 的 `h` 型別）、
+  `@&` 借用標記（∀ 的 binder 型別保留 mdata，λ 拿掉）、`protected` 進 `protectedExt`、綁定子述詞 `∀ x ∈ s`／`∃ x < n`、
+  `∉`、`p.1`／`p.2`、`f a ..`、λ 的 DiscrTree 鍵是 `other`、`_root_` 的 inductive／structure／def（namespace 內照樣解析
+  短名）、namespace 內的 `deriving instance`、二元運算子的一側需要期待型別（`.zero`、`⟨⟩`）時先 elaborate 另一側。defeq：
+  matcher、`casesOn`、`_sparseCasesOn` 的主引數是建構子時先 iota 化簡再比對（`Dyadic.Inv` 從逾時變成 0.6 秒）；不同名
+  的常數頭不再比對引數；Nat 的二元運算在 whnf 與 defeq 直接算（`decide` 證 `2^16 < 2^32` 不再沿 `Nat.rec` 一元展開）；
+  `?m := t` 指派原式而不是 whnfCore 過的式子（`rfl` 的隱式引數與真 Lean 相同）。新測試 `tests/decl/inst2`、`inst3`、`pf1`、
+  `elab10`、`dv2`、`ns3`、`defeq2`。真 `Init` 逐檔：沒有錯誤的檔案 181 → 188，逾時 13 → 7，當機 4 → 1；因為原本逾時的
+  檔案現在跑完，錯誤總行數反而增加（16805 → 19584）。計畫調整：80% 的目標再順延，v3.19 是 `Init` 逐檔 III（tactic、
+  instance 的值、模組系統、剩下的逾時），自舉改為 v3.20。
