@@ -99,6 +99,18 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.26 变更（Init 逐档 VIII）
+
+- `cases`／`induction`／`rcases`／`subst` 会带上依赖主变数的假设（照 Meta 的 revert／intro）。
+- `axiom`（olean 写出 `axiomInfo`）；被明确参数遮蔽的 `variable` 不再纳入。
+- Eq.rec 等 K 型递回子的化简（`toCtorWhenK`）；`[DecidableEq α]` 这类要展开才看得到类别的区域 instance；class／inductive 标头剩下的 universe 变成 `u_1`；只能消去到 Prop 的 `recOn`。
+- 使用者记法：`notation "{" "}"` 不再盖掉大括号、`binop%`／`binrel%`、种类名称撞名时加 `_1`、字串与 `«»` 名称里不做符号替换。
+- 新记法：`⊕`、`⊕'`、`×'`、`~~~`、`~`（Perm）、`∅`、集合记法 `{a, b}`；`⟨[…]⟩`、`⟨.x⟩`、`@& T α`；`.rec` 点记号用期待型别的结果型别。
+- 函数栏位的 `sizeOf`、`protected` 栏位、olean 写出大于 2^63 的自然数字面量。
+- 测试：新增 `tests/decl/v326a`～`v326j`，产生的 olean 与真 Lean 相同。
+- 真 `Init` 逐档：没有错误的档案 201 → 204，逾时 33 → 27；两次都跑完的 617 个档案错误数 11203 → 10534；`Init/Core.lean` 错误 247 → 78。
+- `omega`、`f.eq_def`、`ext`、`dsimp`、`fixedIndicesToParams`、`IndPredBelow` 等移到 v3.27，自举改为 v3.28。
+
 ## v3.25 变更（Init 逐档 VII）
 
 - 定理证明失败但标头正确时照 Lean 以 `sorryAx` 注册，后面用到它的地方不再连锁报错（原本 796 个「rw：不是等式 Sort」都是这种连锁错误）。
