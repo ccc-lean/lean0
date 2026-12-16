@@ -99,6 +99,19 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.27 变更（Init 逐档 IX）
+
+- 语法：`fun |`／`λ |`、`.` 占位（`(. → .)`）、`sorry`；内建中缀 `≈`、`⊆`、`⊂`、`⊇`、`⊃`。
+- tactic：`sorry`／`admit`、`erw`、`haveI`／`letI`（代换，不留 `let_fun`）、`specialize`、`clear`、tactic `if`；`apply` 把项里没指派的 `_` 加成新目标。
+- `match h : e with` 与 `rfl` 样式；`cases h` 两边 whnf 后是区域变数时用 `subst`；`subst` 依赖等式本身时用 `Eq.rec`。
+- `induction`／`cases … using`：motive 从结论的头推、先当 metavariable（minor 的型别会 beta 化简）、主目标不一定在最后（`Quot.recOnSubsingleton`）、instance 引数合成不了就变成最后的目标；有 index 的 `induction`（motive 抽象 index）；`with` 的名字只给明确栏位。
+- 定义相等：`Quot.lift`／`Quot.ind` 化简、`Nat.zero` 与字面量、结构 eta；头是 metavariable 的引数延后比较。
+- 具名引数的点记号位置、接收者的型别用 inferType（beta 化简）、型别位置带 `Sort ?u` 再试（`b.casesOn P Q`）、建构子绑定子遮蔽 `variable`、class 的 `outParam` 参数当区域 instance、simp 前处理用 reducible 透明度。
+- 排版：`[inst : BEq α]`；`def … where` 用真正的建构子。
+- 测试：新增 `tests/decl/v327a`～`v327d`，`tests/check` 新增 9 条 #check。
+- 真 `Init` 逐档：没有错误的档案 204 → 209，逾时 27 → 25；两次都跑完的 641 个档案错误数 12071 → 11383；`Init/Core.lean` 错误 78 → 15。
+- `omega`、`f.eq_def`、`split`、`ext`、`dsimp`、`congr`、`fixedIndicesToParams`、`IndPredBelow` 等移到 v3.28，自举改为 v3.29。
+
 ## v3.26 变更（Init 逐档 VIII）
 
 - `cases`／`induction`／`rcases`／`subst` 会带上依赖主变数的假设（照 Meta 的 revert／intro）。

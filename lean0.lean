@@ -20319,8 +20319,13 @@ partial def qTacElim (s : QS) (g : QG) (rest : List QG) (a : TL) (isInd : Bool) 
    let usingT := (match su with | (_, u) => u);
    if !(isEof (tokOf usingT)) then
      (let xn := (match su with | (x, _) => idText (tokOf x));
+      let multi := (match su with | (x, _) => !(isEof (tokOf (restOf x))));
       let alts := (match sp0 with | (_, r) => qTacAltParse (qTacAlts r));
       let hasWith := (match sp0 with | (_, r) => !(isEof (tokOf r)));
+      -- v3.27：多個目標（induction i, h, b using E）還不支援
+      let uargs := !(isEof (tokOf (restOf usingT)));
+      if multi then QTR.mk (qErr s ((if isInd then "induction" else "cases") ++ " using：還不支援多個目標")) (g :: rest) else
+      if uargs then QTR.mk (qErr s ((if isInd then "induction" else "cases") ++ " using：消去子帶引數還不支援")) (g :: rest) else
       match qCtxFind g.gctx xn with
       | none => QTR.mk (qErr s ((if isInd then "induction" else "cases") ++ "：找不到區域變數 " ++ xn)) (g :: rest)
       | some x => qTacElimUsing s g rest x (qResolve s.env (idText (tokOf usingT))) alts hasWith)
@@ -20346,6 +20351,7 @@ partial def qTacElimUsing (s : QS) (g : QG) (rest : List QG) (x : QD) (en : Stri
    let s2 := st1.es;
    if !c.qok then QTR.mk (qErr s ("找不到消去子 " ++ en)) (g :: rest)
    else if np.isEmpty then QTR.mk (qErr s ("消去子沒有 motive：" ++ en)) (g :: rest)
+   else if qElimNTgts et0 != 1 then QTR.mk (qErr s ("using：還不支援多個目標的消去子 " ++ en)) (g :: rest)
    else (match st1.ee with
      | QE.pi _ _ mty b =>
        (let ty := qeIM s2 x.dty;
@@ -20467,6 +20473,11 @@ partial def qElimMinors (st : QS) (ms : List (Nat × String)) (cx0 : List QD) (i
           else (match o3.tgs with
             | [] => qElimMinors o3.tst r cx0 ideps alts hasWith gs
             | h :: _ => QTR.mk (qErr o3.tst ("分支 " ++ cn ++ " 還有未解決的目標 " ++ qeDbg (qeIM o3.tst h.gty))) gs))))
+
+partial def qElimNTgts (t : QE) : Nat :=
+  match t with
+  | QE.pi _ _ _ b => qElimNTgts b
+  | _ => (qeArgs t).length
 
 partial def qElimTgtIdx (t : QE) (d : Nat) : Option Nat :=
   match t with
