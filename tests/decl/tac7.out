@@ -1,0 +1,2 @@
+fun v => v.property : ∀ (v : { x // x > 0 }), v.val > 0
+fun v => Nat.le_refl v : ∀ (v : Nat), v ≤ v

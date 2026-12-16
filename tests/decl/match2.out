@@ -1,0 +1,61 @@
+fin0 (i : Fin 0) : Nat
+ltBad (h : 2 < 1) : False
+c1 (h : False) : 1 = 2
+dsel.match_1.{u_1} (p : Prop) (motive : Decidable p → Sort u_1) (inst✝ : Decidable p)
+  (h_1 : (reflects_decide : p) → motive { decide := true, reflects_decide := reflects_decide })
+  (h_2 : (reflects_decide : ¬p) → motive { decide := false, reflects_decide := reflects_decide }) : motive inst✝
+od.match_1.{u_1} (motive : Option Nat → Sort u_1) (b✝ : Option Nat) (h_1 : Unit → motive none)
+  (h_2 : (val : Nat) → motive (some val)) : motive b✝
+k2.match_1.{u_1} (motive : Bool → Sort u_1) (b✝ : Bool) (h_1 : Unit → motive true) (h_2 : Unit → motive false) :
+  motive b✝
+k2.match_3.{u_1} (motive : List Nat → Sort u_1) (c✝ : List Nat) (h_1 : Unit → motive [])
+  (h_2 : (head : Nat) → (tail : List Nat) → motive (head :: tail)) : motive c✝
+m1.match_1.{u_1} (motive : E → Sort u_1) (e✝ : E) (h_1 : Unit → motive E.a) (h_2 : (n : Nat) → motive (E.b n))
+  (h_3 : (x : E) → motive x) : motive e✝
+m1.match_4.{u_1} (motive : List Bool → Sort u_1) (l✝ : List Bool) (h_1 : Unit → motive [])
+  (h_2 : (head : Bool) → (tail : List Bool) → motive (head :: tail)) : motive l✝
+m1._sparseCasesOn_1.{u} {motive : E → Sort u} (t : E) (a : motive E.a) (b : (n : Nat) → motive (E.b n)) :
+  (Nat.hasNotBit 3 t.ctorIdx → motive t) → motive t
+gen.match_1_1
+  (motive :
+    (b : Bool) →
+      (match b with
+          | true => 1
+          | false => 2) =
+          1 →
+        Prop)
+  (b✝ : Bool)
+  (h :
+    (match b✝ with
+      | true => 1
+      | false => 2) =
+      1)
+  (h_1 :
+    ∀
+      (h :
+        (match true with
+          | true => 1
+          | false => 2) =
+          1),
+      motive true h)
+  (h_2 :
+    ∀
+      (h :
+        (match false with
+          | true => 1
+          | false => 2) =
+          1),
+      motive false h) :
+  motive b✝ h
+vs.match_1.{u_1} (motive : String → Sort u_1) (s✝ : String) (h_1 : Unit → motive "x") (h_2 : Unit → motive "y")
+  (h_3 : (x : String) → motive x) : motive s✝
+vc.match_1.{u_1} (motive : Char → Sort u_1) (c✝ : Char) (h_1 : Unit → motive 'a') (h_2 : (x : Char) → motive x) :
+  motive c✝
+vu.match_1.{u_1} (motive : UInt8 → Sort u_1) (u✝ : UInt8) (h_1 : Unit → motive 0) (h_2 : Unit → motive 7)
+  (h_3 : (x : UInt8) → motive x) : motive u✝
+@ab1 : ∀ {α : Type u_1} {a : α}, none.getD a = a
+@ab2 : ∀ {α : Sort u_1} {a b : α}, a = b → b = a
+@gt : {α : Type} → (o : Option α) → o.isSome = true → α
+sg (x : Option Nat) : x = x
+@instDecOlt : {α : Type u_1} → {β : Type u_2} → (r : α → β → Prop) → [s : DecidableRel r] → DecidableRel (olt r)
+orE (a b : Option Nat) : Option Nat

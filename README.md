@@ -99,6 +99,61 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.26 变更（Init 逐档 VIII）
+
+- `cases`／`induction`／`rcases`／`subst` 会带上依赖主变数的假设（照 Meta 的 revert／intro）。
+- `axiom`（olean 写出 `axiomInfo`）；被明确参数遮蔽的 `variable` 不再纳入。
+- Eq.rec 等 K 型递回子的化简（`toCtorWhenK`）；`[DecidableEq α]` 这类要展开才看得到类别的区域 instance；class／inductive 标头剩下的 universe 变成 `u_1`；只能消去到 Prop 的 `recOn`。
+- 使用者记法：`notation "{" "}"` 不再盖掉大括号、`binop%`／`binrel%`、种类名称撞名时加 `_1`、字串与 `«»` 名称里不做符号替换。
+- 新记法：`⊕`、`⊕'`、`×'`、`~~~`、`~`（Perm）、`∅`、集合记法 `{a, b}`；`⟨[…]⟩`、`⟨.x⟩`、`@& T α`；`.rec` 点记号用期待型别的结果型别。
+- 函数栏位的 `sizeOf`、`protected` 栏位、olean 写出大于 2^63 的自然数字面量。
+- 测试：新增 `tests/decl/v326a`～`v326j`，产生的 olean 与真 Lean 相同。
+- 真 `Init` 逐档：没有错误的档案 201 → 204，逾时 33 → 27；两次都跑完的 617 个档案错误数 11203 → 10534；`Init/Core.lean` 错误 247 → 78。
+- `omega`、`f.eq_def`、`ext`、`dsimp`、`fixedIndicesToParams`、`IndPredBelow` 等移到 v3.27，自举改为 v3.28。
+
+## v3.25 变更（Init 逐档 VII）
+
+- 定理证明失败但标头正确时照 Lean 以 `sorryAx` 注册，后面用到它的地方不再连锁报错（原本 796 个「rw：不是等式 Sort」都是这种连锁错误）。
+- 结构递回与 `match` 定义的逐分支等式定理 `f.eq_i`（照 `Lean.Elab.Eqns`）：`rw [f]` 依序试 `f.eq_1…f.eq_n`，`simp [f]`／`simp only [f]` 换成这些定理；`#check f.eq_2` 这类保留名称用到时才产生。
+- `let f (x : A) : B := v`、`intros`、证明无关的 defeq、`scoped`／`local instance` 与 `priority := low`、`[∀ x, Decidable (p x)]` 这类函数型别的 instance 目标。
+- `elimMVarDeps`；自订消去子（`customEliminatorExt`），`cases h`（`h : Decidable p`）用 `Decidable.falseTrueCases`。
+- `rw` 之后的 rfl 检查对 Nat 字面量算术直接求值（原本会卡住）；whnf 补上 kernel 的 Nat 加速运算 `land`／`lor`／`xor`／`shiftLeft`／`shiftRight`／`gcd`／`log2`。
+- 以上产生的证明项与真 Lean 相同。测试：新增 `tests/decl/v325a`、`v325b`、`v325c`、`tests/check/eqns`（21 条 `#check`）。
+- 真 `Init` 逐档：没有错误的档案 198 → 201，错误数 15080 → 11361；逾时 22 → 33（不再连锁报错，档案往下跑得更远）。
+- `omega`、`f.eq_def`／递回 `unfold`、重叠分支与 well-founded 的等式定理、`split` 的 `match`、`ext`、`dsimp` 移到 v3.26，自举改为 v3.27。
+
+## v3.24 变更（Init 逐档 VI）
+
+- `simp_all`（照 `Lean.Meta.SimpAll`）；simp 进入 `→` 与 `∀`（`implies_congr`／`forall_congr`，contextual 时用 `implies_congr_ctx`）；假设当 simp 规则时照 Lean 的前处理。
+- `split`：目标里的 `if`／`dite`，照 `findSplit?`、`byCasesDec`、`simpIfTarget`。
+- `rw [f]`／`unfold f` 用 `f.eq_1`；读 `.olean.private`，看得到 `import all` 才看得到的本体。
+- 多型范围记法 `a...=b`、`a<...<b`、`*...*`、`a...*` 等（`Init.Data.Range.Polymorphic`）。
+- simp 化简结构投影函数（`reduceProjFn?`）、`simp [类别投影]` 在 `.instances` 透明度展开 instance（读 `@[instance_reducible]`）。
+- defeq 的结构 eta；`.rec` 一律照 elabAsElim 从期待型别推 motive；`open A B` 依序解析，`open … in` 照 Lean 展开成匿名 section。
+- GC 门槛改为存活量的两倍（至少 64 MiB）：lean0 自我编译的回收次数 10 → 7，时间少约 12%。
+- 以上产生的证明项与真 Lean 相同。测试：新增 `tests/decl/tac5`、`tac6`、`tac7`、`range`、`simpproj`、`etarec`、`openin`；`init_sample` 门槛 1738 → 1739。
+- 真 `Init` 逐档：没有错误的档案 196 → 198，错误数 16797 → 15080；逾时 13 → 22（范围记法与 `String` Pattern 的档案现在能往下跑更多宣告，超过 60 秒门槛）。
+- `omega`、递回定义的方程式引理（`rw [f]`／`unfold f` 用在递回定义）、`split` 的 `match` 移到 v3.25，自举改为 v3.26。
+
+## v3.23 变更（tactic 补齐）
+
+- `simpa`（`using e`）、`rw`／`simp` 接受 `↔` 规则；`?_` 与 `refine`、`exists`、`suffices`、`funext`、`rwa`、`change`、`next`、`try`、`first`、`all_goals`、`repeat`、`( … )`、`{ … }`；`trivial` 照 Lean 的顺序。
+- `rcases`／`obtain`／`rintro`（`⟨a, b⟩`、`h₁ | h₂`、`rfl`、`_`、`-`）、`by_cases`、tactic `let`、`replace`、`rename_i`、`intro ⟨…⟩`、`left`／`right`、`revert`、`generalize`、`infer_instance`、非递回定义的 `unfold`。
+- simp 的前处理照 Lean 产生辅助引理：`@[simp]` 的 `↔`／`¬`／`≠`／`∧`／一般命题定理产生 `X._simp_k`，simp 引数产生 `decl._simp_1_k`。
+- 以上产生的证明项与真 Lean 相同；match 的建构子栏位型别照 Lean 做 beta。
+- 测试：新增 `tests/decl/tac3`、`tests/decl/tac4`。
+- 真 `Init` 逐档：没有错误的档案 195 → 196，错误数下降（`Nat/Lemmas` 300 → 260），逾时 11 → 12。`omega`／`simp_all`／`split`／模组系统移到 v3.24，自举改为 v3.25。
+
+## v3.22 变更（match 与矛盾）
+
+- `nomatch`／`nofun` 的矛盾情形与 `contradiction` tactic（`¬ p` 与 `p`、`a ≠ a`、`¬ (a = a)`、不同建构子的等式、`decide` 为假），空 match、Decidable pattern 都照 Lean 产生。
+- match：值 pattern（字串、字元、`UIntN`、负 `Int`）、自动推广依赖判别式的区域变数、巢状 match 依栏位判断分支、第 0 栏的 `|`。
+- matcher 与 `_sparseCasesOn` 的编号照 Lean 的 `DeclNameGenerator`（theorem 本体用 `match_p_i`）。
+- 自动绑定变数型别里的未知数变成 `{α}`、`Bool` 当型别、instance 的值用分支写、栏位的 `private`、tactic `match`、`<|>`／`>>`、递回子 eta 展开。
+- class 型别的 metavariable 指派先做型别检查；instance 键展开 `DecidableRel`；缺少情况的 match 不再在递回型别上无限展开。
+- 测试：新增 `tests/decl/match2`。
+- 真 `Init` 逐档：没有错误的档案 193 → 195，逾时 9 → 11（`String/Pattern/Char` 的 instance 搜寻变正确但变慢）。`omega`／`simpa`／模组系统移到 v3.23，自举改为 v3.24。
+
 ## v3.21 变更（依值型别族）
 
 - 有 index 的型别（`Vec α n`、`Tm : Ty → Type`）：结构递回（`Vec.map` 本体）与 `below`／`brecOn`／`brecOn.eq`，`ctorIdx`、`ctorElim`、`sizeOf`、`noConfusion`、`C.noConfusion`、`inj`／`injEq` 都与真 Lean 相同。
@@ -502,7 +557,7 @@
   區段雜湊表把任意位址（含內部指標）對回物件。根為 C 堆疊（`main` 以
   `rt_gcinit(__builtin_frame_address(0))` 記下堆疊底，`setjmp` 溢出暫存器）與
   `rt_root` 登記的靜態槽（零參數常數的 CAF 快取）。`Str`/`Big` 不掃描內容，`Node`/閉包掃描。
-- 回收時機：自上次回收後配置量超過 `max(存活量, 32 MiB)`；空區段回收再利用。
+- 回收時機：自上次回收後配置量超過 `max(2 × 存活量, 64 MiB)`（v3.24 起是存活量的兩倍，lean0 自我編譯的回收次數 10 → 7、時間少約 12%，堆積峰值約 170 → 285 MB）；空區段回收再利用。
 - 字串字面量改為 `rt_lit`：以字面量位址快取一個指向靜態資料的 `Str`，不再每次複製。
 - 分檔編譯：每個模組都帶一份 runtime，但所有狀態放在弱符號 `rt_H`，鏈結後共用同一個堆積。
 - 環境變數：

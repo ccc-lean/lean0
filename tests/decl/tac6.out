@@ -1,0 +1,2 @@
+s3 : ∀ (c : Bool), ((if c = true then 1 else 2) + if c = true then 1 else 2) ≤ 4
+s5 : ∀ (a : Nat), a ≤ 10 → (if a ≤ 10 then a else 10) ≤ 10

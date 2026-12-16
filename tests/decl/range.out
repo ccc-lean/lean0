@@ -1,0 +1,13 @@
+1...=5 : Rcc Nat
+2...5 : Rco Nat
+2<...=5 : Roc Nat
+2<...5 : Roo Nat
+2<...5 : Roo Nat
+2...* : Rci Nat
+2<...* : Roi Nat
+*...=5 : Ric Nat
+*...5 : Rio Nat
+*...5 : Rio Nat
+*...* : Rii Nat
+fun a b => (a + 1...=b * 2).size : Nat → Nat → Nat
+fun a b => (a...=b).toList : Nat → Nat → List Nat

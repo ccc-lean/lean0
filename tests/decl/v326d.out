@@ -1,0 +1,8 @@
+@myExt : ∀ {a b : Prop}, (a ↔ b) → a = b
+@myChoice : {α : Sort u_1} → Nonempty α → α
+@useExt : ∀ {p q : Prop}, (p → q) → (q → p) → p = q
+myRefl : ∀ (a : Prop), a ↔ a
+@myRfl : ∀ {a : Prop}, a ↔ a
+@useAB : ∀ {a b : Prop}, a → b → a
+@myNe_symm : ∀ {α : Sort u_1} {a b : α}, a ≠≠ b → b ≠≠ a
+@emp_eq : ∀ {α : Type} (x : α), emp x = []

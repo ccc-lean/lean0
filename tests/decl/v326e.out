@@ -1,0 +1,7 @@
+@MySing.ins_e : ∀ {α : Type u_1} {β : Type u_2} {inst : EmptyCollection β} {inst_1 : Insert α β}
+  {inst_2 : Singleton α β} [self : MySing α β] (x : α), insert x ∅ = {x}
+fun β [EmptyCollection β] [Insert Nat β] [Singleton Nat β] =>
+  {1, 2, 3} : (β : Type) → [EmptyCollection β] → [Insert Nat β] → [Singleton Nat β] → β
+fun β [Insert Nat β] [Singleton Nat β] => {3, 4} : (β : Type) → [Insert Nat β] → [Singleton Nat β] → β
+Box.get : Box → Nat
+myEmpty_eq : MyEmpty.myEmpty = [1, 2]

@@ -1,0 +1,1 @@
+fun p => p.x : Pt → Nat

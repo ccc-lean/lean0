@@ -10,6 +10,8 @@ typedef struct { long n; unsigned int d[]; } Big;
 /* ---- v2.2 記憶體管理：保守式 mark-sweep GC ----
    小物件（<= 4096 位元組）依大小類別放在 64KB 對齊的區段（每區段單一類別與單一種類），
    大物件個別 malloc；區段表（雜湊）把任意位址對應回物件，支援內部指標。
+   v3.26：小物件區段改用開放定址的區段集合（區段頭就在區段起點），查找只需一次雜湊；
+   物件索引用預先算好的倒數相乘取代除法。大物件仍走鏈結雜湊。
    根：C 堆疊（main 記下堆疊底，setjmp 溢出暫存器）＋ rt_root 登記的靜態槽（CAF 快取）。
    種類：ns=1 為不含指標（Str/Big），ns=0 為需掃描（Node/閉包）。
    全部狀態放在弱符號 rt_H，分檔編譯時各模組的 runtime 副本共用同一個堆積。
@@ -19,13 +21,13 @@ typedef struct { long n; unsigned int d[]; } Big;
 #define RT_NCLS 48
 #define RT_HB 16384
 #define RT_MINGC 67108864
-typedef struct RtChunk { struct RtChunk *next; char *start; char *end; size_t osz; size_t nobj; int cls; int ns; int large; unsigned char lmark; unsigned char *mark; } RtChunk;
+typedef struct RtChunk { struct RtChunk *next; char *start; char *end; size_t osz; size_t nobj; uint64_t rcp; int cls; int ns; int large; unsigned char lmark; unsigned char *mark; } RtChunk;
 typedef struct RtSE { uintptr_t seg; RtChunk *c; struct RtSE *next; } RtSE;
 typedef struct { const char *k; Str *s; } RtLit;
 typedef struct {
   int init, gcoff, gcfix; char *stackbase;
   RtSE *ht[RT_HB]; RtChunk *chunks; void *freel[2][RT_NCLS]; size_t csz[RT_NCLS];
-  char *segp, *sege; void *segfree; uintptr_t lo, hi;
+  char *segp, *sege; void *segfree; uintptr_t lo, hi; uintptr_t *sst; size_t sstn, sstc;
   size_t since, thresh, mingc, live, heap, peak; unsigned long long total, ngc;
   V **roots; size_t nroots, croots; uintptr_t *mstk; size_t msp, mcap;
   RtLit *lits; size_t nlits, clits;
@@ -45,15 +47,23 @@ static int rt_clsOf(size_t n) { int i; if (n <= 256) return n == 0 ? 0 : (int)((
 static void rt_bounds(char *a, char *b) { if ((uintptr_t)a < rt_H.lo) rt_H.lo = (uintptr_t)a; if ((uintptr_t)b > rt_H.hi) rt_H.hi = (uintptr_t)b; }
 static void rt_htadd(char *a, char *b, RtChunk *c) { uintptr_t s; for (s = (uintptr_t)a >> 16; s <= ((uintptr_t)b - 1) >> 16; s++) { RtSE *e = (RtSE*)malloc(sizeof(RtSE)); e->seg = s; e->c = c; e->next = rt_H.ht[s & (RT_HB - 1)]; rt_H.ht[s & (RT_HB - 1)] = e; } rt_bounds(a, b); }
 static void rt_htdel(char *a, char *b, RtChunk *c) { uintptr_t s; for (s = (uintptr_t)a >> 16; s <= ((uintptr_t)b - 1) >> 16; s++) { RtSE **pp = &rt_H.ht[s & (RT_HB - 1)]; while (*pp) { if ((*pp)->seg == s && (*pp)->c == c) { RtSE *d = *pp; *pp = d->next; free(d); break; } pp = &(*pp)->next; } } }
+static size_t rt_shash(uintptr_t s, size_t m) { return (size_t)((s * 0x9E3779B97F4A7C15ull) >> 20) & m; }
+static void rt_sadd(uintptr_t s) {
+  RtHeap *H = &rt_H; size_t h, m;
+  if (2 * (H->sstn + 1) > H->sstc) { size_t oc = H->sstc, nc = oc ? oc * 2 : 1024, k; uintptr_t *nt = (uintptr_t*)calloc(nc, sizeof(uintptr_t)); for (k = 0; k < oc; k++) if (H->sst[k]) { h = rt_shash(H->sst[k], nc - 1); while (nt[h]) h = (h + 1) & (nc - 1); nt[h] = H->sst[k]; } free(H->sst); H->sst = nt; H->sstc = nc; }
+  m = H->sstc - 1; h = rt_shash(s, m); while (H->sst[h]) h = (h + 1) & m; H->sst[h] = s; H->sstn++;
+}
+static inline int rt_shas(uintptr_t s) { RtHeap *H = &rt_H; size_t m = H->sstc - 1, h; if (!H->sstc) return 0; h = rt_shash(s, m); while (H->sst[h]) { if (H->sst[h] == s) return 1; h = (h + 1) & m; } return 0; }
 static RtChunk *rt_find(uintptr_t w, size_t *idx) {
   RtSE *e; if (w < rt_H.lo || w >= rt_H.hi) return 0;
+  if (rt_shas(w >> 16)) { RtChunk *c = (RtChunk*)(w & ~(uintptr_t)(RT_SEG - 1)); if (w >= (uintptr_t)c->start && w < (uintptr_t)c->end) { *idx = (size_t)(((uint64_t)(w - (uintptr_t)c->start) * c->rcp) >> 32); return c; } return 0; }
   for (e = rt_H.ht[(w >> 16) & (RT_HB - 1)]; e; e = e->next) if (e->seg == (w >> 16)) { RtChunk *c = e->c; if (w >= (uintptr_t)c->start && w < (uintptr_t)c->end) { *idx = c->large ? 0 : (w - (uintptr_t)c->start) / c->osz; return c; } }
   return 0;
 }
 static char *rt_newseg(void) {
   char *s; RtHeap *H = &rt_H;
   if (H->segfree) { s = (char*)H->segfree; H->segfree = *(void**)s; return s; }
-  if (H->segp == H->sege) { char *r = (char*)malloc(RT_SEG * 65); if (!r) { fputs("lean0: out of memory", stderr); fputc(10, stderr); exit(1); } H->segp = (char*)(((uintptr_t)r + RT_SEG - 1) & ~(uintptr_t)(RT_SEG - 1)); H->sege = H->segp + RT_SEG * 64; }
+  if (H->segp == H->sege) { char *r = (char*)malloc(RT_SEG * 65); if (!r) { fputs("lean0: out of memory", stderr); fputc(10, stderr); exit(1); } H->segp = (char*)(((uintptr_t)r + RT_SEG - 1) & ~(uintptr_t)(RT_SEG - 1)); H->sege = H->segp + RT_SEG * 64; for (s = H->segp; s < H->sege; s += RT_SEG) { ((RtChunk*)s)->start = ((RtChunk*)s)->end = 0; rt_sadd((uintptr_t)s >> 16); } rt_bounds(H->segp, H->sege); }
   s = H->segp; H->segp += RT_SEG; return s;
 }
 static void rt_gc(void);
@@ -65,8 +75,8 @@ static void rt_refill(int cls, int ns) {
   n = (RT_SEG - sizeof(RtChunk) - 16) / (osz + 1);
   for (;;) { char *st = (char*)(((uintptr_t)(seg + sizeof(RtChunk) + n) + 15) & ~(uintptr_t)15); if (st + n * osz <= seg + RT_SEG) { c->start = st; break; } n--; }
   c->mark = (unsigned char*)(seg + sizeof(RtChunk)); memset(c->mark, 0, n);
-  c->end = c->start + n * osz; c->osz = osz; c->nobj = n; c->cls = cls; c->ns = ns; c->large = 0;
-  c->next = H->chunks; H->chunks = c; rt_htadd(seg, seg + RT_SEG, c); H->heap += RT_SEG; if (H->heap > H->peak) H->peak = H->heap;
+  c->end = c->start + n * osz; c->osz = osz; c->nobj = n; c->cls = cls; c->ns = ns; c->large = 0; c->rcp = ((uint64_t)1 << 32) / osz + 1;
+  c->next = H->chunks; H->chunks = c; H->heap += RT_SEG; if (H->heap > H->peak) H->peak = H->heap;
   fl = H->freel[ns][cls];
   for (i = n; i > 0; i--) { p = c->start + (i - 1) * osz; *(uintptr_t*)p = ~(uintptr_t)fl; fl = p; }
   H->freel[ns][cls] = fl;
@@ -81,17 +91,18 @@ static void *rt_allocL(size_t n, int ns) {
   if (!ns) memset(p, 0, n);
   return p;
 }
-static void *rt_allocK(size_t n, int ns) {
+static inline __attribute__((always_inline)) void *rt_allocQ(size_t n, int ns, int z) {
   RtHeap *H = &rt_H; int cls; void *p; size_t sz;
-  if (!H->init) rt_hinit();
-  if (n > RT_SMALLMAX) return rt_allocL(n, ns);
-  cls = rt_clsOf(n);
-  if (!H->freel[ns][cls]) rt_refill(cls, ns);
+  if (__builtin_expect(!H->init, 0)) rt_hinit();
+  if (__builtin_expect(n > RT_SMALLMAX, 0)) return rt_allocL(n, ns);
+  cls = n <= 256 ? (n == 0 ? 0 : (int)((n - 1) >> 3)) : rt_clsOf(n);
+  if (__builtin_expect(!H->freel[ns][cls], 0)) rt_refill(cls, ns);
   p = H->freel[ns][cls]; H->freel[ns][cls] = (void*)~(*(uintptr_t*)p);
   sz = H->csz[cls]; H->since += sz; H->total += sz;
-  if (!ns) memset(p, 0, sz);
+  if (!ns) { if (z) memset(p, 0, sz); else if (sz > n) memset((char*)p + n, 0, sz - n); }
   return p;
 }
+static void *rt_allocK(size_t n, int ns) { return rt_allocQ(n, ns, 1); }
 static void *rt_alloc(size_t n) { return rt_allocK(n, 0); }
 static void rt_root(V *p) {
   RtHeap *H = &rt_H;
@@ -125,7 +136,7 @@ static void rt_sweep(void) {
     } else {
       size_t used = 0; void *fl = H->freel[c->ns][c->cls]; void *keep = fl;
       for (i = c->nobj; i > 0; i--) { if (c->mark[i - 1]) { c->mark[i - 1] = 0; used++; } else { char *p = c->start + (i - 1) * c->osz; *(uintptr_t*)p = ~(uintptr_t)fl; fl = p; } }
-      if (used == 0) { char *seg = (char*)c; *pp = c->next; rt_htdel(seg, seg + RT_SEG, c); H->heap -= RT_SEG; *(void**)seg = H->segfree; H->segfree = seg; H->freel[c->ns][c->cls] = keep; }
+      if (used == 0) { char *seg = (char*)c; *pp = c->next; c->end = c->start; H->heap -= RT_SEG; *(void**)seg = H->segfree; H->segfree = seg; H->freel[c->ns][c->cls] = keep; }
       else { H->freel[c->ns][c->cls] = fl; live += used * c->osz; pp = &c->next; }
     }
   }
@@ -137,7 +148,7 @@ static void __attribute__((noinline)) rt_gc(void) {
   rt_markstack();
   for (i = 0; i < H->nroots; i++) { rt_markw((uintptr_t)*H->roots[i]); rt_drain(); }
   rt_sweep();
-  H->ngc++; H->since = 0; H->thresh = (H->gcfix || H->live < H->mingc) ? H->mingc : H->live;
+  H->ngc++; H->since = 0; H->thresh = (H->gcfix || 2 * H->live < H->mingc) ? H->mingc : 2 * H->live;
 }
 static void rt_gcinit(void *base) { if (!rt_H.init) rt_hinit(); rt_H.stackbase = (char*)base; }
 static void rt_memstat(void) { fprintf(stderr, "[lean0-mem] total=%llu chunks=%llu gc=%llu live=%llu peak=%llu", rt_H.total, (unsigned long long)(rt_H.peak / RT_SEG), rt_H.ngc, (unsigned long long)rt_H.live, (unsigned long long)rt_H.peak); fputc(10, stderr); }
@@ -170,7 +181,7 @@ static V rt_lit(const char *p, long n) {
 }
 /* 每個字串字面值出現處各有一格靜態快取：只有第一次求值查雜湊表 */
 #define RT_LIT(p, n) ({ static V rt_lc_ = 0; rt_lc_ ? rt_lc_ : (rt_lc_ = rt_lit(p, n)); })
-static V rt_node(long tag, long n, V *f) { Node *x = (Node*)rt_allocK(sizeof(Node) + n * sizeof(V), 0); long i; x->tag = tag; for (i = 0; i < n; i++) x->f[i] = f[i]; return (V)x; }
+static V rt_node(long tag, long n, V *f) { Node *x = (Node*)rt_allocQ(sizeof(Node) + n * sizeof(V), 0, 0); long i; x->tag = tag; for (i = 0; i < n; i++) x->f[i] = f[i]; return (V)x; }
 static inline __attribute__((always_inline)) int rt_isS(V v) { return (v & 1) != 0 || v == 0; }
 static inline __attribute__((always_inline)) long long rt_getS(V v) { return v == 0 ? 0 : ((long long)v) >> 1; }
 static inline __attribute__((always_inline)) V rt_small(long long v) { return v == 0 ? 0 : (V)((((unsigned long long)v) << 1) | 1); }
@@ -216,7 +227,7 @@ static V rt_strSub(V s, V i, V j) { long n = rt_s(s)->n; long long ii = rt_getS(
 static V rt_strCat(V a, V b) { long na = rt_sn(a), nb = rt_sn(b); V r; char *q; if (na == 0) return b; if (nb == 0) return a; if (na + nb > 256) { RtRope *x = (RtRope*)rt_allocK(sizeof(RtRope), 0); x->n = na + nb; x->p = 0; x->l = a; x->r = b; return (V)x; } r = rt_mkS(na + nb); q = (char*)rt_s(r)->p; memcpy(q, rt_s(a)->p, na); memcpy(q + na, rt_s(b)->p, nb); return r; }
 static V rt_strConcat(V xs) { long total = 0, pos = 0; V p = xs, r; char *q; while (((Node*)p)->tag != 0) { total += rt_s(((Node*)p)->f[0])->n; p = ((Node*)p)->f[1]; } r = rt_mkS(total); q = (char*)rt_s(r)->p; p = xs; while (((Node*)p)->tag != 0) { V s = ((Node*)p)->f[0]; long n = rt_s(s)->n; memcpy(q + pos, rt_s(s)->p, n); pos += n; p = ((Node*)p)->f[1]; } return r; }
 static V rt_readfile(const char *path) { FILE *f = fopen(path, "rb"); long n; V r; if (!f) { fprintf(stderr, "cannot open %s", path); fputc(10, stderr); exit(1); } fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET); r = rt_mkS(n); if (fread((char*)rt_s(r)->p, 1, n, f) != (size_t)n) { fprintf(stderr, "cannot read %s", path); fputc(10, stderr); exit(1); } fclose(f); return r; }
-static V rt_strEq(V a, V b) { return rt_s(a)->n == rt_s(b)->n && memcmp(rt_s(a)->p, rt_s(b)->p, rt_s(a)->n) == 0 ? rt_small(1) : 0; }
+static V rt_strEq(V a, V b) { long n; const char *x, *y; if (a == b) return rt_small(1); n = rt_sn(a); if (n != rt_sn(b)) return 0; if (n == 0) return rt_small(1); x = rt_s(a)->p; y = rt_s(b)->p; return x[0] == y[0] && memcmp(x, y, n) == 0 ? rt_small(1) : 0; }
 static V rt_clo(void *fp, V np, V nc, V *caps) { V f[64]; long i; f[0] = (V)fp; f[1] = np; for (i = 0; i < nc; i++) f[2 + i] = caps[i]; return rt_node(1000000007L, 2 + nc, f); } static V rt_apply(V c, V n, V *a) { Node *x = (Node *)c; if (n != x->f[1]) exit(1); return ((V (*)(V, V *))(void *)x->f[0])(c, a); } static V rt_ap0(V c) { Node *x = (Node *)c; return ((V (*)(V, V *))(void *)x->f[0])(c, 0); } static V rt_ap1(V c, V a0) { Node *x = (Node *)c; V a[1]; a[0] = a0; return ((V (*)(V, V *))(void *)x->f[0])(c, a); } static V rt_ap2(V c, V a0, V a1) { Node *x = (Node *)c; V a[2]; a[0] = a0; a[1] = a1; return ((V (*)(V, V *))(void *)x->f[0])(c, a); } static V rt_ap3(V c, V a0, V a1, V a2) { Node *x = (Node *)c; V a[3]; a[0] = a0; a[1] = a1; a[2] = a2; return ((V (*)(V, V *))(void *)x->f[0])(c, a); }
 static V rt_println(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stdout); fputc(10, stdout); return 0; }
 static V rt_eprint(V s) { fwrite(rt_s(s)->p, 1, rt_s(s)->n, stderr); return 0; }

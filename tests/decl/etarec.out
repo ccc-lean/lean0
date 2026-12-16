@@ -1,0 +1,1 @@
+fun p => rfl : ∀ (p : Nat × Nat), (p.fst, p.snd) = (p.fst, p.snd)

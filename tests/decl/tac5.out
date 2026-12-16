@@ -1,0 +1,3 @@
+a2 : ∀ (p q : Prop), p → (p → q) → q
+a12 : ∀ (a : Nat) (p : Prop), (a = 0 → p) → a = 0 → p
+b11 : ∀ (p : Nat → Prop), (∀ (x : Nat), p x) → ∀ (y : Nat), p y ∧ True

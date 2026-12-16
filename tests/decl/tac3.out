@@ -1,0 +1,7 @@
+r1 : ∀ (p q : Prop), p → q → p ∧ q
+s4 : ∀ (xs : List Nat), xs.length = 0 → xs = []
+t2 : ∀ (xs : List Nat), xs.length = 0 → xs = []
+c3 : ∀ (P : Nat → Prop), (∃ n, P n ∧ n = 1) → ∃ m, P m
+d3 : ∀ (f : Nat → Nat), (∃ x, f x = 3 ∧ x = 2) → f 2 = 3
+l1 : ∀ (n : Nat), n = 1 → n = 1
+f2 : ∀ (a : Nat), a = 1 → a + 0 = 1
