@@ -17007,6 +17007,7 @@ structure QSX where
   only : Bool
   dd : Nat
   ctxl : Bool
+  neu : Bool
   deriving Inhabited
 
 structure QG where
@@ -17324,6 +17325,7 @@ partial def qTac1b (s : QS) (gs : List QG) (it : TL) : QTR :=
      else if strEq w "simp" then qTacSimp s g rest a
      else if strEq w "simpa" then qTacSimpa s g rest a
      else if strEq w "simp_all" then qTacSimpAll s g rest a
+     else if strEq w "split" then qTacSplit s g rest a
      else if strEq w "refine" || strEq w "refine'" then qTacRefine s g rest (qpTerm a).px
      else if strEq w "exists" then qTacExists s g rest a
      else if strEq w "suffices" then qTacSuffices s g rest a
@@ -18070,10 +18072,10 @@ partial def qsSimp (s : QS) (cx : QSX) (e0 : QE) (d : Nat) : QSR :=
 partial def qsLoop (s : QS) (cx : QSX) (e : QE) (d : Nat) : QSR :=
   match (match qsRewrite s cx e false with
     | some r => some r
-    | none => qsPreSimproc s cx e d) with
+    | none => if cx.neu then none else qsPreSimproc s cx e d) with
   | some r => qsTrans r.rs r.rp (qsSimp r.rs cx r.re (d + 1))
   | none =>
-    (let e2 := qsUnfoldStep s cx (qsReduceStep s e);
+    (let e2 := (if cx.neu then e else qsUnfoldStep s cx (qsReduceStep s e));
      if !(qeEqS e2 e) then qsSimp s cx e2 (d + 1)
      else
        (let r1 := qsStep s cx e d;
@@ -18081,7 +18083,7 @@ partial def qsLoop (s : QS) (cx : QSX) (e : QE) (d : Nat) : QSR :=
         | some r =>
           (let r2 := qsTrans r.rs r1.rp r;
            if qeEqS e r2.re then r2 else qsTrans r2.rs r2.rp (qsSimp r2.rs cx r2.re (d + 1)))
-        | none => (match qsSimproc r1.rs r1.re with
+        | none => (match (if cx.neu then none else qsSimproc r1.rs r1.re) with
           | some r => qsTrans r.rs r1.rp r
           | none => if qeEqS e r1.re then r1 else qsTrans r1.rs r1.rp (qsSimp r1.rs cx r1.re (d + 1)))))
 
@@ -18476,11 +18478,32 @@ partial def qsSynthArgs (s : QS) (cx : QSX) (xs : List (Nat × Nat)) : Option QS
            | some _ => if strEq s2.err "" then qsSynthArgs { s2 with pend := s.pend } cx r else none
            | none => none)
         else if qsIsProp s t then
-          (match qsDischarge s cx t with
+          (match (if cx.neu then qsDischHyp s t s.ctx else qsDischarge s cx t) with
            | some p => (match p with
              | (s2, pf) => qsSynthArgs (qGAsg s2 i pf) cx r)
            | none => none)
         else qsSynthArgs s cx r))
+
+-- v3.24：split 用的 discharger（Lean 的 SplitIf.discharge?）：在區域假設裡找型別相同的，¬¬a 用 not_not_intro
+partial def qsDischHyp (s : QS) (t : QE) (ds : List QD) : Option (QS × QE) :=
+  match ds with
+  | [] => none
+  | d :: r =>
+    (let dt := qeIM s d.dty;
+     let b := qDefEq s t dt;
+     if b.ok then some (b.st, QE.fv d.did)
+     else
+       (let ta := qeArgs t;
+        let isNN := (match qeHead t with
+          | QE.cn n _ => strEq n "Not" && ta.length == 1 && (match qeHead (qNthE ta 0) with
+            | QE.cn n2 _ => strEq n2 "Not" && (qeArgs (qNthE ta 0)).length == 1
+            | _ => false)
+          | _ => false);
+        if isNN then
+          (let arg := qNthE (qeArgs (qNthE ta 0)) 0;
+           let b2 := qDefEq s arg dt;
+           if b2.ok then some (b2.st, qeMkApp (QE.cn "not_not_intro" QLs.nil) [arg, QE.fv d.did]) else qsDischHyp s t r)
+        else qsDischHyp s t r))
 
 partial def qsDischarge (s : QS) (cx : QSX) (t : QE) : Option (QS × QE) :=
   if cx.dd >= 2 then none
@@ -18911,7 +18934,7 @@ partial def qsEnsureEqns (s : QS) (ls : List QSL) : QS :=
 partial def qsCx (s : QS) (g : QG) (only : Bool) (names : List String) : Option QSX :=
   match qsArgLems { s with ctx := g.gctx } g names [] with
   | none => none
-  | some ls => some (QSX.mk ((if only then qsOnlyBase else []) ++ ls) only 0 false)
+  | some ls => some (QSX.mk ((if only then qsOnlyBase else []) ++ ls) only 0 false false)
 
 -- simp at h₁ h₂ ⊢：逐一化簡假設（simpGoal），最後 assert 新假設、清掉舊的
 partial def qsAtHyps (s : QS) (g : QG) (rest : List QG) (only : Bool) (names : List String) (hs : List QD) (doT : Bool)
@@ -19033,7 +19056,7 @@ partial def qsAllLoop (s : QS) (g0 : QG) (rest : List QG) (cx : QSX) (dl : List 
   else if i < ents.length then
     (let e := qsAeAt ents i;
      let others := (List.range ents.length).foldl (fun acc j => if j == i then acc else acc ++ qsAeLems s (qsAeAt ents j)) [];
-     let cx1 := QSX.mk (cx.lems ++ dl ++ others) cx.only cx.dd true;
+     let cx1 := QSX.mk (cx.lems ++ dl ++ others) cx.only cx.dd true false;
      let res := qsSimp { s with sstep := 0, ctx := g.gctx } cx1 e.aty 0;
      let s2 := { res.rs with ctx := s.ctx };
      let gty := qeIM s2 g.gty;
@@ -19055,7 +19078,7 @@ partial def qsAllLoop (s : QS) (g0 : QG) (rest : List QG) (cx : QSX) (dl : List 
         | none => qsAllLoop s2 g0 rest cx dl ents (i + 1) g md iter))
   else
     (let lems := ents.foldl (fun acc e => acc ++ qsAeLems s e) [];
-     let cx1 := QSX.mk (cx.lems ++ dl ++ lems) cx.only cx.dd true;
+     let cx1 := QSX.mk (cx.lems ++ dl ++ lems) cx.only cx.dd true false;
      let t := qeIM s g.gty;
      let r := qsSimp { s with sstep := 0, ctx := g.gctx } cx1 t 0;
      let s2 := { r.rs with ctx := s.ctx };
@@ -19105,13 +19128,115 @@ partial def qsAllFin (s : QS) (g0 : QG) (rest : List QG) (ents : List QSAE) (g :
         | g3 :: rest3 => QTR.mk o2.tst (QG.mk g3.gm (g3.gctx.filter (fun x => !(acl.contains x.did))) g3.gty :: rest3)
         | [] => o2))
 
+-- v3.24：split（目前只處理目標裡的 if／dite）：照 Lean 的 findSplit?、byCasesDec、simpIfTarget（backward.split 的舊語意）
+partial def qsFindIte (s : QS) (e : QE) : Option QE :=
+  match qsFindIte1 s e with
+  | some t => (match qsFindIte s (qNthE (qeArgs t) 1) with
+    | some t2 => some t2
+    | none => some t)
+  | none => none
+
+partial def qsFindIteArgs (s : QS) (is : List (Nat × Bool)) (ags : List QE) : Option QE :=
+  match ags with
+  | [] => none
+  | x :: r =>
+    (let skip := (match is with
+       | i :: _ => (match i with
+         | (bi, _) => bi != 0 || (!(qsLoose x 0) && qsIsProof s x))
+       | [] => false);
+     let rest := (match is with
+       | _ :: ir => ir
+       | [] => []);
+     if skip then qsFindIteArgs s rest r
+     else (match qsFindIte1 s x with
+       | some t => some t
+       | none => qsFindIteArgs s rest r))
+
+partial def qsFindIte1 (s : QS) (e : QE) : Option QE :=
+  (let h := qeHead e;
+   let ags := qeArgs e;
+   let isIte := (match h with
+     | QE.cn n _ => strEq n "ite" || strEq n "dite"
+     | _ => false);
+   if isIte && ags.length >= 5 && !(qsLoose (qNthE ags 1) 0) then some (qeMkApp h (ags.take 5))
+   else if !(qsLoose e 0) && qsIsProof s e then none
+   else (match e with
+     | QE.lam _ _ _ b => qsFindIte1 s b
+     | QE.proj _ _ b => qsFindIte1 s b
+     | QE.pi _ _ d b => (match qsFindIte1 s d with
+       | some t => some t
+       | none => qsFindIte1 s b)
+     | QE.lete _ _ v b => (match qsFindIte1 s v with
+       | some t => some t
+       | none => qsFindIte1 s b)
+     | QE.app _ _ =>
+       (let is := (if qsLoose h 0 then [] else qsInfos s (qsInferL s h) ags.length);
+        match qsFindIteArgs s is ags with
+        | some t => some t
+        | none => qsFindIte1 s h)
+     | _ => none))
+
+-- simpTarget（mayCloseGoal := false）：沒有變化時回傳原本的目標
+partial def qsSimpTgtCx (s : QS) (cx : QSX) (g : QG) : (QS × QG × Bool) :=
+  (let s1 := { s with ctx := g.gctx };
+   let t := qeIM s1 g.gty;
+   let r := qsSimp { s1 with sstep := 0 } cx t 0;
+   let s2 := { r.rs with ctx := s.ctx };
+   if qeEqS r.re t && (match r.rp with
+     | some _ => false
+     | none => true) then (s2, g, false)
+   else
+     (let gid := s2.nx;
+      let s3 := qNewMv s2 r.re;
+      let pf := (match r.rp with
+        | some p => qeMkApp (QE.cn "Eq.mpr" (qlsOf [QL.zero])) [t, r.re,
+            qeMkApp (QE.cn "id" (qlsOf [QL.zero])) [qeMkApp (QE.cn "Eq" (qlsOf [QL.succ QL.zero])) [QE.sort QL.zero, t, r.re], p], QE.mv gid]
+        | none => qeMkApp (QE.cn "id" (qlsOf [QL.zero])) [r.re, QE.mv gid]);
+      (qGAsg s3 g.gm pf, QG.mk gid g.gctx r.re, true)))
+
+partial def qTacSplit (s : QS) (g : QG) (rest : List QG) (a : TL) : QTR :=
+  if qTok a "at" then QTR.mk (qErr s "split at：還不支援") (g :: rest)
+  else
+    (let s1 := { s with ctx := g.gctx };
+     let gt := qeIM s1 g.gty;
+     match qsFindIte s1 gt with
+     | none => QTR.mk (qErr s "split：目標裡找不到 if（match 還不支援）") (g :: rest)
+     | some t =>
+       (let ags := qeArgs t;
+        let c := qNthE ags 1;
+        let dec := qNthE ags 2;
+        let u := qsLvl s1 gt;
+        let hn := "h._@.0";
+        let nc := QE.app (QE.cn "Not" QLs.nil) c;
+        let m1 := s1.nx;
+        let s2 := qNewMv s1 (QE.pi hn 0 c gt);
+        let m2 := s2.nx;
+        let s3 := qNewMv s2 (QE.pi hn 0 nc gt);
+        let v := qeMkApp (QE.cn "dite" (qlsOf [u])) [gt, c, dec, QE.lam hn 0 c (QE.app (QE.mv m1) (QE.bv 0)), QE.lam hn 0 nc (QE.app (QE.mv m2) (QE.bv 0))];
+        let s4 := { (qGAsg s3 g.gm v) with ctx := s.ctx };
+        let o1 := qTacIntros s4 (QG.mk m1 g.gctx (QE.pi hn 0 c gt)) [] [hn];
+        match o1.tgs with
+        | [g1] =>
+          (let o2 := qTacIntros o1.tst (QG.mk m2 g.gctx (QE.pi hn 0 nc gt)) [] [hn];
+           match o2.tgs with
+           | [g2] =>
+             (let lems := ["ite_eq_left", "ite_eq_right", "dite_eq_left", "dite_eq_right"].filterMap (fun n => qsConstLem o2.tst n);
+              let cx := QSX.mk lems true 0 false true;
+              match qsSimpTgtCx o2.tst cx g1 with
+              | (s5, g1b, ch1) => (match qsSimpTgtCx s5 cx g2 with
+                | (s6, g2b, ch2) =>
+                  if !ch1 && !ch2 then QTR.mk (qErr s "split：化簡不了 if") (g :: rest)
+                  else QTR.mk s6 (g1b :: g2b :: rest)))
+           | _ => QTR.mk (qErr s "split：intro 失敗") (g :: rest))
+        | _ => QTR.mk (qErr s "split：intro 失敗") (g :: rest)))
+
 partial def qTacSimpT (s : QS) (g : QG) (rest : List QG) (only : Bool) (names : List String) : QTR :=
   (let s0 := { s with ctx := g.gctx };
    match qsArgLems s0 g names [] with
    | none => QTR.mk (qErr s ("simp：不支援的引數 " ++ String.intercalate ", " names)) (g :: rest)
    | some ls =>
      (let s1 := { (qsEnsureEqns s0 ls) with ctx := g.gctx };
-      let cx := QSX.mk ((if only then qsOnlyBase else []) ++ ls) only 0 false;
+      let cx := QSX.mk ((if only then qsOnlyBase else []) ++ ls) only 0 false false;
       let t := qeIM s1 g.gty;
       let r := qsSimp { s1 with sstep := 0 } cx t 0;
       let s2 := r.rs;
