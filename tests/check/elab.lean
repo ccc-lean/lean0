@@ -184,3 +184,50 @@
 #check fun (i : Int) (n : Nat) => i == n
 #check fun (i : Int) (n : Nat) => i < n
 #check fun (n : Nat) (i : Int) => n ≤ i
+section
+-- 建構子的綁定子遮蔽同名的 variable
+variable {a b c d : Prop}
+inductive Rl327.TG {α : Sort u} (r : α → α → Prop) : α → α → Prop
+  | single {a b : α} : r a b → TG r a b
+  | tail {a b c : α} : TG r a b → r b c → TG r a c
+inductive TGv327 {α : Sort u} (r : α → α → Prop) : α → α → Prop
+  | single {a b : α} : r a b → TGv327 r a b
+  | tail {a b c : α} : TGv327 r a b → r b c → TGv327 r a c
+end
+#check @Rl327.TG.tail
+-- v3.27：有 index 的歸納型別的 induction
+inductive Ev : Nat → Prop
+  | zero : Ev 0
+  | ss {n : Nat} : Ev n → Ev (n + 2)
+theorem ev_ss {m : Nat} (h : Ev m) : Ev (m + 2 + 2) := by
+  induction h with
+  | zero => exact Ev.ss (Ev.ss Ev.zero)
+  | ss h2 ih => exact Ev.ss ih
+theorem ev2 {m : Nat} (h : Ev m) (k : Nat) (hk : k = m) : Ev (k + 2) := by
+  induction h with
+  | zero => rw [hk]; exact Ev.ss Ev.zero
+  | ss h2 ih => rw [hk]; exact Ev.ss (Ev.ss h2)
+#check @ev_ss
+#check @ev2
+-- v3.27：class 的 outParam 參數當區域 instance
+namespace X
+class FI (m : Type u₁ → Type u₂) (ρ : Type u) (α : outParam (Type v)) (d : outParam (Membership α ρ)) where
+  /--
+  Monadically iterates over the contents of a collection `xs`, with a local state `b` and the
+  possibility of early termination. At each iteration, the body of the loop is provided with a proof
+  that the current element is in the collection.
+
+  Because a `do` block supports local mutable bindings along with `return`, and `break`, the monadic
+  action passed to `FI.forIn'` takes a starting state in addition to the current element of the
+  collection with its membership proof. The action returns an updated state together with an
+  indication of whether iteration should continue or terminate. If the action returns
+  `ForInStep.done`, then `FI.forIn'` should stop iteration and return the updated state. If the
+  action returns `ForInStep.yield`, then `FI.forIn'` should continue iterating if there are
+  further elements, passing the updated state to the action.
+
+  More information about the translation of `for` loops into `FI.forIn'` is available in [the
+  Lean reference manual](lean-manual://section/monad-iteration-syntax).
+  -/
+  forIn' {β} (x : ρ) (b : β) (f : (a : α) → a ∈ x → β → m (ForInStep β)) : m β
+end X
+#check @X.FI.forIn'

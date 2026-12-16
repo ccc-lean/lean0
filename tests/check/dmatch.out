@@ -10,3 +10,8 @@
     (n : Nat) →
       (x : Vec α n) →
         (Unit → motive 0 Vec.nil) → ((n : Nat) → (a : α) → (v : Vec α n) → motive (n + 1) (Vec.cons a v)) → motive n x
+@se1 : ∀ {α : Sort u_1} {p : α → Prop} {a1 a2 : { x // p x }}, a1.val = a2.val → a1 = a2
+@se2 : ∀ {α : Sort u_1} {p : α → Prop} {a1 a2 : { x // p x }}, a1.val = a2.val → a1 = a2
+mh1 (x : Nat) : Nat
+mh2 (b : Bool) : True
+@mh3 : {α : Type u_1} → [inst : BEq α] → [LawfulBEq α] → DecidableEq α

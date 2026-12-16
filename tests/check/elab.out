@@ -188,3 +188,11 @@ fun n => toString n ++ "!" : Nat → String
 fun i n => i == ↑n : Int → Nat → Bool
 fun i n => i < ↑n : Int → Nat → Prop
 fun n i => ↑n ≤ i : Nat → Int → Prop
+@Rl327.TG.tail : ∀ {α : Sort u_1} {r : α → α → Prop} {a b c : α}, Rl327.TG r a b → r b c → Rl327.TG r a c
+@ev_ss : ∀ {m : Nat}, Ev m → Ev (m + 2 + 2)
+@ev2 : ∀ {m : Nat}, Ev m → ∀ (k : Nat), k = m → Ev (k + 2)
+@X.FI.forIn' : {m : Type u_1 → Type u_2} →
+  {ρ : Type u_3} →
+    {α : outParam (Type u_4)} →
+      {d : outParam (Membership α ρ)} →
+        [self : X.FI m ρ α d] → {β : Type u_1} → (x : ρ) → β → ((a : α) → a ∈ x → β → m (ForInStep β)) → m β
