@@ -12753,6 +12753,12 @@ def qIsMdC (f : QE) : Bool :=
   | _ => false
 
 
+-- mdata（‹md›borrowed 等）包住的式子：型別推導看穿它（v3.18 的修正移回 v3.17）
+def qIsMdC (f : QE) : Bool :=
+  match f with
+  | QE.cn n _ => startsWith n "‹md›"
+  | _ => false
+
 -- 型別推導（不產生新的 metavariable）
 mutual
 partial def qInfer (s : QS) (e : QE) : QE :=
