@@ -50,8 +50,10 @@
 | v3.16 ✓ | Elab VI：依值 inductive | `inductive`／`structure`／`class` 改走依值 elaborator：任意型別的參數與 index、universe 多型與 `Prop`、結果 universe 的推斷；kernel 的 `InductiveVal`／`ConstructorVal`／`RecursorVal`（含 rule、大消去判定）與輔助常數（`casesOn`、`recOn`、`noConfusionType`、`noConfusion`、`ctorIdx`、`injEq`／`inj`、`sizeOf`、`below`／`brecOn`、投影、`_flat_ctor`）照 Lean 產生；檔頭（`module`、`prelude`、`import`）只載入 import 閉包；修好 C 後端 `match` 的列順序錯誤。`extends`、有 index 的型別的輔助常數（`noConfusion`／`inj`／`sizeOf`）、`Prop` 遞迴型別的 `below` 移到 v3.17 | `tests/decl/dind.lean`（依值、universe 多型、遞迴）產出的 101 個常數與 185 筆擴充項目與真 Lean 相同；真 `Init` 裡「無法產生 inductive」的檔案從 90 個降到 0 個 |
 | v3.17 ✓ | Elab VII：structure 與 class | `structure … extends`（父結構的子物件欄位、`toParent` 投影、預設值與 `_inherited_default`、`{ p with … }` 的父欄位）、implicit lambda、具名引數 `(x := e)`、明確 universe `f.{u}`、宣告的 universe 參數、`<|`／`|>`／`|>.`；`outParam`／`semiOutParam`（引數期待型別去掉註記、class 投影照 `inferImplicit` 決定 binder、`classExtension` 的 `outParams`／`outLevelParams`、輔助常數哪些保留註記）；auto-bound 隱式引數的型別是 `_`；同一行的 `instance … where f a := …`；尾端 `fun` 當最後一個引數；binder 結束時以範圍內的 instance 與預設 instance 合成；`syntax (name := …)` | `tests/decl/outp.lean`（161 筆擴充項目）、`tests/decl/syn.lean` 與真 Lean 相同；真 `Init/Coe.lean` 的 155 個常數相同（剩 3 個記法 parser 在模組系統裡是 axiom）；真 `Init` 逐檔沒有錯誤的檔案 173 → 181 |
 | v3.18 ✓ | Init 逐檔 II | instance：`abbrev class` 展開、父 instance 合成、`[x : C]` binder、instance 參數的 binder 種類照 Lean（各輔助常數保留或改成隱式）；`Prop` 結構與證明欄位（`noConfusion`／`inj`／`injEq` 略過證明欄位、證明投影是 theorem）；`subst`；鬆散變數的 β 代換；`@&` 借用標記；`protected`；綁定子述詞（`∀ x ∈ s`、`∃ x < n`）與 `∉`；`f a ..`；`_root_` 宣告與 namespace 內的 `deriving instance`；二元運算子延後需要期待型別的一側；defeq 先對 matcher／`casesOn`／`_sparseCasesOn` 做 iota、Nat 運算直接計算、mvar 指派保留原式。模組系統、`omega`、`termination_by` 等移到 v3.19 | 新測試 `inst2`／`inst3`／`pf1`／`elab10`／`dv2`／`ns3`／`defeq2` 與真 Lean 相同；真 `Init` 逐檔：沒有錯誤 181 → 188，逾時 13 → 7，當機 4 → 1（80% 的目標未達，改列 v3.19） |
-| v3.19 | Init 逐檔 III | 依錯誤統計補齊：還不支援的 tactic（`omega`、`simpa`、`rwa`、`nofun`／`nomatch`…）、`instance` 的值、欄位記法剩下的形式、`(·.1)` 的延後、`protected` 名稱不參與短名解析、模組系統（`public`／`private`、`@[expose]`、公開 olean 只放 axiom）、剩下的逾時與當機 | `Init` 的檔案 elaborate 沒有錯誤的比例 ≥ 80%；產出的 olean 抽樣與真 Lean 相同 |
-| v3.20 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用）；lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
+| v3.19 ✓ | Init 逐檔 III | `protected` 名稱不參與短名解析（含讀 olean 的 `protectedExt`）、Miller pattern（`?m x₁…xₙ =?= t`）、universe 約束延後檢查、`export`、參數預設值（`optParam`）、`show … from`、`.c` 展開期待型別再找、期待型別傳播照 Lean 4.36、`f do …`、`match d with | y => b` 展成 `let`；simp：套用式引理參數（`abstractMVars`）、全域 simp 引理只解碼一次、步數上限；CI 修正（IR 後端 `match` 的「_」分支順序、`io_gc_long` 的記憶體門檻）。`omega`／`simpa`、模組系統、依值 match 移到 v3.20–v3.21 | 新測試 `optp`／`elab11`／`simparg` 與真 Lean 相同；真 `Init` 逐檔：沒有錯誤 188 → 190，逾時維持 7（中途一度 12 個，都修回來了）；80% 的目標未達，改列 v3.21 |
+| v3.20 | 依值 match | 判別式的型別依賴前面的判別式（`match a, h with`）、照 Lean 的 `generalize` 自動把依賴判別式的區域變數加成判別式、有 index 的型別的 `casesOn`（revert 依賴的變數進 motive）、矛盾情形（`match n, h with` 少掉不可能的分支）、`nomatch`／`nofun`；`instance` 的值剩下的形式（目前最多的錯誤，46 個檔案） | `Init/Control/Except.lean` 等用到依值 match 的檔案沒有錯誤；新測試與真 Lean 相同 |
+| v3.21 | Init 逐檔 IV | `omega`、`simpa`、`rwa`、`macro_rules` 剩下的樣式、強制轉型（`↑`）卡住的情形、「太多引數」、模組系統（`public`／`private`、`@[expose]`、公開 olean 只放 axiom） | `Init` 的檔案 elaborate 沒有錯誤的比例 ≥ 80%；產出的 olean 抽樣與真 Lean 相同 |
+| v3.22 | 自舉 Lean | 以 lean0 編譯 `Lean`／`Lake` 套件；產物在 ruolean 或原生執行 | `Init` 全部建置成功（產出的 olean 與真 Lean 可互換使用）；lean0 產出的 Lean 前端能編譯 `Init`（第二階段自舉） |
 | v4.x | Mathlib 與速度 | 見 [roadmap4.x.md](roadmap4.x.md)：平行建置、`Std`／`Lean` 套件、Batteries／Aesop、Mathlib 的 tactic、全量建置與速度追平 | Mathlib 全部建置；時間與真 Lean 比較 |
 
 ## 3. 速度目標
@@ -285,3 +287,18 @@
   `elab10`、`dv2`、`ns3`、`defeq2`。真 `Init` 逐檔：沒有錯誤的檔案 181 → 188，逾時 13 → 7，當機 4 → 1；因為原本逾時的
   檔案現在跑完，錯誤總行數反而增加（16805 → 19584）。計畫調整：80% 的目標再順延，v3.19 是 `Init` 逐檔 III（tactic、
   instance 的值、模組系統、剩下的逾時），自舉改為 v3.20。
+- 2026-12-16（v3.19）：Init 逐檔 III。名稱：`protected` 宣告不能用短名解析（本檔與 olean 的 `protectedExt`），`export NS (a b)`。
+  elaborator：Miller pattern（`?m x₁…xₙ =?= t` 指派 `fun xs => t`）、`imax ?u ?v =?= 1` 之類的 universe 約束延後到最後（`apply funext`
+  可用）、參數預設值 `(x : T := v)`（型別是 `optParam`，定義本體看到去掉註記的型別，`#check @c` 照 Lean 加 `@`）、`show T from e`
+  照 `elabShow`、`.c` 在期待型別找不到時先展開定義（`resolveDotName`）、期待型別傳播照 Lean 4.36（結果型別頭是 mvar 也傳）、
+  `do` 的 bind 先不帶期待型別、失敗再帶上重試、`f do …` 尾隨引數、`for x in e do`／`unless c do` 的 `e`／`c` 不吃 `do`、
+  `match d with | y => b` 展成 `let y := d; b`（`expandSimpleMatch`，不再多出 `match_1`）。simp：`simp [f (g _ _) (h _ _)]`、
+  `simp [h.symm]` 這種套用式參數照 `abstractMVars` 把剩下的 mvar 抽成 `fun x_0 …` 再包一層，證明項與真 Lean 逐位元相同；全域
+  simp 引理在載入時解碼一次（原本每一步都從 olean 重新解碼，約 25ms）；步數上限 1000。`Init/Data/Array/Range.lean` 從逾時變成
+  7 秒。從 olean 載入的巨集範圍名稱（`a._@._internal._hyg.0`）寫出時保留原樣。自編譯在 8MB 堆疊下偶爾當機：`tlHasLetRec`
+  改成尾遞迴，`bootstrap.sh` 放大堆疊。instance 搜尋記住每個目標的祖先目標，子目標跟祖先一樣就換下一個 instance（Miller pattern 之後 `ReflCmp compare`
+  會經 `compareOn id` 繞回同一個目標、把步數用光，`Init/Data/Ord/UInt` 等三個檔案一度退步）。CI 修正（修在 v3.17、往前合併）：`io_gc_long` 固定 32MB 回收間隔；IR 後端的 `match`
+  照順序比對，v3.16 的分組把「_」組放在建構子組前面會先吃掉後面的列（C 後端把「_」當預設所以沒事），現在「_」組排到最後；
+  `match_order` 輸出多行，改成 `io_match_order`；v3.17 的 `#check Nat.add 1 2` 印成 `Nat.add ⋯ ⋯`（型別推導看穿 mdata，從 v3.18 移回）。新測試 `tests/decl/optp`、`elab11`、`simparg`。真 `Init` 逐檔：沒有錯誤 188 → 190，逾時維持 7、當機 1。
+  還沒做的：依值 match（`Init/Control/Except.lean` 的 `match a, h with`、自動推廣、矛盾情形、`nomatch`）。計畫調整：v3.20 是依值
+  match 與 `instance` 的值，v3.21 是 `Init` 逐檔 IV（`omega`、`simpa`、`macro_rules`、強制轉型、模組系統），自舉改為 v3.22。

@@ -99,6 +99,15 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.19 变更（Init 逐档 III）
+
+- 名称：`protected` 宣告不能用短名解析，`export NS (a b)`。
+- elaborator：Miller pattern、universe 约束延后检查、参数预设值 `(x : T := v)`（`optParam`）、`show T from e`、`.c` 展开期待型别再找、期待型别传播照 Lean 4.36、`f do …`、`match d with | y => b` 展成 `let`。
+- simp：`simp [f (g _ _) (h _ _)]` 这类套用式参数（证明项与真 Lean 相同）、全域 simp 引理只解码一次、步数上限；`Init/Data/Array/Range.lean` 从逾时变成 7 秒。
+- CI：IR 后端 `match` 的「_」分支排到最后（真 Lean `import` 与 ruolean 上 `match_order` 的结果修正），`match_order` 改名 `io_match_order`；`io_gc_long` 的记忆体门槛。
+- 测试：新增 `tests/decl/optp`、`elab11`、`simparg`。
+- 真 `Init` 逐档：没有错误的档案 188 → 190，逾时维持 7。依值 match 移到 v3.20，`omega`／`simpa`／模组系统移到 v3.21，自举改为 v3.22。
+
 ## v3.18 变更（Init 逐档 II）
 
 - instance：`abbrev class`、父 instance 合成、`[x : C]` binder、`Prop` 的 instance 写成 theorem；instance 参数在各辅助常数里的 binder 种类与真 Lean 相同。

@@ -365,6 +365,14 @@ C 運算式；**非純式**（`match`、`let` 串、含 `do` 區塊的 `if`）�
   - `@&` 借用參數、`protected def`、`∀ x ∈ s, p`、`∃ x < n, p`、`a ∉ s`、`p.1`／`p.2`、`f a ..`（其餘明確引數填 `_`）。
   - `inductive _root_.X`／`structure _root_.X`／`def _root_.X.y` 寫在 namespace 裡；namespace 內的 `deriving instance C for T`。
   - `decide` 與 `rfl` 遇到 `2^16 < 2^32` 這類 Nat 運算時直接算，不再一元展開。
+- v3.19：
+  - 可選參數 `(x : T := v)`、`(x := v)`：型別是 `optParam T v`，`#check @f` 照 Lean 印出 `@`，定義本體看到的參數型別去掉註記。
+  - `show T from e`、`show T; e`（先跟期待型別合一，再寫成 `have this : T := e; this`）；`.c` 在期待型別找不到 `C.c` 時先展開定義再找。
+  - `f do …`（`do` 當最後一個引數），`for x in e do`／`unless c do` 的條件裡不吃 `do`。
+  - `export NS (a b)`；`protected` 宣告不能用短名解析。
+  - 單一判別式、單一變數樣式的 `match d with | y => b` 照 Lean 展成 `let y := d; b`。
+  - `simp [f (g _ _) (h _ _)]`、`simp [h.symm]`：複合項當 simp 引理，剩下的 `_` 照 Lean 的 `abstractMVars` 抽成參數。
+  - 還不支援：判別式的型別依賴前一個判別式的 `match`（`match a, h with`）、自動推廣、矛盾情形與 `nomatch`。
 - 測試：`tools/ir_test.sh`（`RUOLEAN`、`LEAN_LIB` 有設才跑；`SELF=1` 再加：ruolean 上自我編譯的 C 與原生相同、
   ruolean 上把自己編成 IR `.olean` 與原生相同（不動點）、ruolean 上編幾個測試的 IR `.olean` 與原生相同）。
   `tools/import_test.sh`（v3.3；有 Lean 4.36 的 `lean` 與 `leanchecker` 才跑）：每個黃金測試編成 `.olean`，真 Lean
