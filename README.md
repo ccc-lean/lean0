@@ -99,6 +99,15 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.29 变更（Init 逐档 XI）
+
+- `omega`：照 Lean 的 `Lean.Elab.Tactic.Omega` 移植。整数线性算术（等式消去、`bmod` 处理难等式、Fourier–Motzkin、析取分 case），证明项用 `Init.Omega` 的引理组成，由真 Lean 的 kernel 检查通过；前端处理 Nat／Int／Fin 的比较、`∣`、`¬`、`∧`、`∨`、`↔`、`→`、`∃`，以及 `/`、`%`、`min`、`max`、Nat 转型等。
+- `falseOrByContra`：intro、`Decidable.byContradiction`、`False.elim`。
+- `xs[i]` 的索引证明在假设找不到时试 `omega`。
+- 新工具 `tools/kcheck.lean`：用真 Lean 的 kernel 检查 lean0 写出的 .olean 里每个 theorem／def（含 `sorryAx` 也算失败）；`tools/kcheck_test.sh` 跑 `tests/kcheck/`，CI 加上这一步。
+- 真 `Init` 逐档：没有错误的档案 210 → 211，`omega` 的错误 439 → 129，两次都跑完的 633 个档案错误数 9876 → 9646，逾时 26 → 30（omega 通过后后面的步骤跑得更远）。
+- `let rec`、`f.eq_def`、`split`、`dsimp`、`fun_induction`、`conv`、`fixedIndicesToParams`、`IndPredBelow` 与 defeq 速度移到 v3.30，自举改为 v3.31。
+
 ## v3.28 变更（Init 逐档 X）
 
 - 语法：`↦`、`bif … then … else`、`↑e`、`fun (a, b) =>`、`fun {..} =>`；巢状 `fun |` 的变数不再撞名；tactic 区块里的 `a[i]`、`rw[…]`；`where` 里的注解行；List 的 `<+:`／`<:+`／`<:+:`。
