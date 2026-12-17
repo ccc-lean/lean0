@@ -12864,7 +12864,8 @@ partial def qIotaRed (s : QS) (c : QE) : Option QE :=
         let mi := np + nm + nmi + ni;
         if ags.length <= mi then none
         else
-          (let maj := qNatToCtor (qWhnf s (qNthE ags mi));
+          (let mw0 := qWhnf s (qNthE ags mi);
+           let maj := qNatToCtor mw0;
            match qeHead maj with
            | QE.cn k _ =>
              (match (ofList r.qfs (ofFld r.qfs v 6)).filter (fun a => strEq (ofName r.qfs (ofFld r.qfs a 0)) k) with
@@ -12875,12 +12876,12 @@ partial def qIotaRed (s : QS) (c : QE) : Option QE :=
                  some (qeMkApp rhs (ags.take (np + nm + nmi) ++ margs.drop (margs.length - nf) ++ ags.drop (mi + 1))))
               -- v3.30：主引數的頭是常數但不是建構子（如定理 Eq.symm h）：一樣走 K／結構 eta
               | [] => if ofScB r.qfs v 0 == 1 then qKRed s r (qeHead c) ls ags np ni mi else none)
-           | _ => qIotaFall s r v n c ls ags np ni mi)))
+           | _ => qIotaFall s r v n c ls ags np ni mi mw0)))
   | _ => none
 
-partial def qIotaFall (s : QS) (r : QC) (v : Nat) (n : String) (c : QE) (ls : QLs) (ags : List QE) (np : Nat) (ni : Nat) (mi : Nat) : Option QE :=
+-- v3.31：mw 是呼叫端已經算好的主引數 whnf（原本這裡再算一次，巢狀的遞迴子每層多一倍，成為指數時間）
+partial def qIotaFall (s : QS) (r : QC) (v : Nat) (n : String) (c : QE) (ls : QLs) (ags : List QE) (np : Nat) (ni : Nat) (mi : Nat) (mw : QE) : Option QE :=
   (let m0 := qNthE ags mi;
-   let mw := qWhnf s m0;
    if !(qeEqS m0 mw) then some (qeMkApp (qeHead c) (ags.take mi ++ [mw] ++ ags.drop (mi + 1)))
    else if ofScB r.qfs v 0 == 1 then qKRed s r (qeHead c) ls ags np ni mi
    else if ni == 0 then qSRed s r n (qeHead c) ls ags np mi mw
@@ -14867,7 +14868,7 @@ partial def qpAtom1 (ts : TL) : QP :=
          (let l := qpCommas (restOf e.pr) ")" []; QP.mk (qMkTuple (e.px :: l.pxs)) l.prl)
        else if qTok e.pr ":" then
          (let t := qpTerm (restOf e.pr);
-          if qTok t.pr ")" then QP.mk (QX.ascr e.px t.px) (restOf t.pr) else QP.mk (QX.err "缺少 )") t.pr)
+          if qTok t.pr ")" then QP.mk (QX.ascr (qCdot e.px) t.px) (restOf t.pr) else QP.mk (QX.err "缺少 )") t.pr)
        else QP.mk (QX.err "缺少 )") e.pr)
     else QP.mk (QX.err ("無法剖析 " ++ s)) (restOf ts)
   | Tok.eof => QP.mk (QX.err "意外的結尾") ts
@@ -22964,19 +22965,24 @@ partial def qElab0 (s : QS) (x : QX) (exp : Option QE) : QER :=
        let lr := qElab s1 a (some (qeIM s1 rr.et));
        qElab lr.es (QX.bop k f (QX.pre lr.ee lr.et) (QX.pre (qeIM lr.es rr.ee) (qeIM lr.es rr.et))) exp)
     else
-      (let l := qOpLeaves s a;
-       let r := qOpLeaves l.xst b;
-       let s2 := qSynthLoop r.xst;
-       let tree := QX.bop 0 f l.xs r.xs;
-       let an := qAnalyze s2 tree (QAn.mk none false false);
-       match an.amax with
-       | some mx0 =>
-         if an.aunc then qBinRelPlain s2 f l.xs r.xs exp
-         else
-           (let mx := if k == 5 && qDefEqRO s2 mx0 (QE.sort QL.zero) then QE.cn "Bool" QLs.nil else mx0;
-            let t2 := qApplyCoe s2 tree mx "" false true;
-            qUnify (qOpCore t2.xst t2.xs) exp)
-       | none => qBinRelPlain s2 f l.xs r.xs exp)
+      (let l0 := qOpLeaves s a;
+       let r0 := qOpLeaves l0.xst b;
+       -- v3.31：一邊不帶期望型別 elaborate 失敗（例如 pure (⟨⟩, s)）而另一邊成功時，用另一邊的型別當期望型別再試（近似 Lean binrel% 的延後）
+       let lBad := !(strEq l0.xst.err s.err);
+       let rBad := !lBad && !(strEq r0.xst.err l0.xst.err);
+       let rr1 := if lBad then qElab s b none else QER.mk (QE.sort QL.zero) (QE.sort QL.zero) s;
+       let lr1 := if rBad then qElab s a none else QER.mk (QE.sort QL.zero) (QE.sort QL.zero) s;
+       if lBad && strEq rr1.es.err s.err then
+         (let s1 := qSynthLoop rr1.es;
+          let lr := qElab s1 a (some (qeIM s1 rr1.et));
+          if !(strEq lr.es.err s1.err) then qBinRelGen l0 r0 k f exp
+          else qElab lr.es (QX.bop k f (QX.pre lr.ee lr.et) (QX.pre (qeIM lr.es rr1.ee) (qeIM lr.es rr1.et))) exp)
+       else if rBad && strEq lr1.es.err s.err then
+         (let s1 := qSynthLoop lr1.es;
+          let rr := qElab s1 b (some (qeIM s1 lr1.et));
+          if !(strEq rr.es.err s1.err) then qBinRelGen l0 r0 k f exp
+          else qElab rr.es (QX.bop k f (QX.pre (qeIM rr.es lr1.ee) (qeIM rr.es lr1.et)) (QX.pre rr.ee rr.et)) exp)
+       else qBinRelGen l0 r0 k f exp)
   | QX.uop _ _ => (let lv := qOpLeaves s x; qOpToExpr (qSynthLoop lv.xst) lv.xs exp)
   | QX.sci m sg k =>
     (let u := s.nx;
@@ -22987,6 +22993,20 @@ partial def qElab0 (s : QS) (x : QX) (exp : Option QE) : QER :=
      let lv := QLs.cons (QL.mv u) QLs.nil;
      let im := qMkInstMv s2 (QE.app (QE.cn "OfScientific" lv) a.ee);
      qUnify (QER.mk (qeMkApp (QE.cn "OfScientific.ofScientific" lv) [a.ee, im.ee, QE.lit m, QE.cn (if sg then "Bool.true" else "Bool.false") QLs.nil, QE.lit k]) a.ee im.es) exp)
+
+-- v3.31：二元關係的一般情形（兩邊各自不帶期望型別 elaborate，再找共同型別）
+partial def qBinRelGen (l : QXS) (r : QXS) (k : Nat) (f : String) (exp : Option QE) : QER :=
+  (let s2 := qSynthLoop r.xst;
+   let tree := QX.bop 0 f l.xs r.xs;
+   let an := qAnalyze s2 tree (QAn.mk none false false);
+   match an.amax with
+   | some mx0 =>
+     if an.aunc then qBinRelPlain s2 f l.xs r.xs exp
+     else
+       (let mx := if k == 5 && qDefEqRO s2 mx0 (QE.sort QL.zero) then QE.cn "Bool" QLs.nil else mx0;
+        let t2 := qApplyCoe s2 tree mx "" false true;
+        qUnify (qOpCore t2.xst t2.xs) exp)
+   | none => qBinRelPlain s2 f l.xs r.xs exp)
 
 partial def qElabMatch (s : QS) (ds : List QX) (al : QAl) (exp : Option QE) : QER :=
   if ds.any (fun d => !(strEq (qMhName d) "")) then qElabMatchHyp s ds [] al exp
@@ -28744,8 +28764,13 @@ def qnField (ts : TL) : Option (String × QX) :=
   match tokOf ts with
   | Tok.id f =>
     (let b := qpBinders (restOf ts) [];
-     if !(qTok b.pbr ":=") then none
-     else (let v := qpTerm (restOf b.pbr); some (f, qMkFn b.pbs v.px)))
+     if qTok b.pbr ":=" then (let v := qpTerm (restOf b.pbr); some (f, qMkFn b.pbs v.px))
+     -- v3.31：欄位用樣式分支定義（`step | p => e …`）：當成 fun | p => e …
+     else if qTok b.pbr "|" then
+       (match b.pbr with
+        | TL.cons _ p _ => (let v := qpTerm (TL.cons (Tok.id "fun") p b.pbr); some (f, qMkFn b.pbs v.px))
+        | TL.nil => none)
+     else none)
   | _ => none
 
 -- { f := v, … }
@@ -29107,6 +29132,18 @@ def qCmd0S (s : QS) (vs : List QBd) (stk : List QSc) (c : String) (ts : TL) : QC
             else if r.ieok then QCO.mk (qiAddInd s r.iet) "" vs stk else QCO.mk s r.ieerr vs stk)
        else QCO.mk s "" vs stk)
 
+-- v3.31：variable 的 binder 型別裡沒宣告、也不是常數的短名稱（`variable [BEq α]` 的 α）照 Lean 的 autoImplicit 先加成 {α} variable
+def qAutoCand (n : String) : Bool :=
+  (match n.toList with
+   | c :: rest => (c.isLower || (945 <= c.toNat && c.toNat <= 969)) && rest.length <= 2 && !(rest.any (fun d => d == '.'))
+   | [] => false)
+
+def qVarAuto (env : QEnv) (vs : List QBd) (bs : List QBd) : List QBd :=
+  bs.foldl (fun acc d =>
+    (let known := acc.map (fun x => x.bn);
+     let au := ((qxIds d.bt []).reverse.filter (fun n => qAutoCand n && !(qMem known n) && !(strEq n d.bn) && !(qFind env (qResolve env n)).qok)).foldl (fun a n => if qMem a n then a else a ++ [n]) [];
+     acc ++ au.map (fun n => QBd.mk n 1 QX.hole) ++ [d])) vs
+
 def qCmd0 (s : QS) (vs : List QBd) (stk : List QSc) (c : String) : QCO :=
   if startsWith c "#check " || startsWith c "#check\n" then QCO.mk s (qCheckOne s (strSub c 7 (strLen c)) ++ "\n") vs stk
   else
@@ -29137,7 +29174,7 @@ def qCmd0 (s : QS) (vs : List QBd) (stk : List QSc) (c : String) : QCO :=
        else if qTokW ts "universe" then QCO.mk (qSetEnv s { env with univs := env.univs ++ qIdList (restOf ts) [] }) "" vs stk
        else if qTokW ts "variable" then
          (let b := qpBinders (restOf ts) [];
-          QCO.mk s "" (vs ++ b.pbs) stk)
+          QCO.mk s "" (qVarAuto env vs b.pbs) stk)
        else if qTokW ts "instance" then qInstCmd s c (restOf ts) vs stk
        -- v3.25：scoped／local instance 先當成一般 instance（還沒有 scoped 的啟用範圍）
        else if (qTokW ts "scoped" || qTokW ts "local") && qTokW (restOf ts) "instance" then qInstCmd s c (restOf (restOf ts)) vs stk
