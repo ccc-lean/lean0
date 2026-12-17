@@ -99,6 +99,17 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.28 变更（Init 逐档 X）
+
+- 语法：`↦`、`bif … then … else`、`↑e`、`fun (a, b) =>`、`fun {..} =>`；巢状 `fun |` 的变数不再撞名；tactic 区块里的 `a[i]`、`rw[…]`；`where` 里的注解行；List 的 `<+:`／`<:+`／`<:+:`。
+- `congr`／`congr n`：照 Lean 的 `mkCongrSimp?` 产生同余引理（fixed／eq／cast 引数），证明项与真 Lean 相同；子目标依序试 reducible `rfl`、`assumption`、递回分解、预设透明度 `rfl`。
+- `ext`／`ext1`：读 `@[ext]` 定理（`extExtension`），依目标型别找候选并照优先序 apply，再用样式 intro。
+- 索引证明：`xs[k.val]` 用 `Fin.isLt`；assumption 先找 reducible 相同的假设。`simpa … using e` 只拿 `h` 收尾。
+- 使用者 instance 的 DiscrTree 键：隐式的 Sort 引数是 `other`（与真 Lean 相同）。
+- 测试：新增 `tests/decl/v328a`、`v328b`，`tests/check/elab` 新增 2 条 #check。
+- 真 `Init` 逐档：没有错误的档案 209 → 210，逾时 25 → 26，段错误 3 → 0；两次都跑完的 635 个档案错误数 11117 → 10792；`Init/Core.lean` 错误 15 → 8。
+- `omega`、`let rec`、`f.eq_def`、`split`、`dsimp`、`fun_induction`、`conv`、`fixedIndicesToParams`、`IndPredBelow` 与 defeq 速度移到 v3.29，自举改为 v3.30。
+
 ## v3.27 变更（Init 逐档 IX）
 
 - 语法：`fun |`／`λ |`、`.` 占位（`(. → .)`）、`sorry`；内建中缀 `≈`、`⊆`、`⊂`、`⊇`、`⊃`。
