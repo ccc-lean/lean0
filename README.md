@@ -99,6 +99,17 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.31 变更（Init 逐档 XIII）
+
+- iota 化简：主引数的 whnf 由呼叫端算好传进 `qIotaFall`，不再重算。巢状递回子原本每层多算一倍（指数时间），`String` 的 KMP 证明 `Invariants.inc` 从逾时变成 18 秒，`Nat.lcm_div` 31 → 17 秒。
+- `variable` 自动绑定：`variable [BEq α]`、`variable {f : α → β}` 这类写法会先补上 `{α}`、`{β}`。
+- `where` 结构实例的栏位接受样式分支（`fst | 0 => 1 | _ + 1 => 2`）。
+- 二元关系：一边没有期望型别而失败、另一边能单独 elaborate 时，先做那一边，再用它的型别回头 elaborate 失败的一边。
+- `(· < · : α → α → Prop)`：`·` 只在型别标注前面的项里展开，标注套在展开后的 `fun` 上。
+- 测试：新增 `tests/kcheck/VarAuto.lean`（11 个常数通过真 Lean 的 kernel）。
+- 真 `Init` 逐档：没有错误的档案 226 → 231，逾时 36 → 25，两次都跑完的 630 个档案错误数 9583 → 9409；`Lex` 类档案的错误约减半。
+- defeq 快取／lazy delta、`mutual`、`@[match_pattern]`、`<|` 右边的点记法、`rw` 的 unit eta 等移到 v3.32，自举改为 v3.33。
+
 ## v3.30 变更（Init 逐档 XII）
 
 - `let rec` 与 `where`：照 Lean 提升成辅助定义 `f.g`。本体用到的外层区域变数与 instance 参数照 `variable` 的纳入规则变成参数（含 do 区块、tactic、match 样式的变数范围），辅助定义之间的相依算两轮，呼叫处换成 `f.g (x := x)`；`where` 支援 `@[attr]`、修饰字、样式分支、同一行开始的子句；`termination_by`／`decreasing_by` 先略过。
