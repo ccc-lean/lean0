@@ -196,3 +196,5 @@ fun n i => ↑n ≤ i : Nat → Int → Prop
     {α : outParam (Type u_4)} →
       {d : outParam (Membership α ρ)} →
         [self : X.FI m ρ α d] → {β : Type u_1} → (x : ρ) → β → ((a : α) → a ∈ x → β → m (ForInStep β)) → m β
+fun xs k => xs[↑k] : (xs : List Nat) → Fin xs.length → Nat
+fun b => bif b then 1 else 2 : Bool → Nat

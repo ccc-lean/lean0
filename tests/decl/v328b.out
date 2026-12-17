@@ -1,0 +1,3 @@
+cg1 : ∀ (f : Nat → Nat) (a b : Nat), a = b → f a = f b
+ex2 : ∀ (f g : Nat → Nat → Nat), (∀ (x y : Nat), f x y = g x y) → f = g
+∀ (a b : List Nat), a <+: b → a <:+: b : Prop

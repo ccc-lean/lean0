@@ -1,0 +1,5 @@
+@cbDec : {c : Bool} → {t e : Prop} → [dT : Decidable t] → [dE : Decidable e] → Decidable (bif c then t else e)
+pairSum : Nat × Nat → Nat
+pairSum2 : Nat × Nat → Nat → Nat
+finToNat (n : Nat) (x : Fin n) : Nat
+decSub : ∀ (p : Prop) (a b : Decidable p), a = b

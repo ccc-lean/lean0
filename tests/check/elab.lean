@@ -231,3 +231,5 @@ class FI (m : Type u₁ → Type u₂) (ρ : Type u) (α : outParam (Type v)) (d
   forIn' {β} (x : ρ) (b : β) (f : (a : α) → a ∈ x → β → m (ForInStep β)) : m β
 end X
 #check @X.FI.forIn'
+#check fun (xs : List Nat) (k : Fin xs.length) => xs[k.val]
+#check fun (b : Bool) => bif b then 1 else 2
