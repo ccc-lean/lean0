@@ -449,7 +449,7 @@ structure PBR where
 
 -- v2.5 識別字裡不包含的 Unicode 符號：⟨ ⟩、箭頭、≤ ≥ ≠ ∧ ∨、¬ · « 等（下標 ₀ 與希臘字母仍可用）
 def isSymU (src : String) (pos : Nat) : Bool :=
-  (natEq (strByte src pos) 226 && (natEq (strByte src (pos + 1)) 128 || natEq (strByte src (pos + 1)) 134 || natEq (strByte src (pos + 1)) 135
+  (natEq (strByte src pos) 226 && (natEq (strByte src (pos + 1)) 128 || (natEq (strByte src (pos + 1)) 129 && natEq (strByte src (pos + 2)) 187) || natEq (strByte src (pos + 1)) 134 || natEq (strByte src (pos + 1)) 135
      || natEq (strByte src (pos + 1)) 136 || natEq (strByte src (pos + 1)) 137 || natEq (strByte src (pos + 1)) 138 || natEq (strByte src (pos + 1)) 159))
   || natEq (strByte src pos) 194 || (natEq (strByte src pos) 195 && natEq (strByte src (pos + 1)) 151)
 
@@ -607,6 +607,7 @@ def unicodeTok (src : String) (pos : Nat) : TP :=
   else if cp3 src pos == 14852008 then TP.mk (Tok.sym "⟨") (pos + 3)
   else if cp3 src pos == 14852009 then TP.mk (Tok.sym "⟩") (pos + 3)
   else if cp2 src pos == 49836 then TP.mk (Tok.sym "!") (pos + 2)
+  else if cp3 src pos == 14844347 && cp2 src (pos + 3) == 49849 then TP.mk (Tok.sym "⁻¹") (pos + 5)
   else if cp2 src pos == 52923 then TP.mk (Tok.id "fun") (pos + 2)
   else if natEq (scanIdent src pos) pos then TP.mk (Tok.sym (strSub src pos (pos + u8Len (strByte src pos)))) (pos + u8Len (strByte src pos))
   else TP.mk (Tok.id (strSub src pos (scanIdent src pos))) (scanIdent src pos)
@@ -741,6 +742,7 @@ partial def lexAt (src : String) (pos : Nat) (line : Nat) (acc : TL) : TL :=
   else if isSpace (strByte src pos) then lexAt src (pos + 1) line acc
   else if natEq (strByte src pos) 45 && natEq (strByte src (pos + 1)) 45 then lexAt src (skipLine src pos) (line + countNL src pos (skipLine src pos)) acc
   else if natEq (strByte src pos) 47 && natEq (strByte src (pos + 1)) 45 then lexAt src (skipBlock src (pos + 2)) (line + countNL src pos (skipBlock src (pos + 2))) acc
+  else if natEq (strByte src pos) 39 && !(natEq (strByte src (charEnd src pos - 1)) 39) then lexAt src (pos + 1) line (pushT src pos line (Tok.sym "'") acc)
   else if natEq (strByte src pos) 39 then lexAt src (charEnd src pos) (line + countNL src pos (charEnd src pos)) (pushT src pos line (Tok.id ("#C:" ++ natToStr (charCode src pos))) acc)
   else if natEq (strByte src pos) 114 && (natEq (strByte src (pos + 1)) 34 || natEq (strByte src (pos + 1)) 35) then
     (match rawTry src pos with
@@ -760,6 +762,9 @@ partial def lexAt (src : String) (pos : Nat) (line : Nat) (acc : TL) : TL :=
   else if natEq (strByte src pos) 34 then (match strBody src (pos + 1) "" with
     | SP.mk s p => lexAt src p (line + countNL src pos p) (pushT src pos line (Tok.str s) acc))
   else if natEq (strByte src pos) 35 && natEq (strByte src (pos + 1)) 91 then lexAt src (pos + 2) line (pushT src pos line (Tok.sym "#[") acc)
+  -- v3.30：BitVec 的 i#n、i#'h（# 前後都沒有空白）
+  else if natEq (strByte src pos) 35 && 0 < pos && !(isSpace (strByte src (pos - 1))) && !(natEq (strByte src (pos - 1)) 10) && natEq (strByte src (pos + 1)) 39 then lexAt src (pos + 2) line (pushT src pos line (Tok.sym "#'") acc)
+  else if natEq (strByte src pos) 35 && 0 < pos && !(isSpace (strByte src (pos - 1))) && !(natEq (strByte src (pos - 1)) 10) && !(isSpace (strByte src (pos + 1))) && !(natEq (strByte src (pos + 1)) 10) && isDigit (strByte src (pos - 1)) then lexAt src (pos + 1) line (pushT src pos line (Tok.sym "#bv") acc)
   else if natEq (strByte src pos) 46 && 0 < pos && (natEq (strByte src (pos - 1)) 41 || natEq (strByte src (pos - 1)) 93 || natEq (strByte src (pos - 1)) 34 || natEq (strByte src (pos - 1)) 39) && isIdStart (strByte src (pos + 1)) then lexAt src (pos + 1) line (pushT src pos line (Tok.sym "#dot") acc)
   else if natEq (strByte src pos) 46 && 0 < pos && (isDotcPrev (strByte src (pos - 1)) || (2 < pos && natEq (strByte src (pos - 3)) 226 && natEq (strByte src (pos - 2)) 159 && natEq (strByte src (pos - 1)) 168)) && isIdStart (strByte src (pos + 1)) then lexAt src (scanIdent src (pos + 1)) line (pushT src pos line (Tok.id ("#dotc:" ++ strSub src (pos + 1) (scanIdent src (pos + 1)))) acc)
   else if natEq (strByte src pos) 91 && 0 < pos && isIdxPrev (strByte src (pos - 1)) && !(isSym3Prev src pos) then lexAt src (pos + 1) line (pushT src pos line (Tok.sym "[idx") acc)
@@ -12868,15 +12873,18 @@ partial def qIotaRed (s : QS) (c : QE) : Option QE :=
                  let rhs := qeInstL (qeOf r.qfs (ofFld r.qfs a 2)) (qCLps r) (qlsL ls);
                  let margs := qeArgs maj;
                  some (qeMkApp rhs (ags.take (np + nm + nmi) ++ margs.drop (margs.length - nf) ++ ags.drop (mi + 1))))
-              | [] => none)
-           | _ =>
-             (let m0 := qNthE ags mi;
-              let mw := qWhnf s m0;
-              if !(qeEqS m0 mw) then some (qeMkApp (qeHead c) (ags.take mi ++ [mw] ++ ags.drop (mi + 1)))
-              else if ofScB r.qfs v 0 == 1 then qKRed s r (qeHead c) ls ags np ni mi
-              else if ni == 0 then qSRed s r n (qeHead c) ls ags np mi mw
-              else none))))
+              -- v3.30：主引數的頭是常數但不是建構子（如定理 Eq.symm h）：一樣走 K／結構 eta
+              | [] => if ofScB r.qfs v 0 == 1 then qKRed s r (qeHead c) ls ags np ni mi else none)
+           | _ => qIotaFall s r v n c ls ags np ni mi)))
   | _ => none
+
+partial def qIotaFall (s : QS) (r : QC) (v : Nat) (n : String) (c : QE) (ls : QLs) (ags : List QE) (np : Nat) (ni : Nat) (mi : Nat) : Option QE :=
+  (let m0 := qNthE ags mi;
+   let mw := qWhnf s m0;
+   if !(qeEqS m0 mw) then some (qeMkApp (qeHead c) (ags.take mi ++ [mw] ++ ags.drop (mi + 1)))
+   else if ofScB r.qfs v 0 == 1 then qKRed s r (qeHead c) ls ags np ni mi
+   else if ni == 0 then qSRed s r n (qeHead c) ls ags np mi mw
+   else none)
 
 -- v3.27：結構型別的 eta（Lean 的 toCtorWhenStructure）：主引數是型別為結構的區域變數 x 時換成 mk ps x.1 … x.n；
 -- 遞迴的型別、Prop 的結構不做
@@ -13773,7 +13781,7 @@ def qIsKwd (s : String) : Bool :=
   strEq s "fun" || strEq s "λ" || strEq s "Type" || strEq s "Sort" || strEq s "Prop" || strEq s "∀" || strEq s "forall"
 
 def qIsTermKw (s : String) : Bool :=
-  strEq s "if" || strEq s "bif" || strEq s "then" || strEq s "else" || strEq s "let" || strEq s "have" || strEq s "show" || strEq s "from" || strEq s "in" || strEq s "do" || strEq s "with" || strEq s "by" || strEq s "match" || strEq s "where" || strEq s "for" || strEq s "unless" || strEq s "return" || strEq s "mut" || strEq s "break" || strEq s "continue"
+  strEq s "if" || strEq s "bif" || strEq s "then" || strEq s "else" || strEq s "let" || strEq s "have" || strEq s "letI" || strEq s "haveI" || strEq s "show" || strEq s "from" || strEq s "in" || strEq s "do" || strEq s "with" || strEq s "by" || strEq s "match" || strEq s "where" || strEq s "termination_by" || strEq s "decreasing_by" || strEq s "for" || strEq s "unless" || strEq s "return" || strEq s "mut" || strEq s "break" || strEq s "continue"
 
 def qIsOpSym (s : String) : Bool :=
   strEq s "⋀" || strEq s "⋁" || strEq s "≭" || strEq s "↔" || strEq s "∘" || strEq s "×" || strEq s "∣" || strEq s "∈" || strEq s "∉" || strEq s "≍" || strEq s "•" || strEq s "▸" || strEq s "⊕" || strEq s "≈" || strEq s "⊆" || strEq s "⊂" || strEq s "⊇" || strEq s "⊃" || startsWith s "⁅"
@@ -13785,6 +13793,9 @@ def qTPos (ts : TL) : Nat :=
   | TL.nil => 0
 
 def qTCol (ts : TL) : Nat := (qTPos ts % 1048576) / 2
+
+-- v3.30：i..n（剖析器裡用，qRangeN 在後面）
+partial def qRangeP (i : Nat) (n : Nat) : List Nat := if i > n then [] else i :: qRangeP (i + 1) n
 
 def qTLineStart (ts : TL) : Bool := (qTPos ts % 2) == 1
 
@@ -13848,7 +13859,7 @@ def qStartsAtom (ts : TL) : Bool :=
   | Tok.id s => startsWith s "⁅uL" || !(strEq s "fun" || strEq s "λ" || strEq s "∀" || strEq s "∃" || strEq s "forall" || strEq s "⌐" || qIsOpSym s || qIsTermKw s)
   | Tok.num _ => true
   | Tok.str _ => true
-  | Tok.sym s => strEq s "(" || strEq s "@" || strEq s "_" || strEq s "[" || strEq s "·" || strEq s "{" || strEq s "⟨" || strEq s "∅" || strEq s ".." || strEq s "↑" || startsWith s "*..." || (strEq s "." && qTok (restOf ts) "." && !(qStartsAtom1 (restOf (restOf ts))))
+  | Tok.sym s => strEq s "(" || strEq s "@" || strEq s "_" || strEq s "[" || strEq s "#[" || strEq s "·" || strEq s "{" || strEq s "⟨" || strEq s "∅" || strEq s ".." || strEq s "↑" || startsWith s "*..." || (strEq s "." && qTok (restOf ts) "." && !(qStartsAtom1 (restOf (restOf ts))))
   | Tok.eof => false
 
 -- 中綴運算子：符號、優先序、右邊的優先序、種類、函式
@@ -14183,10 +14194,13 @@ partial def qpTerm (ts : TL) : QP :=
   else if qTok ts "private" then qpTerm (restOf ts)
   else if qTok ts "nofun" then QP.mk (QX.fn "a" 0 QX.hole (QX.mt (qxsOf [QX.id "a" false]) QAl.nil)) (restOf ts)
   else if qTok ts "do" then qpDo (restOf ts)
-  else if qTok ts "let" || qTok ts "have" then qpLet (restOf ts) (qTok ts "have") (qTCol ts)
+  else if qTok ts "let" || qTok ts "have" || qTok ts "letI" || qTok ts "haveI" then qpLet (restOf ts) (qTok ts "have" || qTok ts "haveI") (qTCol ts)
   else if qTok ts "show" then
     (let t := qpTerm (restOf ts);
      if qTok t.pr "from" then (let e := qpTerm (restOf t.pr); QP.mk (QX.app (QX.app (QX.id "‹show›" false) t.px) e.px) e.pr)
+     -- v3.30：show T by tac
+     else if qTok t.pr "by" then (match qTacBlk (restOf t.pr) with
+       | (b, r) => QP.mk (QX.app (QX.app (QX.id "‹show›" false) t.px) (QX.tac b)) r)
      else QP.mk (QX.err "show 後面需要 from") t.pr)
   else qpArrow ts
 
@@ -14240,13 +14254,18 @@ partial def qpAlts (ts : TL) : QPA := qpAltsC ts (qTCol ts)
 -- 這樣巢狀 match 的分支不會吃掉外層較左邊的分支。
 partial def qpAltsC (ts : TL) (col : Nat) : QPA :=
   if qTok ts "|" && qTCol ts >= col then
-    (let ps := qpMatchDs (restOf ts) [];
-     if !(qTok ps.prl "=>") then QPA.mk (QAl.cons QXs.nil (QX.err "match 分支需要 =>") QAl.nil) ps.prl
+    (let pss := qpAltPats (restOf ts) [];
+     if !(qTok pss.snd "=>") then QPA.mk (QAl.cons QXs.nil (QX.err "match 分支需要 =>") QAl.nil) pss.snd
      else
-       (let r := qpTerm (restOf ps.prl);
+       (let r := qpTerm (restOf pss.snd);
         let rest := qpAltsC r.pr col;
-        QPA.mk (QAl.cons (qxsOf ps.pxs) r.px rest.palts) rest.par))
+        QPA.mk (pss.fst.foldr (fun ps acc => QAl.cons (qxsOf ps) r.px acc) rest.palts) rest.par))
   else QPA.mk QAl.nil ts
+
+-- v3.30：| p1 | p2 => rhs（多個樣式共用右邊）
+partial def qpAltPats (ts : TL) (acc : List (List QX)) : (List (List QX) × TL) :=
+  (let ps := qpMatchDs ts [];
+   if qTok ps.prl "|" then qpAltPats (restOf ps.prl) (ps.pxs :: acc) else ((ps.pxs :: acc).reverse, ps.prl))
 
 -- if c then t else e → ite；if h : c then t else e → dite
 partial def qpIf (ts : TL) : QP :=
@@ -14266,8 +14285,18 @@ partial def qpIf (ts : TL) : QP :=
 
 -- let x : T := v; b（have 的名稱加上 ⁑ 標記）
 partial def qpLet (ts : TL) (hv : Bool) (col : Nat) : QP :=
-  if qTok ts "⟨" then
-    -- v3.18：let ⟨a, b⟩ := v; e 是 match v with | ⟨a, b⟩ => e
+  if qTok ts "rec" then
+    -- v3.30：let rec g 綁定子 : T := v（或 | 分支）；本體：產生 QX.lt "‹rec›g"，宣告時再拆成輔助常數 f.g
+    (let r0 := restOf ts;
+     let r1 := if qTok r0 "@[" then qSkipBr (restOf r0) 0 else if qTok r0 "@" && (qTok (restOf r0) "[" || qTok (restOf r0) "[idx") then qSkipBr (restOf (restOf r0)) 0 else r0;
+     let d := qpRecDef r1 col;
+     let ts2 := if qTok d.pr ";" then restOf d.pr else d.pr;
+     let b := qpTerm ts2;
+     match d.px with
+     | QX.lt n t v _ => QP.mk (QX.lt n t v b.px) b.pr
+     | e => QP.mk e d.pr)
+  else if qTok ts "⟨" || (qTok ts "(" && !(qTok (restOf (restOf ts)) ":")) then
+    -- v3.18：let ⟨a, b⟩ := v; e 是 match v with | ⟨a, b⟩ => e（v3.30：也接受 let (a, b) := v）
     (let pa := qpAtom ts;
      if !(qTok pa.pr ":=") then QP.mk (QX.err "let 需要 :=") pa.pr
      else
@@ -14306,6 +14335,70 @@ partial def qpLet (ts : TL) (hv : Bool) (col : Nat) : QP :=
       let b := qpTerm ts2;
       QP.mk (QX.lt (if hv then nm ++ "⁑" else nm) ty.px v.px b.px) b.pr))
 
+-- v3.30：termination_by／decreasing_by 後綴：跳到 where 或結尾（lean0 不檢查終止性）
+partial def qSkipTermSfx (ts : TL) : TL :=
+  if qTok ts "termination_by" || qTok ts "decreasing_by" then qSkipTermGo (restOf ts) else ts
+
+partial def qSkipTermGo (ts : TL) : TL :=
+  if isEof (tokOf ts) || qTok ts "where" then ts else qSkipTermGo (restOf ts)
+
+-- v3.30：let rec／where 的一個輔助定義：名稱、綁定子、: T、:= v 或 | 分支（切到 col 欄或更左邊開頭的行）
+-- 結果是 QX.lt "‹rec›g" (∀ 綁定子, T) (fun 綁定子 => v) _，剩下的記號在 pr
+partial def qpRecDef (ts : TL) (col : Nat) : QP :=
+  (let g := idText (tokOf ts);
+   let pb := qpBinders (restOf ts) [];
+   let ty0 := if qTok pb.pbr ":" then qpTerm (restOf pb.pbr) else QP.mk QX.hole pb.pbr;
+   let ty := (match ty0.px with
+     | QX.hole => if pb.pbs.isEmpty then QX.hole else qMkPi pb.pbs QX.hole
+     | t => qMkPi pb.pbs t);
+   if strEq g "" then QP.mk (QX.err "let rec 需要名稱") ts
+   else if qTok ty0.pr "|" then
+     (let cut := qTCutColB ty0.pr col 0 TL.nil;
+      let al := qpAlts (cut.fst);
+      let n := (match al.palts with
+        | QAl.cons ps _ _ => (qxsL ps).length
+        | QAl.nil => 0);
+      let xs := (qRangeP 1 n).map (fun i => "x‹" ++ toString i ++ "›");
+      let v0 := xs.foldr (fun x acc => QX.fn (x ++ "._@.0") 9 QX.hole acc) (QX.mt (qxsOf (xs.map (fun x => QX.id (x ++ "✝") false))) al.palts);
+      if !(isEof (tokOf (qSkipTermSfx al.par))) then QP.mk (QX.err ("無法剖析 " ++ qTokStr (tokOf al.par))) cut.snd
+      else QP.mk (QX.lt ("‹rec›" ++ g) ty (qMkFn pb.pbs v0) QX.hole) cut.snd)
+   else if qTok ty0.pr ":=" then
+     (let cut := qTCutCol (restOf ty0.pr) col 0 TL.nil;
+      let v0 := qpTerm (cut.fst);
+      if !(isEof (tokOf (qSkipTermSfx v0.pr))) then QP.mk (QX.err ("無法剖析 " ++ qTokStr (tokOf v0.pr))) cut.snd
+      else QP.mk (QX.lt ("‹rec›" ++ g) ty (qMkFn pb.pbs v0.px) QX.hole) cut.snd)
+   else QP.mk (QX.err "let rec 需要 :=") ty0.pr)
+
+-- v3.30：def 的 where 子句：一串輔助定義（每個前面可以有 @[…] 屬性與修飾字）
+partial def qpWhereCls (ts : TL) (acc : List QX) : (List QX × TL) :=
+  if qTok ts "@[" || (qTok ts "@" && (qTok (restOf ts) "[" || qTok (restOf ts) "[idx")) then qpWhereCls (qSkipBr (if qTok ts "@[" then restOf ts else restOf (restOf ts)) 0) acc
+  else if qTok ts "private" || qTok ts "protected" || qTok ts "noncomputable" || qTok ts "partial" || qTok ts "unsafe" then qpWhereCls (restOf ts) acc
+  else if qTok ts "termination_by" || qTok ts "decreasing_by" then qpWhereCls (qTCutCol (restOf ts) (qTCol ts) 0 TL.nil).snd acc
+  else if qTok ts "deriving" then (acc.reverse, ts)
+  else
+    (match tokOf ts with
+     | Tok.id n => if qIsKwd n then (acc.reverse, ts) else
+       (let d := qpRecDef ts (if qTLineStart ts then qTCol ts else 0);
+        match d.px with
+        | QX.err _ => ((d.px :: acc).reverse, d.pr)
+        | _ => qpWhereCls d.pr (d.px :: acc))
+     | _ => (acc.reverse, ts))
+
+-- @[ 之後跳到對應的 ]
+partial def qSkipBr (ts : TL) (d : Nat) : TL :=
+  if isEof (tokOf ts) then ts
+  else if qTok ts "]" && d == 0 then restOf ts
+  else qSkipBr (restOf ts) (if qTOpen ts then d + 1 else if qTClose ts then d - 1 else d)
+
+-- v3.30：同上，但 col 欄（或更右邊）開頭的 | 不切（where 的分支可以和名稱同一欄）
+partial def qTCutColB (ts : TL) (col : Nat) (d : Nat) (acc : TL) : (TL × TL) :=
+  if isEof (tokOf ts) then (qTRevGo acc TL.nil, ts)
+  else if d == 0 && qTLineStart ts && qTCol ts <= col && !(qTok ts "|" && qTCol ts >= col) then (qTRevGo acc TL.nil, ts)
+  else
+    (match ts with
+     | TL.cons t p r => qTCutColB r col (if qTOpen ts then d + 1 else if qTClose ts then d - 1 else d) (TL.cons t p acc)
+     | TL.nil => (qTRevGo acc TL.nil, TL.nil))
+
 -- 切到下一個在 col 欄或更左邊開頭的行（Lean 的 checkColGt）
 partial def qTCutCol (ts : TL) (col : Nat) (d : Nat) (acc : TL) : (TL × TL) :=
   if isEof (tokOf ts) then (qTRevGo acc TL.nil, ts)
@@ -14337,8 +14430,8 @@ partial def qpDoSeq (ts : TL) : QP :=
 -- 元素：let／let mut／have（種類 0／1／2）、let x ← e（3／4）、x := e（5）、x ← e（6）放在 QX.lt 的本體 QX.num；
 -- return／break／continue／if／unless／for 用標記名稱的套用
 partial def qpDoEl (ts : TL) : QP :=
-  if qTok ts "let" || qTok ts "have" then
-    (let hv := qTok ts "have";
+  if qTok ts "let" || qTok ts "have" || qTok ts "letI" || qTok ts "haveI" then
+    (let hv := qTok ts "have" || qTok ts "haveI";
      let mt := qTok (restOf ts) "mut";
      let ts1 := if mt then restOf (restOf ts) else restOf ts;
      match tokOf ts1 with
@@ -14351,7 +14444,13 @@ partial def qpDoEl (ts : TL) : QP :=
            let v := if qTok r0 "if" || qTok r0 "match" || qTok r0 "do" then qpDoEl r0 else qpTerm r0;
            QP.mk (QX.lt n ty.px v.px (QX.num (if mt then 4 else 3))) v.pr)
         else QP.mk (QX.err "do 的 let 需要 := 或 ←") ty.pr)
-     | _ => QP.mk (QX.err "do 的 let 需要名稱") ts1)
+     | _ =>
+       -- v3.30：do 裡的匿名 have : T := v（名稱 this）
+       if hv && (qTok ts1 ":" || qTok ts1 ":=") then
+         (let ty := if qTok ts1 ":" then qpTerm (restOf ts1) else QP.mk QX.hole ts1;
+          if qTok ty.pr ":=" then (let v := qpTerm (restOf ty.pr); QP.mk (QX.lt "this" ty.px v.px (QX.num 2)) v.pr)
+          else QP.mk (QX.err "do 的 have 需要 :=") ty.pr)
+       else QP.mk (QX.err "do 的 let 需要名稱") ts1)
   else if qTok ts "return" then
     (if isEofTL (restOf ts) || qTok (restOf ts) ";" then QP.mk (QX.app (QX.id "‹ret›" false) (QX.id "Unit.unit" false)) (restOf ts)
      else (let e := qpTerm (restOf ts); QP.mk (QX.app (QX.id "‹ret›" false) e.px) e.pr))
@@ -14499,7 +14598,7 @@ partial def qBdTyped (bs : List QBd) : Bool :=
 
 -- 開頭：fun／∀、前綴運算子、依值箭頭或函式套用
 partial def qpLead (ts : TL) : QP :=
-  if qTok ts "fun" || qTok ts "λ" || qTok ts "∀" || qTok ts "forall" || qTok ts "match" || qTok ts "∃" || qTok ts "exists" || qTok ts "let" || qTok ts "have" || qTok ts "if" || qTok ts "bif" || qTok ts "show" then qpTerm ts
+  if qTok ts "fun" || qTok ts "λ" || qTok ts "∀" || qTok ts "forall" || qTok ts "match" || qTok ts "∃" || qTok ts "exists" || qTok ts "let" || qTok ts "have" || qTok ts "letI" || qTok ts "haveI" || qTok ts "if" || qTok ts "bif" || qTok ts "show" then qpTerm ts
   else if qTok ts "-" then (let a := qpOp (restOf ts) 75; QP.mk (QX.uop "Neg.neg" a.px) a.pr)
   else if qTok ts "⌐" then (let a := qpOp (restOf ts) 40; QP.mk (QX.app (QX.id "Not" false) a.px) a.pr)
   else if qTok ts "!" then (let a := qpOp (restOf ts) 40; QP.mk (QX.app (QX.id "not" false) a.px) a.pr)
@@ -14548,7 +14647,10 @@ partial def qpAtom (ts : TL) : QP := qpPost (qpAtom0 ts)
 
 -- 後綴欄位記號 e.f
 partial def qpPost (p : QP) : QP :=
-  if qTok p.pr "." || qTok p.pr "#dot" then
+  if qTok p.pr "⁻¹" then qpPost (QP.mk (QX.app (QX.id "Inv.inv" false) p.px) (restOf p.pr))
+  else if qTok p.pr "#bv" then (let w := qpAtom (restOf p.pr); qpPost (QP.mk (QX.app (QX.app (QX.id "BitVec.ofNat" false) w.px) p.px) w.pr))
+  else if qTok p.pr "#'" then (let h := qpAtom (restOf p.pr); qpPost (QP.mk (QX.app (QX.app (QX.id "BitVec.ofNatLT" false) p.px) h.px) h.pr))
+  else if qTok p.pr "." || qTok p.pr "#dot" then
     (match tokOf (restOf p.pr) with
      | Tok.id f => qpPost (QP.mk ((f.splitOn ".").foldl (fun acc g => QX.dot acc g) p.px) (restOf (restOf p.pr)))
      | Tok.num k => qpPost (QP.mk (QX.dot p.px (if k == 1 then "fst" else if k == 2 then "snd" else toString k)) (restOf (restOf p.pr)))
@@ -14560,6 +14662,9 @@ partial def qpPost (p : QP) : QP :=
        (let r := restOf i.pr;
         if qTok r "!" then qpPost (QP.mk (QX.app (QX.app (QX.id "GetElem?.getElem!" false) p.px) i.px) (restOf r))
         else if qTok r "?" then qpPost (QP.mk (QX.app (QX.app (QX.id "GetElem?.getElem?" false) p.px) i.px) (restOf r))
+        else if qTok r "'" then
+          (let h := qpAtom (restOf r);
+           qpPost (QP.mk (QX.app (QX.app (QX.app (QX.id "GetElem.getElem" false) p.px) i.px) h.px) h.pr))
         else qpPost (QP.mk (QX.app (QX.app (QX.app (QX.id "GetElem.getElem" false) p.px) i.px) (QX.id "‹get_elem›" false)) r)))
   else p
 
@@ -25144,7 +25249,7 @@ partial def qCmdSplit (ls : List String) (cur : String) (inBlk : Bool) (acc : Li
     if inBlk then qCmdSplit r cur ((l.splitOn "-/").length < 2) acc
     else if startsWith l "/-" then qCmdSplit r cur ((l.splitOn "-/").length < 2) acc
     else if startsWith l "--" || strEq l "" then qCmdSplit r cur false acc
-    else if startsWith l " " || startsWith l "\t" || startsWith l "|" then qCmdSplit r (if strEq cur "" then "" else cur ++ "\n" ++ l) false acc
+    else if startsWith l " " || startsWith l "\t" || startsWith l "|" || strEq l "where" || startsWith l "where " || strEq l "termination_by" || startsWith l "termination_by " || strEq l "decreasing_by" || startsWith l "decreasing_by " then qCmdSplit r (if strEq cur "" then "" else cur ++ "\n" ++ l) false acc
     else qCmdSplit r l false (if strEq cur "" then acc else cur :: acc)
 
 def qFreshS (env : QEnv) : QS := QS.mk env [] [] [] [] 1 "" [] 0 false 0 0 [] false "" 0 1 [] [] 0 [] [] 0 [] []
@@ -26154,6 +26259,195 @@ def qEqnsFn (al : QAl) : QX :=
    let xs := (qRangeN 1 n).map (fun i => "x‹" ++ toString i ++ "›");
    xs.foldr (fun x acc => QX.fn (x ++ "._@.0") 9 QX.hole acc) (QX.mt (qxsOf (xs.map (fun x => QX.id (x ++ "✝") false))) al))
 
+-- ---- v3.30：let rec／where 的輔助定義拆成 f.g（Lean 的 MutualClosure：只帶走用到的外層參數）----
+structure QLR where
+  lrn : String
+  lrt : QX
+  lrv : QX
+  deriving Inhabited
+
+structure QLRX where
+  lrs : List QLR
+  lrx : QX
+  deriving Inhabited
+
+mutual
+partial def qLetRecX (x : QX) : QLRX :=
+  match x with
+  | QX.lt n t v b =>
+    (let rb := qLetRecX b;
+     if startsWith n "‹rec›" then QLRX.mk (QLR.mk (strSub n (strLen "‹rec›") (strLen n)) t v :: rb.lrs) rb.lrx
+     else (let rv := qLetRecX v; QLRX.mk (rv.lrs ++ rb.lrs) (QX.lt n t rv.lrx rb.lrx)))
+  | QX.fn n bi t b => (let rb := qLetRecX b; QLRX.mk rb.lrs (QX.fn n bi t rb.lrx))
+  | QX.app f a => (let rf := qLetRecX f; let ra := qLetRecX a; QLRX.mk (rf.lrs ++ ra.lrs) (QX.app rf.lrx ra.lrx))
+  | QX.ascr e t => (let re := qLetRecX e; QLRX.mk re.lrs (QX.ascr re.lrx t))
+  | QX.mt ds al => (let ra := qLetRecAl al; QLRX.mk ra.fst (QX.mt ds ra.snd))
+  | _ => QLRX.mk [] x
+
+partial def qLetRecAl (al : QAl) : (List QLR × QAl) :=
+  match al with
+  | QAl.nil => ([], QAl.nil)
+  | QAl.cons ps r rest =>
+    (let rr := qLetRecX r;
+     let rt := qLetRecAl rest;
+     (rr.lrs ++ rt.fst, QAl.cons ps rr.lrx rt.snd))
+end
+
+-- tactic 區塊裡的識別字
+partial def qTLIds (ts : TL) (acc : List String) : List String :=
+  match ts with
+  | TL.nil => acc
+  | TL.cons t _ r => qTLIds r (match t with
+    | Tok.id n => n :: (match n.splitOn "." with
+      | h :: _ :: _ => h :: acc
+      | _ => acc)
+    | _ => acc)
+
+-- 項裡（含 match 分支與 tactic 區塊）出現的名稱
+mutual
+partial def qxIdsT (x : QX) (acc : List String) : List String :=
+  match x with
+  | QX.id n _ => n :: (match n.splitOn "." with
+    | h :: _ :: _ => h :: acc
+    | _ => acc)
+  | QX.app f a => qxIdsT a (qxIdsT f acc)
+  | QX.fn n _ t b => (qxIdsT b []).filter (fun m => !(strEq m n) && !(strEq (m ++ "._@.0") n)) ++ qxIdsT t acc
+  | QX.pi n _ t b => (qxIdsT b []).filter (fun m => !(strEq m n)) ++ qxIdsT t acc
+  | QX.ascr e t => qxIdsT t (qxIdsT e acc)
+  | QX.dot e _ => qxIdsT e acc
+  | QX.bop _ _ a b => qxIdsT b (qxIdsT a acc)
+  | QX.uop _ a => qxIdsT a acc
+  | QX.lt n t v b => (qxIdsT b []).filter (fun m => !(strEq m n) && !(strEq (m ++ "⁑") n)) ++ qxIdsT v (qxIdsT t acc)
+  | QX.mt ds al => qxIdsTAl al ((qxsL ds).foldl (fun a d => qxIdsT d a) acc)
+  | QX.tac ts => qTLIds ts acc
+  | QX.dob es k lc _ => qxIdsTK lc (qxIdsTK k ((qxsL es).foldl (fun a d => qxIdsT d a) acc))
+  | _ => acc
+
+partial def qxIdsTK (k : QDK) (acc : List String) : List String :=
+  match k with
+  | QDK.pur => acc
+  | QDK.jmp _ _ _ rt => qxIdsT rt acc
+  | QDK.rst es k2 _ _ rt => qxIdsT rt (qxIdsTK k2 ((qxsL es).foldl (fun a d => qxIdsT d a) acc))
+  | QDK.lp _ _ rt => qxIdsT rt acc
+
+partial def qxIdsTAl (al : QAl) (acc : List String) : List String :=
+  match al with
+  | QAl.nil => acc
+  | QAl.cons ps r rest =>
+    (let pv := (qxsL ps).foldl (fun a d => qxIdsT d a) [];
+     qxIdsTAl rest ((qxIdsT r []).filter (fun m => !(qMem pv m)) ++ acc))
+end
+
+-- 名稱換成項（含 match 分支與 tactic 區塊；tactic 區塊裡換成記號 ( 項的記號 )）
+def qTLRep (m : List (String × TL)) (n : String) : Option TL :=
+  match m.find? (fun p => strEq p.fst n) with
+  | some p => some p.snd
+  | none => none
+
+partial def qTLApp (xs : TL) (ys : TL) : TL :=
+  match xs with
+  | TL.nil => ys
+  | TL.cons t p r => TL.cons t p (qTLApp r ys)
+
+-- 插入的記號：第一個用原本的位置，其餘不是行首
+partial def qTLPos (xs : TL) (p : Nat) : TL :=
+  match xs with
+  | TL.nil => TL.nil
+  | TL.cons t _ r => TL.cons t p (qTLPos r (p - p % 2))
+
+partial def qTLSub (m : List (String × TL)) (ts : TL) : TL :=
+  match ts with
+  | TL.nil => TL.nil
+  | TL.cons t p r =>
+    (match t with
+     | Tok.id n => (match qTLRep m n with
+       | some ys => qTLApp (qTLPos ys p) (qTLSub m r)
+       | none => TL.cons t p (qTLSub m r))
+     | _ => TL.cons t p (qTLSub m r))
+
+mutual
+partial def qxRecSub (m : List (String × QX)) (mt : List (String × TL)) (x : QX) : QX :=
+  match x with
+  | QX.id n _ => (match qxSubL m n with | some v => v | none => x)
+  | QX.app f a => QX.app (qxRecSub m mt f) (qxRecSub m mt a)
+  | QX.fn n bi t b => QX.fn n bi (qxRecSub m mt t) (qxRecSub (qxSubDrop m n) mt b)
+  | QX.pi n bi t b => QX.pi n bi (qxRecSub m mt t) (qxRecSub (qxSubDrop m n) mt b)
+  | QX.ascr e t => QX.ascr (qxRecSub m mt e) (qxRecSub m mt t)
+  | QX.dot e f => QX.dot (qxRecSub m mt e) f
+  | QX.bop k f a b => QX.bop k f (qxRecSub m mt a) (qxRecSub m mt b)
+  | QX.uop f a => QX.uop f (qxRecSub m mt a)
+  | QX.lt n t v b => QX.lt n (qxRecSub m mt t) (qxRecSub m mt v) (qxRecSub (qxSubDrop m n) mt b)
+  | QX.mt ds al => QX.mt (qxsOf ((qxsL ds).map (fun d => qxRecSub m mt d))) (qxRecSubAl m mt al)
+  | QX.tac ts => QX.tac (qTLSub mt ts)
+  | QX.dob es k lc ms => QX.dob (qxsOf ((qxsL es).map (fun d => qxRecSub m mt d))) (qxRecSubK m mt k) (qxRecSubK m mt lc) ms
+  | _ => x
+
+partial def qxRecSubK (m : List (String × QX)) (mt : List (String × TL)) (k : QDK) : QDK :=
+  match k with
+  | QDK.pur => QDK.pur
+  | QDK.jmp jp ms rn rt => QDK.jmp jp ms rn (qxRecSub m mt rt)
+  | QDK.rst es k2 ms rn rt => QDK.rst (qxsOf ((qxsL es).map (fun d => qxRecSub m mt d))) (qxRecSubK m mt k2) ms rn (qxRecSub m mt rt)
+  | QDK.lp ms r rt => QDK.lp ms r (qxRecSub m mt rt)
+
+partial def qxRecSubAl (m : List (String × QX)) (mt : List (String × TL)) (al : QAl) : QAl :=
+  match al with
+  | QAl.nil => QAl.nil
+  | QAl.cons ps r rest => QAl.cons ps (qxRecSub m mt r) (qxRecSubAl m mt rest)
+end
+
+-- 外層參數裡被用到的（含被用到的參數型別裡用到的），照原本順序
+-- （instance 參數：型別裡的名稱都被帶走時也帶走，同 variable 的規則）
+def qLRCaps (bs : List QBd) (ids : List String) : List QBd := qPickVars bs ids
+
+-- 輔助定義 g 的呼叫：f.g (c := c) …（只傳有名字的參數，匿名的 instance 參數交給合成）
+def qLRCall (full : String) (cs : List QBd) : QX :=
+  (cs.filter (fun d => !(strEq d.bn "") && !(endsWithS d.bn "✝") && !(startsWith d.bn "inst"))).foldl (fun acc d => QX.app acc (QX.app (QX.id ("‹na›" ++ d.bn) false) (QX.id d.bn false))) (QX.id full false)
+
+def qLRCallT (full : String) (cs : List QBd) : TL :=
+  (let ns := (cs.filter (fun d => !(strEq d.bn "") && !(endsWithS d.bn "✝") && !(startsWith d.bn "inst"))).map (fun d => d.bn);
+   let inner := ns.foldr (fun n acc => TL.cons (Tok.sym "(") 0 (TL.cons (Tok.id n) 0 (TL.cons (Tok.sym ":=") 0 (TL.cons (Tok.id n) 0 (TL.cons (Tok.sym ")") 0 acc))))) (TL.cons (Tok.sym ")") 0 TL.nil);
+   TL.cons (Tok.sym "(") 0 (TL.cons (Tok.id full) 0 inner))
+
+-- 依序 elaborate 輔助定義，再 elaborate 本體
+def qDeclRecGo (o : QCO) (kind : Nat) (red : Bool) (xs : List (String × List QBd × QX × QX)) (acc : String) : QCO :=
+  match xs with
+  | [] => QCO.mk o.ost acc o.ovars o.ostk
+  | x :: r =>
+    (let o2 := qDeclElab o.ost kind red x.fst x.snd.fst x.snd.snd.fst x.snd.snd.snd o.ovars o.ostk;
+     qDeclRecGo o2 kind red r (acc ++ o2.ostr))
+
+def qDeclRec (s : QS) (kind : Nat) (red : Bool) (nm : String) (bs : List QBd) (ty : QX) (v : QX) (wh : List QX) (vs : List QBd) (stk : List QSc) : QCO :=
+  (let ex := qLetRecX v;
+   let whs := wh.filterMap (fun w => (match w with
+     | QX.lt n t x _ => some (QLR.mk (strSub n (strLen "‹rec›") (strLen n)) t x)
+     | _ => none));
+   let lrs := ex.lrs ++ whs;
+   match wh.find? (fun w => (match w with
+     | QX.err _ => true
+     | _ => false)) with
+   | some (QX.err e) => QCO.mk s (nm ++ ": 錯誤: " ++ e ++ "\n") vs stk
+   | _ =>
+   if lrs.isEmpty then qDeclElab s kind red nm bs ty v vs stk
+   else
+     (let gs := lrs.map (fun l => l.lrn);
+      let base := lrs.map (fun l => (l.lrn, (qxIdsT l.lrv (qxIdsT l.lrt [])).filter (fun n => !(qMem gs n)), (qxIdsT l.lrv []).filter (fun n => qMem gs n)));
+      -- 呼叫別的輔助定義時，也要帶走它用到的參數（做兩輪）
+      let ids1 := base.map (fun b => (b.fst, b.snd.fst ++ (b.snd.snd.foldl (fun a g => (match base.find? (fun c => strEq c.fst g) with
+        | some c => c.snd.fst ++ a
+        | none => a)) [])));
+      let ids2 := ids1.map (fun b => (b.fst, b.snd ++ ((base.find? (fun c => strEq c.fst b.fst)).map (fun c => c.snd.snd.foldl (fun a g => (match ids1.find? (fun e => strEq e.fst g) with
+        | some e => e.snd ++ a
+        | none => a)) [])).getD []));
+      let caps := ids2.map (fun b => (b.fst, qLRCaps bs b.snd));
+      let kd := if kind == 9 then 1 else kind;
+      let pre := if kind == 9 then "_example" else nm;
+      let m := caps.map (fun c => (c.fst, qLRCall (pre ++ "." ++ c.fst) c.snd));
+      let mt := caps.map (fun c => (c.fst, qLRCallT (pre ++ "." ++ c.fst) c.snd));
+      let auxs := lrs.map (fun l => (pre ++ "." ++ l.lrn, ((caps.find? (fun c => strEq c.fst l.lrn)).map (fun c => c.snd)).getD [], qxRecSub m mt l.lrt, qxRecSub m mt l.lrv));
+      let o1 := qDeclRecGo (QCO.mk s "" vs stk) kd red auxs "";
+      let o2 := qDeclElab o1.ost kind red nm bs ty (qxRecSub m mt ex.lrx) o1.ovars o1.ostk;
+      QCO.mk o2.ost (o1.ostr ++ o2.ostr) o2.ovars o2.ostk))
+
 def qDeclCmd (s : QS) (kind : Nat) (red : Bool) (ts : TL) (vs : List QBd) (stk : List QSc) : QCO :=
   (let nm := if kind == 9 then "example" else idText (tokOf ts);
    if strEq nm "" then QCO.mk s "錯誤: 宣告需要名稱\n" vs stk
@@ -26167,13 +26461,17 @@ def qDeclCmd (s : QS) (kind : Nat) (red : Bool) (ts : TL) (vs : List QBd) (stk :
            | QAl.nil => 0);
          let xs := (qRangeN 1 n).map (fun i => "x‹" ++ toString i ++ "›");
          let v := xs.foldr (fun x acc => QX.fn (x ++ "._@.0") 9 QX.hole acc) (QX.mt (qxsOf (xs.map (fun x => QX.id (x ++ "✝") false))) al.palts);
-         if !(isEof (tokOf al.par)) then QCO.mk s (nm ++ ": 錯誤: 無法剖析 " ++ qTokStr (tokOf al.par) ++ "\n") vs stk
-         else qDeclElab s kind red nm b.pbs tyP.px v vs stk)
+         let pr1 := qSkipTermSfx al.par;
+         let wh := if qTok pr1 "where" then qpWhereCls (restOf pr1) [] else ([], pr1);
+         if !(isEof (tokOf wh.snd)) then QCO.mk s (nm ++ ": 錯誤: 無法剖析 " ++ qTokStr (tokOf wh.snd) ++ "\n") vs stk
+         else qDeclRec s kind red nm b.pbs tyP.px v wh.fst vs stk)
       else if !(qTok tyP.pr ":=") then QCO.mk s (nm ++ ": 錯誤: 需要 :=，看到 " ++ qTokStr (tokOf tyP.pr) ++ "\n") vs stk
       else
         (let v := qpTerm (restOf tyP.pr);
-         if !(isEof (tokOf v.pr)) then QCO.mk s (nm ++ ": 錯誤: 無法剖析 " ++ qTokStr (tokOf v.pr) ++ "\n") vs stk
-         else qDeclElab s kind red nm b.pbs tyP.px v.px vs stk)))
+         let pr1 := qSkipTermSfx v.pr;
+         let wh := if qTok pr1 "where" then qpWhereCls (restOf pr1) [] else ([], pr1);
+         if !(isEof (tokOf wh.snd)) then QCO.mk s (nm ++ ": 錯誤: 無法剖析 " ++ qTokStr (tokOf wh.snd) ++ "\n") vs stk
+         else qDeclRec s kind red nm b.pbs tyP.px v.px wh.fst vs stk)))
 
 -- 一串名稱（open A B、universe u v）
 partial def qIdList (ts : TL) (acc : List String) : List String :=
@@ -28961,12 +29259,24 @@ partial def qTrimR (s : String) (j : Nat) (lo : Nat) : Nat := if lo < j && (strB
 
 def qTrimS (s : String) : String := (let i := qTrimL s 0; strSub s i (qTrimR s (strLen s) i))
 
+-- v3.30：深度 0 的第一個 :=（(α := α) 這種具名引數不算）
+partial def qTopAsgGo (cs : List Char) (d : Nat) (acc : List Char) : List String :=
+  match cs with
+  | [] => [qCharsS acc.reverse]
+  | c :: r =>
+    if d == 0 && c == ':' && (match r with
+      | c2 :: _ => c2 == '='
+      | [] => false) then [qCharsS acc.reverse, qCharsS (r.drop 1)]
+    else if c == '(' || c == '[' || c == '{' || c == '⟨' then qTopAsgGo r (d + 1) (c :: acc)
+    else if c == ')' || c == ']' || c == '}' || c == '⟩' then qTopAsgGo r (d - 1) (c :: acc)
+    else qTopAsgGo r d (c :: acc)
+
 -- 結構欄位的預設值（一行 `x : T := e`）
 partial def qDvDefaults (ls : List String) (acc : List (String × String)) : List (String × String) :=
   match ls with
   | [] => acc.reverse
   | l :: r =>
-    (match l.splitOn ":=" with
+    (match qTopAsgGo l.toList 0 [] with
      | a :: b :: _ => (match a.splitOn ":" with
        | n :: _ :: _ => qDvDefaults r ((qTrimS n, qTrimS b) :: acc)
        | [n] => (let t := qTrimS n; if !(strEq t "") && (t.splitOn " ").length == 1 && !(strEq t "where") then qDvDefaults r ((t, qTrimS b) :: acc) else qDvDefaults r acc)

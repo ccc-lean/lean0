@@ -99,6 +99,15 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.30 变更（Init 逐档 XII）
+
+- `let rec` 与 `where`：照 Lean 提升成辅助定义 `f.g`。本体用到的外层区域变数与 instance 参数照 `variable` 的纳入规则变成参数（含 do 区块、tactic、match 样式的变数范围），辅助定义之间的相依算两轮，呼叫处换成 `f.g (x := x)`；`where` 支援 `@[attr]`、修饰字、样式分支、同一行开始的子句；`termination_by`／`decreasing_by` 先略过。
+- 语法：`⁻¹`（`Inv.inv`）、`xs[i]'h`、`i#n`／`i#'h`（`BitVec`）、`letI`／`haveI`、`let (a, b) := v`、`show T by tac`、`| p₁ | p₂ => e`、do 里匿名的 `have`、结构栏位型别里的具名引数 `(α := α)`。
+- iota 化简：主引数的头是定理（如 `Eq.symm h`）时也走 K 化简，字面值 `match` 的 `rfl` 可以过。
+- 测试：新增 `tests/kcheck/LetRec.lean`（33 个常数通过真 Lean 的 kernel）。
+- 真 `Init` 逐档：没有错误的档案 211 → 226，两次都跑完的 631 个档案错误数 9465 → 9204，`Init/Core.lean` 错误维持 8。`String` 的 KMP 证明在 `]'h` 能剖析后走进没有快取的 defeq 而逾时，列入 v3.31。
+- defeq 速度、`mutual` 与互相呼叫的 `where`、没有型别标注的 `let rec`、well-founded 递回、`f.eq_def`、`split`、`dsimp`、`conv` 等移到 v3.31，自举改为 v3.32。
+
 ## v3.29 变更（Init 逐档 XI）
 
 - `omega`：照 Lean 的 `Lean.Elab.Tactic.Omega` 移植。整数线性算术（等式消去、`bmod` 处理难等式、Fourier–Motzkin、析取分 case），证明项用 `Init.Omega` 的引理组成，由真 Lean 的 kernel 检查通过；前端处理 Nat／Int／Fin 的比较、`∣`、`¬`、`∧`、`∨`、`↔`、`→`、`∃`，以及 `/`、`%`、`min`、`max`、Nat 转型等。
