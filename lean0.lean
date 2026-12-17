@@ -17765,6 +17765,1130 @@ structure QEqO where
   qeores : QE
   deriving Inhabited
 
+-- ============ v3.29：omega（照 Lean 的 Elab.Tactic.Omega 與 Init.Omega） ============
+-- 整數線性算術：係數是 List Int，約束是區間 [lo, hi]，線性組合是 const + coeffs · atoms。
+-- 證明項用 Init.Omega 的引理組成（kernel 以 decide／rfl 對照這裡算出的值），所以下面的運算與 Init.Omega 的定義逐項相同。
+-- 與 Lean 的差別：約束用串列（Lean 用 HashMap），處理順序不同時消去的路徑也不同，證明仍然正確。
+
+structure QOC where
+  olo : Option Int
+  ohi : Option Int
+  deriving Inhabited
+
+structure QOLC where
+  lcc : Int
+  lcx : List Int
+  deriving Inhabited
+
+partial def qoGet (xs : List Int) (i : Nat) : Int :=
+  match xs with
+  | [] => 0
+  | x :: r => if i == 0 then x else qoGet r (i - 1)
+
+partial def qoSet (xs : List Int) (i : Nat) (y : Int) : List Int :=
+  match xs with
+  | [] => if i == 0 then [y] else 0 :: qoSet [] (i - 1) y
+  | x :: r => if i == 0 then y :: r else x :: qoSet r (i - 1) y
+
+-- IntList.combo：List.zipWithAll (fun x y => a * x.getD 0 + b * y.getD 0)
+partial def qoCombo (a : Int) (xs : List Int) (b : Int) (ys : List Int) : List Int :=
+  match xs with
+  | [] => ys.map (fun y => b * y)
+  | x :: xr => (match ys with
+    | [] => xs.map (fun x2 => a * x2)
+    | y :: yr => (a * x + b * y) :: qoCombo a xr b yr)
+
+def qoSmul (xs : List Int) (k : Int) : List Int := xs.map (fun x => k * x)
+
+def qoSdiv (xs : List Int) (g : Int) : List Int := xs.map (fun x => x / g)
+
+partial def qoGcd (xs : List Int) : Nat :=
+  match xs with
+  | [] => 0
+  | x :: r => Nat.gcd (Int.natAbs x) (qoGcd r)
+
+partial def qoLeading (xs : List Int) : Int :=
+  match xs with
+  | [] => 0
+  | x :: r => if x == 0 then qoLeading r else x
+
+def qoIsZero (xs : List Int) : Bool := xs.all (fun x => x == 0)
+
+-- minNatAbs：不為 0 的 natAbs 的最小值（沒有就是 0）；maxNatAbs：natAbs 的最大值
+partial def qoMinNA (xs : List Int) (acc : Nat) : Nat :=
+  match xs with
+  | [] => acc
+  | x :: r =>
+    (let n := Int.natAbs x;
+     if n == 0 then qoMinNA r acc else if acc == 0 || n < acc then qoMinNA r n else qoMinNA r acc)
+
+partial def qoMaxNA (xs : List Int) (acc : Nat) : Nat :=
+  match xs with
+  | [] => acc
+  | x :: r => (let n := Int.natAbs x; if acc < n then qoMaxNA r n else qoMaxNA r acc)
+
+-- Int.bmod
+def qoBmod (x : Int) (m : Nat) : Int :=
+  (let mi := Int.ofNat m;
+   let r := x % mi;
+   if r < (mi + 1) / 2 then r else r - mi)
+
+partial def qoLEq (xs : List Int) (ys : List Int) : Bool :=
+  match xs with
+  | [] => ys.isEmpty
+  | x :: r => (match ys with
+    | [] => false
+    | y :: q => x == y && qoLEq r q)
+
+partial def qoFindIdx1 (xs : List Int) (k : Nat) : Nat :=
+  match xs with
+  | [] => 0
+  | x :: r => if Int.natAbs x == 1 then k else qoFindIdx1 r (k + 1)
+
+def qoOEq (a : Option Int) (b : Option Int) : Bool :=
+  match a with
+  | none => (match b with
+    | none => true
+    | some _ => false)
+  | some x => (match b with
+    | none => false
+    | some y => x == y)
+
+def qoCEq (a : QOC) (b : QOC) : Bool := qoOEq a.olo b.olo && qoOEq a.ohi b.ohi
+
+def qoOMap (o : Option Int) (f : Int -> Int) : Option Int :=
+  match o with
+  | none => none
+  | some x => some (f x)
+
+def qocSat (c : QOC) (t : Int) : Bool :=
+  (match c.olo with
+   | none => true
+   | some x => !(t < x)) && (match c.ohi with
+   | none => true
+   | some y => !(y < t))
+
+def qocImp (c : QOC) : Bool :=
+  match c.olo with
+  | none => false
+  | some x => (match c.ohi with
+    | none => false
+    | some y => y < x)
+
+def qocExact (c : QOC) : Bool :=
+  match c.olo with
+  | none => false
+  | some x => (match c.ohi with
+    | none => false
+    | some y => x == y)
+
+def qocTriv (c : QOC) : Bool :=
+  match c.olo with
+  | none => (match c.ohi with
+    | none => true
+    | some _ => false)
+  | some _ => false
+
+def qocScale (k : Int) (c : QOC) : QOC :=
+  if k == 0 then (if qocImp c then c else QOC.mk (some 0) (some 0))
+  else if 0 < k then QOC.mk (qoOMap c.olo (fun x => k * x)) (qoOMap c.ohi (fun x => k * x))
+  else QOC.mk (qoOMap c.ohi (fun x => k * x)) (qoOMap c.olo (fun x => k * x))
+
+def qoOAdd (a : Option Int) (b : Option Int) : Option Int :=
+  match a with
+  | none => none
+  | some x => (match b with
+    | none => none
+    | some y => some (x + y))
+
+def qocAdd (x : QOC) (y : QOC) : QOC := QOC.mk (qoOAdd x.olo y.olo) (qoOAdd x.ohi y.ohi)
+
+def qocCombo (a : Int) (x : QOC) (b : Int) (y : QOC) : QOC := qocAdd (qocScale a x) (qocScale b y)
+
+-- Option.merge max／min
+def qoOMerge (mx : Bool) (a : Option Int) (b : Option Int) : Option Int :=
+  match a with
+  | none => b
+  | some x => (match b with
+    | none => a
+    | some y => some (if mx then (if x < y then y else x) else (if y < x then y else x)))
+
+def qocCombine (x : QOC) (y : QOC) : QOC := QOC.mk (qoOMerge true x.olo y.olo) (qoOMerge false x.ohi y.ohi)
+
+def qocDiv (c : QOC) (k : Nat) : QOC :=
+  QOC.mk (qoOMap c.olo (fun x => 0 - ((0 - x) / Int.ofNat k))) (qoOMap c.ohi (fun y => y / Int.ofNat k))
+
+def qocNeg (c : QOC) : QOC := QOC.mk (qoOMap c.ohi (fun x => 0 - x)) (qoOMap c.olo (fun x => 0 - x))
+
+structure QOSX where
+  sxs : QOC
+  sxx : List Int
+  deriving Inhabited
+
+-- normalize?／positivize?／tidy?（Init.Omega.Constraint）
+def qoNormQ (s : QOC) (x : List Int) : Option QOSX :=
+  (let g := qoGcd x;
+   if g == 0 then (if qocSat s 0 then some (QOSX.mk (QOC.mk none none) x) else some (QOSX.mk (QOC.mk (some 1) (some 0)) x))
+   else if g == 1 then none
+   else some (QOSX.mk (qocDiv s g) (qoSdiv x (Int.ofNat g))))
+
+def qoNorm (s : QOC) (x : List Int) : QOSX :=
+  match qoNormQ s x with
+  | some p => p
+  | none => QOSX.mk s x
+
+def qoPosQ (s : QOC) (x : List Int) : Option QOSX :=
+  if qoLeading x < 0 then some (QOSX.mk (qocNeg s) (qoSmul x (0 - 1))) else none
+
+def qoTidyQ (s : QOC) (x : List Int) : Option QOSX :=
+  match qoPosQ s x with
+  | none => qoNormQ s x
+  | some p => some (qoNorm p.sxs p.sxx)
+
+-- Justification：事實的來歷（找到矛盾後才照它組證明項）
+inductive QOJ where
+  | asm (s : QOC) (x : List Int) (i : Nat)
+  | tidy (s : QOC) (x : List Int) (j : QOJ)
+  | comb (s : QOC) (t : QOC) (x : List Int) (j : QOJ) (k : QOJ)
+  | combo (s : QOC) (t : QOC) (a : Int) (x : List Int) (b : Int) (y : List Int) (j : QOJ) (k : QOJ)
+  | bmod (m : Nat) (r : Int) (i : Nat) (x : List Int) (j : QOJ)
+  deriving Inhabited
+
+structure QOF where
+  ofx : List Int
+  ofs : QOC
+  ofj : QOJ
+  deriving Inhabited
+
+def qofTidy (f : QOF) : QOF :=
+  match qoTidyQ f.ofs f.ofx with
+  | some p => QOF.mk p.sxx p.sxs (QOJ.tidy f.ofs f.ofx f.ofj)
+  | none => f
+
+def qofCombo (a : Int) (f : QOF) (b : Int) (g : QOF) : QOF :=
+  QOF.mk (qoCombo a f.ofx b g.ofx) (qocCombo a f.ofs b g.ofs) (QOJ.combo f.ofs g.ofs a f.ofx b g.ofx f.ofj g.ofj)
+
+-- LinearCombo 的運算
+def qolAdd (a : QOLC) (b : QOLC) : QOLC := QOLC.mk (a.lcc + b.lcc) (qoCombo 1 a.lcx 1 b.lcx)
+
+def qolSub (a : QOLC) (b : QOLC) : QOLC := QOLC.mk (a.lcc - b.lcc) (qoCombo 1 a.lcx (0 - 1) b.lcx)
+
+def qolNeg (a : QOLC) : QOLC := QOLC.mk (0 - a.lcc) (a.lcx.map (fun x => 0 - x))
+
+def qolSmul (a : QOLC) (k : Int) : QOLC := QOLC.mk (k * a.lcc) (qoSmul a.lcx k)
+
+def qolMul (a : QOLC) (b : QOLC) : QOLC := qolSub (qolAdd (qolSmul a b.lcc) (qolSmul b a.lcc)) (QOLC.mk (a.lcc * b.lcc) [])
+
+def qolCoord (n : Nat) : QOLC := QOLC.mk 0 (qoSet [] n 1)
+
+-- 線性組合的證明（e = lc.eval atoms）的作法；atoms 到最後才確定，所以先記作法
+inductive QOLP where
+  | rfl (e : QE) (lc : QOLC)
+  | atom (e : QE) (n : Nat)
+  | add (e : QE) (l1 : QOLC) (l2 : QOLC) (p1 : QOLP) (p2 : QOLP)
+  | sub (e : QE) (l1 : QOLC) (l2 : QOLC) (p1 : QOLP) (p2 : QOLP)
+  | neg (e : QE) (l : QOLC) (p : QOLP)
+  | mul (e : QE) (l1 : QOLC) (l2 : QOLC) (p1 : QOLP) (p2 : QOLP)
+  | rw (r : QE) (lhs : QE) (rhs : QE) (p : QOLP)
+  deriving Inhabited
+
+-- ---- 證明項的零件 ----
+def qoC (n : String) : QE := QE.cn n QLs.nil
+
+def qoC0 (n : String) : QE := QE.cn n (qlsOf [QL.zero])
+
+def qoC1 (n : String) : QE := QE.cn n (qlsOf [QL.succ QL.zero])
+
+def qoIntT : QE := qoC "Int"
+
+def qoIsC (e : QE) (n : String) : Bool :=
+  match e with
+  | QE.cn m _ => strEq m n
+  | _ => false
+
+def qoAt (xs : List QE) (i : Nat) : QE :=
+  match xs.drop i with
+  | x :: _ => x
+  | [] => QE.lit 0
+
+def qoIntLitN (k : Nat) : QE := qeMkApp (qoC0 "OfNat.ofNat") [qoIntT, QE.lit k, QE.app (qoC "instOfNat") (QE.lit k)]
+
+-- toExpr (i : Int)
+def qoIntE (i : Int) : QE :=
+  if i < 0 then qeMkApp (qoC0 "Neg.neg") [qoIntT, qoC "Int.instNegInt", qoIntLitN (Int.natAbs i)]
+  else qoIntLitN (Int.toNat i)
+
+partial def qoListOf (ty : QE) (xs : List QE) : QE :=
+  match xs with
+  | [] => QE.app (qoC0 "List.nil") ty
+  | x :: r => qeMkApp (qoC0 "List.cons") [ty, x, qoListOf ty r]
+
+def qoListE (xs : List Int) : QE := qoListOf qoIntT (xs.map qoIntE)
+
+def qoOptE (o : Option Int) : QE :=
+  match o with
+  | none => QE.app (qoC0 "Option.none") qoIntT
+  | some x => qeMkApp (qoC0 "Option.some") [qoIntT, qoIntE x]
+
+def qoCE (c : QOC) : QE := qeMkApp (qoC "Lean.Omega.Constraint.mk") [qoOptE c.olo, qoOptE c.ohi]
+
+def qoLcE (l : QOLC) : QE := qeMkApp (qoC "Lean.Omega.LinearCombo.mk") [qoIntE l.lcc, qoListE l.lcx]
+
+def qoAtomsE (ats : List QE) : QE := QE.app (qoC "Lean.Omega.Coeffs.ofList") (qoListOf qoIntT ats)
+
+def qoEval (l : QE) (v : QE) : QE := qeMkApp (qoC "Lean.Omega.LinearCombo.eval") [l, v]
+
+def qoCoordE (n : Nat) : QE := QE.app (qoC "Lean.Omega.LinearCombo.coordinate") (qMkNatLit n)
+
+def qoLCT : QE := qoC "Lean.Omega.LinearCombo"
+
+def qoIAdd (a : QE) (b : QE) : QE :=
+  qeMkApp (QE.cn "HAdd.hAdd" (qlsOf [QL.zero, QL.zero, QL.zero])) [qoIntT, qoIntT, qoIntT, qeMkApp (qoC0 "instHAdd") [qoIntT, qoC "Int.instAdd"], a, b]
+
+def qoISub (a : QE) (b : QE) : QE :=
+  qeMkApp (QE.cn "HSub.hSub" (qlsOf [QL.zero, QL.zero, QL.zero])) [qoIntT, qoIntT, qoIntT, qeMkApp (qoC0 "instHSub") [qoIntT, qoC "Int.instSub"], a, b]
+
+def qoIMul (a : QE) (b : QE) : QE :=
+  qeMkApp (QE.cn "HMul.hMul" (qlsOf [QL.zero, QL.zero, QL.zero])) [qoIntT, qoIntT, qoIntT, qeMkApp (qoC0 "instHMul") [qoIntT, qoC "Int.instMul"], a, b]
+
+def qoIDiv (a : QE) (b : QE) : QE :=
+  qeMkApp (QE.cn "HDiv.hDiv" (qlsOf [QL.zero, QL.zero, QL.zero])) [qoIntT, qoIntT, qoIntT, qeMkApp (qoC0 "instHDiv") [qoIntT, qoC "Int.instDiv"], a, b]
+
+def qoIMod (a : QE) (b : QE) : QE :=
+  qeMkApp (QE.cn "HMod.hMod" (qlsOf [QL.zero, QL.zero, QL.zero])) [qoIntT, qoIntT, qoIntT, qeMkApp (qoC0 "instHMod") [qoIntT, qoC "Int.instMod"], a, b]
+
+def qoINeg (a : QE) : QE := qeMkApp (qoC0 "Neg.neg") [qoIntT, qoC "Int.instNegInt", a]
+
+def qoLcAdd (a : QE) (b : QE) : QE :=
+  qeMkApp (QE.cn "HAdd.hAdd" (qlsOf [QL.zero, QL.zero, QL.zero])) [qoLCT, qoLCT, qoLCT, qeMkApp (qoC0 "instHAdd") [qoLCT, qoC "Lean.Omega.LinearCombo.instAdd"], a, b]
+
+def qoLcSub (a : QE) (b : QE) : QE :=
+  qeMkApp (QE.cn "HSub.hSub" (qlsOf [QL.zero, QL.zero, QL.zero])) [qoLCT, qoLCT, qoLCT, qeMkApp (qoC0 "instHSub") [qoLCT, qoC "Lean.Omega.LinearCombo.instSub"], a, b]
+
+def qoEqI (a : QE) (b : QE) : QE := qeMkApp (qoC1 "Eq") [qoIntT, a, b]
+
+-- mkEqReflWithExpectedType a b：@id (a = b) (Eq.refl a)
+def qoReflHint (ty : QE) (a : QE) (b : QE) : QE :=
+  qeMkApp (qoC0 "id") [qeMkApp (qoC1 "Eq") [ty, a, b], qeMkApp (qoC1 "Eq.refl") [ty, a]]
+
+def qoTrans (a : QE) (b : QE) (c : QE) (p : QE) (q : QE) : QE := qeMkApp (qoC1 "Eq.trans") [qoIntT, a, b, c, p, q]
+
+def qoSymm (a : QE) (b : QE) (p : QE) : QE := qeMkApp (qoC1 "Eq.symm") [qoIntT, a, b, p]
+
+-- mkDecideProof p（實例 inst 由呼叫端給）
+def qoDecPf (p : QE) (inst : QE) : QE :=
+  (let bt := qoC "Bool";
+   let tt := qoC "Bool.true";
+   qeMkApp (qoC "of_decide_eq_true") [p, inst, qeMkApp (qoC0 "id") [qeMkApp (qoC1 "Eq") [bt, qeMkApp (qoC "Decidable.decide") [p, inst], tt], qeMkApp (qoC1 "Eq.refl") [bt, tt]]])
+
+-- Decidable (Coeffs.isZero xs)：List.decidableBAll
+def qoIsZeroInst (xs : QE) : QE :=
+  qeMkApp (qoC0 "List.decidableBAll") [qoIntT, QE.lam "x" 0 qoIntT (qoEqI (QE.bv 0) (qoIntE 0)),
+    QE.lam "a" 0 qoIntT (qeMkApp (qoC "Int.instDecidableEq") [QE.bv 0, qoIntE 0]), xs]
+
+partial def qolpL (p : QOLP) : QE :=
+  match p with
+  | QOLP.rfl e _ => e
+  | QOLP.atom e _ => e
+  | QOLP.add e _ _ _ _ => e
+  | QOLP.sub e _ _ _ _ => e
+  | QOLP.neg e _ _ => e
+  | QOLP.mul e _ _ _ _ => e
+  | QOLP.rw _ l _ _ => l
+
+partial def qolpR (v : QE) (p : QOLP) : QE :=
+  match p with
+  | QOLP.rfl _ lc => qoEval (qoLcE lc) v
+  | QOLP.atom _ n => qoEval (qoCoordE n) v
+  | QOLP.add _ l1 l2 _ _ => qoEval (qoLcAdd (qoLcE l1) (qoLcE l2)) v
+  | QOLP.sub _ l1 l2 _ _ => qoEval (qoLcSub (qoLcE l1) (qoLcE l2)) v
+  | QOLP.neg _ l _ => qoEval (qeMkApp (qoC0 "Neg.neg") [qoLCT, qoC "Lean.Omega.LinearCombo.instNeg", qoLcE l]) v
+  | QOLP.mul _ l1 l2 _ _ => qoEval (qeMkApp (qoC "Lean.Omega.LinearCombo.mul") [qoLcE l1, qoLcE l2]) v
+  | QOLP.rw _ _ _ q => qolpR v q
+
+-- e = lc.eval atoms 的證明項（ats 是最後的 atoms 串列，v 是 Coeffs.ofList ats）
+partial def qolpPf (ats : List QE) (v : QE) (p : QOLP) : QE :=
+  match p with
+  | QOLP.rfl e lc => qoReflHint qoIntT e (qoEval (qoLcE lc) v)
+  | QOLP.atom e n =>
+    if n < 10 then
+      (let lem := qeMkApp (qoC ("Lean.Omega.LinearCombo.coordinate_eval_" ++ toString n)) (ats.take (n + 1) ++ [qoListOf qoIntT (ats.drop (n + 1))]);
+       qoSymm (qoEval (qoCoordE n) v) (qoAt ats n) lem)
+    else
+      (let get := qeMkApp (qoC "Lean.Omega.Coeffs.get") [v, qMkNatLit n];
+       qoTrans e get (qoEval (qoCoordE n) v) (qoReflHint qoIntT e get)
+         (qoSymm (qoEval (qoCoordE n) v) get (qeMkApp (qoC "Lean.Omega.LinearCombo.coordinate_eval") [qMkNatLit n, v])))
+  | QOLP.add _ l1 l2 a b =>
+    (let ev := qeMkApp (qoC "Lean.Omega.LinearCombo.add_eval") [qoLcE l1, qoLcE l2, v];
+     let mid := qoIAdd (qolpR v a) (qolpR v b);
+     qoTrans (qolpL p) mid (qolpR v p)
+       (qeMkApp (qoC "Lean.Omega.Int.add_congr") [qolpL a, qolpR v a, qolpL b, qolpR v b, qolpPf ats v a, qolpPf ats v b])
+       (qoSymm (qolpR v p) (qoIAdd (qoEval (qoLcE l1) v) (qoEval (qoLcE l2) v)) ev))
+  | QOLP.sub _ l1 l2 a b =>
+    (let ev := qeMkApp (qoC "Lean.Omega.LinearCombo.sub_eval") [qoLcE l1, qoLcE l2, v];
+     let mid := qoISub (qolpR v a) (qolpR v b);
+     qoTrans (qolpL p) mid (qolpR v p)
+       (qeMkApp (qoC "Lean.Omega.Int.sub_congr") [qolpL a, qolpR v a, qolpL b, qolpR v b, qolpPf ats v a, qolpPf ats v b])
+       (qoSymm (qolpR v p) (qoISub (qoEval (qoLcE l1) v) (qoEval (qoLcE l2) v)) ev))
+  | QOLP.neg _ l a =>
+    (let ev := qeMkApp (qoC "Lean.Omega.LinearCombo.neg_eval") [qoLcE l, v];
+     qoTrans (qolpL p) (qoINeg (qolpR v a)) (qolpR v p)
+       (qeMkApp (qoC "Lean.Omega.Int.neg_congr") [qolpL a, qolpR v a, qolpPf ats v a])
+       (qoSymm (qolpR v p) (qoINeg (qoEval (qoLcE l) v)) ev))
+  | QOLP.mul _ l1 l2 a b =>
+    (let x1 := qoListE l1.lcx;
+     let x2 := qoListE l2.lcx;
+     let z1 := QE.app (qoC "Lean.Omega.Coeffs.isZero") x1;
+     let z2 := QE.app (qoC "Lean.Omega.Coeffs.isZero") x2;
+     let orp := qeMkApp (qoC "Or") [z1, z2];
+     let h := qoDecPf orp (qeMkApp (qoC "instDecidableOr") [z1, z2, qoIsZeroInst x1, qoIsZeroInst x2]);
+     let ev := qeMkApp (qoC "Lean.Omega.LinearCombo.mul_eval") [qoLcE l1, qoLcE l2, v, h];
+     qoTrans (qolpL p) (qoIMul (qolpR v a) (qolpR v b)) (qolpR v p)
+       (qeMkApp (qoC "Lean.Omega.Int.mul_congr") [qolpL a, qolpR v a, qolpL b, qolpR v b, qolpPf ats v a, qolpPf ats v b])
+       (qoSymm (qolpR v p) (qoIMul (qoEval (qoLcE l1) v) (qoEval (qoLcE l2) v)) ev))
+  | QOLP.rw r l rr q => qoTrans l rr (qolpR v q) r (qolpPf ats v q)
+
+-- ---- 問題（Problem）----
+structure QOEl where
+  elf : QOF
+  eli : Nat
+  els : Int
+  deriving Inhabited
+
+-- 假設 i：ac + ax·atoms ≥ 0（aeq 時 = 0）；ah 是原本的證明，aha／ahb 是它型別裡的兩邊
+structure QOAs where
+  aeq : Bool
+  ac : Int
+  ax : List Int
+  ah : QE
+  aha : QE
+  ahb : QE
+  alp : QOLP
+  deriving Inhabited
+
+structure QOPb where
+  pas : List QOAs
+  pnv : Nat
+  pcs : List QOF
+  peq : List (List Int)
+  pel : List QOEl
+  pposs : Bool
+  pfl : Option QOF
+  patoms : List QE
+  deriving Inhabited
+
+def qoPEmpty (ats : List QE) : QOPb := QOPb.mk [] 0 [] [] [] true none ats
+
+partial def qoFindC (cs : List QOF) (x : List Int) : Option QOF :=
+  match cs with
+  | [] => none
+  | f :: r => if qoLEq f.ofx x then some f else qoFindC r x
+
+partial def qoReplC (cs : List QOF) (f : QOF) : List QOF :=
+  match cs with
+  | [] => [f]
+  | g :: r => if qoLEq g.ofx f.ofx then f :: r else g :: qoReplC r f
+
+def qoInsEq (es : List (List Int)) (x : List Int) : List (List Int) :=
+  if es.any (fun y => qoLEq y x) then es else es ++ [x]
+
+def qopInsert (p : QOPb) (f : QOF) : QOPb :=
+  if qocImp f.ofs then { p with pposs := false, pfl := some f }
+  else { p with pnv := (if p.pnv < f.ofx.length then f.ofx.length else p.pnv), pcs := qoReplC p.pcs f,
+                peq := (if qocExact f.ofs then qoInsEq p.peq f.ofx else p.peq) }
+
+def qopAdd (p : QOPb) (f : QOF) : QOPb :=
+  if !p.pposs then p
+  else
+    match qoFindC p.pcs f.ofx with
+    | none => if qocTriv f.ofs then p else qopInsert p f
+    | some g =>
+      (let r := qocCombine f.ofs g.ofs;
+       if qoCEq r g.ofs then p
+       else if qoCEq r f.ofs then qopInsert p f
+       else qopInsert p (QOF.mk f.ofx r (QOJ.comb f.ofs g.ofs f.ofx f.ofj g.ofj)))
+
+structure QOSel where
+  slc : List Int
+  slm : Nat
+  deriving Inhabited
+
+partial def qoSelEq (es : List (List Int)) (acc : Option QOSel) : Option QOSel :=
+  match es with
+  | [] => acc
+  | c :: r => (match acc with
+    | none => qoSelEq r (some (QOSel.mk c (qoMinNA c 0)))
+    | some a =>
+      if 2 ≤ a.slm then
+        (let m2 := qoMinNA c 0;
+         if m2 < a.slm || (m2 == a.slm && qoMaxNA c 0 < qoMaxNA a.slc 0) then qoSelEq r (some (QOSel.mk c m2)) else qoSelEq r acc)
+      else qoSelEq r acc)
+
+-- replayEliminations（List.foldr：最舊的消去先套）
+partial def qoReplay (els : List QOEl) (f : QOF) : QOF :=
+  match els with
+  | [] => f
+  | e :: r =>
+    (let g := qoReplay r f;
+     let y := qoGet g.ofx e.eli;
+     if y == 0 then g else qofCombo ((0 - 1) * e.els * y) e.elf 1 g)
+
+def qopAddAsm (p : QOPb) (a : QOAs) : QOPb :=
+  (let i := p.pas.length;
+   let p2 := { p with pas := p.pas ++ [a] };
+   let s0 := if a.aeq then QOC.mk (some (0 - a.ac)) (some (0 - a.ac)) else QOC.mk (some (0 - a.ac)) none;
+   let f := QOF.mk a.ax s0 (QOJ.asm s0 a.ax i);
+   qopAdd p2 (qofTidy (qoReplay p.pel f)))
+
+def qopEasy (p : QOPb) (c : List Int) : QOPb :=
+  (let i := qoFindIdx1 c 0;
+   let sg := Int.sign (qoGet c i);
+   match qoFindC p.pcs c with
+   | none => { p with peq := p.peq.filter (fun y => !(qoLEq y c)) }
+   | some f =>
+     (let init := { (qoPEmpty p.patoms) with pas := p.pas, pel := QOEl.mk f i sg :: p.pel };
+      p.pcs.foldl (fun p2 g =>
+        (let ci := qoGet g.ofx i;
+         if ci == 0 then qopAdd p2 g else qopAdd p2 (qofTidy (qofCombo ((0 - 1) * sg * ci) f 1 g)))) init))
+
+-- ---- atoms（照 OmegaM.lookup／analyzeAtom）----
+structure QOLk where
+  lki : Nat
+  lkf : List QE
+  lka : List QE
+  deriving Inhabited
+
+partial def qoIdx (xs : List QE) (e : QE) (k : Nat) : Option Nat :=
+  match xs with
+  | [] => none
+  | x :: r => if qeEqS x e then some k else qoIdx r e (k + 1)
+
+def qoIns (x : QE) (xs : List QE) : List QE := if xs.any (fun y => qeEqS y x) then xs else x :: xs
+
+def qoNatQ (e : QE) : Option Nat :=
+  if qoIsC (qeHead e) "OfNat.ofNat" && (qeArgs e).length == 3 then
+    (match qoAt (qeArgs e) 1 with
+     | QE.lit n => some n
+     | _ => none)
+  else none
+
+def qoIntQ (e : QE) : Option Int :=
+  if qoIsC (qeHead e) "Neg.neg" && (qeArgs e).length == 3 then
+    (match qoNatQ (qoAt (qeArgs e) 2) with
+     | some n => if n == 0 then none else some (0 - Int.ofNat n)
+     | none => none)
+  else (match qoNatQ e with
+    | some n => some (Int.ofNat n)
+    | none => none)
+
+-- natCast?：允許 Nat.cast 包住的數字
+def qoNatCastQ (e : QE) : Option Nat :=
+  if qoIsC (qeHead e) "Nat.cast" && (qeArgs e).length == 3 then qoNatQ (qoAt (qeArgs e) 2) else qoNatQ e
+
+def qoHeadIs (e : QE) (n : String) (k : Nat) : Bool := qoIsC (qeHead e) n && (qeArgs e).length == k
+
+partial def qoGroundN (e : QE) : Option Nat :=
+  (let ags := qeArgs e;
+   if qoHeadIs e "Nat.cast" 3 then qoGroundN (qoAt ags 2)
+   else if (qoHeadIs e "HAdd.hAdd" 6 || qoHeadIs e "HMul.hMul" 6 || qoHeadIs e "HSub.hSub" 6 || qoHeadIs e "HDiv.hDiv" 6 || qoHeadIs e "HPow.hPow" 6) then
+     (match qoGroundN (qoAt ags 4), qoGroundN (qoAt ags 5) with
+      | some x, some y =>
+        if qoHeadIs e "HAdd.hAdd" 6 then some (x + y) else if qoHeadIs e "HMul.hMul" 6 then some (x * y)
+        else if qoHeadIs e "HSub.hSub" 6 then some (x - y) else if qoHeadIs e "HDiv.hDiv" 6 then some (x / y)
+        else if y > 4096 then none else some (qNatPow x y)
+      | _, _ => none)
+   else qoNatQ e)
+
+partial def qoIPow (x : Int) (n : Nat) : Int := if n == 0 then 1 else x * qoIPow x (n - 1)
+
+partial def qoGroundI (e : QE) : Option Int :=
+  (let ags := qeArgs e;
+   if qoHeadIs e "Nat.cast" 3 then
+     (match qoGroundN (qoAt ags 2) with
+      | some n => some (Int.ofNat n)
+      | none => none)
+   else if qoHeadIs e "HPow.hPow" 6 then
+     (match qoGroundI (qoAt ags 4), qoGroundN (qoAt ags 5) with
+      | some x, some y => if y > 4096 then none else some (qoIPow x y)
+      | _, _ => none)
+   else if (qoHeadIs e "HAdd.hAdd" 6 || qoHeadIs e "HMul.hMul" 6 || qoHeadIs e "HSub.hSub" 6 || qoHeadIs e "HDiv.hDiv" 6) then
+     (match qoGroundI (qoAt ags 4), qoGroundI (qoAt ags 5) with
+      | some x, some y =>
+        if qoHeadIs e "HAdd.hAdd" 6 then some (x + y) else if qoHeadIs e "HMul.hMul" 6 then some (x * y)
+        else if qoHeadIs e "HSub.hSub" 6 then some (x - y) else some (x / y)
+      | _, _ => none)
+   else qoIntQ e)
+
+-- 新 atom 帶來的事實（analyzeAtom）
+partial def qoAnalyze (s : QS) (e : QE) : List QE :=
+  (let ags := qeArgs e;
+   let zI := qoIntE 0;
+   if qoHeadIs e "Nat.cast" 3 && qoIsC (qeIM s (qoAt ags 0)) "Int" then
+     (let e1 := qoAt ags 2;
+      let a1 := qeArgs e1;
+      let r0 := [QE.app (qoC "Int.natCast_nonneg") e1];
+      if qoHeadIs e1 "HSub.hSub" 6 then qoIns (qeMkApp (qoC "Lean.Omega.Int.ofNat_sub_dichotomy") [qoAt a1 4, qoAt a1 5]) r0
+      else if qoHeadIs e1 "Int.natAbs" 1 then
+        qoIns (QE.app (qoC "Lean.Omega.Int.neg_le_natAbs") (qoAt a1 0)) (qoIns (QE.app (qoC "Int.le_natAbs") (qoAt a1 0)) r0)
+      else if qoHeadIs e1 "Fin.val" 2 then qoIns (qeMkApp (qoC "Fin.isLt") [qoAt a1 0, qoAt a1 1]) r0
+      else if qoHeadIs e1 "BitVec.toNat" 2 then qoIns (qeMkApp (qoC "BitVec.isLt") [qoAt a1 0, qoAt a1 1]) r0
+      else r0)
+   else if qoHeadIs e "HDiv.hDiv" 6 then
+     (let x := qoAt ags 4;
+      let k := qoAt ags 5;
+      match qoNatCastQ k with
+      | none => []
+      | some kk =>
+        if kk == 0 then []
+        else
+          (let ne := qeMkApp (qoC1 "Ne") [qoIntT, k, zI];
+           let neI := qeMkApp (qoC "instDecidableNot") [qoEqI k zI, qeMkApp (qoC "Int.instDecidableEq") [k, zI]];
+           let pos := qeMkApp (qoC0 "LT.lt") [qoIntT, qoC "Int.instLTInt", zI, k];
+           let posI := qeMkApp (qoC "Int.decLt") [zI, k];
+           [qeMkApp (qoC "Int.mul_ediv_self_le") [x, k, qoDecPf ne neI],
+            qeMkApp (qoC "Int.lt_mul_ediv_self_add") [x, k, qoDecPf pos posI]]))
+   else if qoHeadIs e "HMod.hMod" 6 then
+     (let x := qoAt ags 4;
+      let k := qoAt ags 5;
+      let ka := qeArgs k;
+      let pr := fun (pp : QE) => [qeMkApp (qoC "Int.emod_nonneg") [x, k, qeMkApp (qoC "Int.ne_of_gt") [k, zI, pp]],
+                                  qeMkApp (qoC "Int.emod_lt_of_pos") [x, k, pp]];
+      if qoHeadIs k "HPow.hPow" 6 then
+        (let b := qoAt ka 4;
+         match qoNatCastQ b with
+         | none => []
+         | some bb =>
+           if bb == 0 then []
+           else
+             (let bpos := qeMkApp (qoC0 "LT.lt") [qoIntT, qoC "Int.instLTInt", zI, b];
+              pr (qeMkApp (qoC "Lean.Omega.Int.pos_pow_of_pos") [b, qoAt ka 5, qoDecPf bpos (qeMkApp (qoC "Int.decLt") [zI, b])])))
+      else if qoHeadIs k "Nat.cast" 3 && qoIsC (qeIM s (qoAt ka 0)) "Int" then
+        (let k1 := qoAt ka 2;
+         let k1a := qeArgs k1;
+         if qoHeadIs k1 "HPow.hPow" 6 then
+           (let b := qoAt k1a 4;
+            match qoNatCastQ b with
+            | none => []
+            | some bb =>
+              if bb == 0 then []
+              else
+                (let z0 := qMkNatLit 0;
+                 let bpos := qeMkApp (qoC0 "LT.lt") [qoC "Nat", qoC "instLTNat", z0, b];
+                 let ppos := qeMkApp (qoC "Nat.pow_pos") [b, qoAt k1a 5, qoDecPf bpos (qeMkApp (qoC "Nat.decLt") [z0, b])];
+                 pr (qeMkApp (qoC "Lean.Omega.Int.ofNat_pos_of_pos") [k1, ppos])))
+         else if qoHeadIs x "Nat.cast" 3 && qoIsC (qeIM s (qoAt (qeArgs x) 0)) "Int" then
+           [qeMkApp (qoC "Lean.Omega.Int.emod_ofNat_nonneg") [qoAt (qeArgs x) 2, k]]
+         else [])
+      else [])
+   else if qoHeadIs e "Min.min" 4 then
+     [qeMkApp (qoC "Int.min_le_left") [qoAt ags 2, qoAt ags 3], qeMkApp (qoC "Int.min_le_right") [qoAt ags 2, qoAt ags 3]]
+   else if qoHeadIs e "Max.max" 4 then
+     [qeMkApp (qoC "Int.le_max_left") [qoAt ags 2, qoAt ags 3], qeMkApp (qoC "Int.le_max_right") [qoAt ags 2, qoAt ags 3]]
+   else if qoHeadIs e "ite" 5 && qoIsC (qeIM s (qoAt ags 0)) "Int" then
+     [qeMkApp (qoC0 "Lean.Omega.ite_disjunction") ags]
+   else [])
+
+partial def qoLookup (s : QS) (ats : List QE) (e0 : QE) : QOLk :=
+  (let e := qeIM s e0;
+   match qoIdx ats e 0 with
+   | some i => QOLk.mk i [] ats
+   | none => QOLk.mk ats.length (qoAnalyze s e) (ats ++ [e]))
+
+def qopHard (s : QS) (p : QOPb) (c : List Int) : QOPb :=
+  match qoFindC p.pcs c with
+  | none => { p with peq := p.peq.filter (fun y => !(qoLEq y c)) }
+  | some f => (match f.ofs.olo with
+    | some r =>
+      (let m := qoMinNA c 0 + 1;
+       let x := qeMkApp (qoC "Lean.Omega.bmod_div_term") [qMkNatLit m, qoListE c, qoAtomsE p.patoms];
+       let lk := qoLookup s p.patoms x;
+       let br := qoBmod r m;
+       let nf := QOF.mk (qoSet (c.map (fun y => qoBmod y m)) lk.lki (Int.ofNat m)) (QOC.mk (some br) (some br)) (QOJ.bmod m r lk.lki c f.ofj);
+       qopAdd { p with patoms := lk.lka } nf)
+    | none => { p with peq := p.peq.filter (fun y => !(qoLEq y c)) })
+
+partial def qopSolveEqs (s : QS) (p : QOPb) (fuel : Nat) : QOPb :=
+  if !p.pposs || fuel == 0 then p
+  else
+    match qoSelEq p.peq none with
+    | none => p
+    | some a => qopSolveEqs s (if a.slm == 1 then qopEasy p a.slc else qopHard s p a.slc) (fuel - 1)
+
+-- ---- Fourier–Motzkin ----
+structure QOFM where
+  fmv : Nat
+  fmirr : List QOF
+  fmlo : List (QOF × Int)
+  fmup : List (QOF × Int)
+  fmle : Bool
+  fmue : Bool
+  deriving Inhabited
+
+partial def qoFMData (cs : List QOF) (i : Nat) (d : QOFM) : QOFM :=
+  match cs with
+  | [] => d
+  | f :: r =>
+    (let x := qoGet f.ofx i;
+     if x == 0 then qoFMData r i { d with fmirr := f :: d.fmirr }
+     else
+       (let s2 := qocScale x f.ofs;
+        let d1 := (match s2.olo with
+          | some _ => { d with fmlo := (f, x) :: d.fmlo, fmle := d.fmle && Int.natAbs x == 1 }
+          | none => d);
+        let d2 := (match s2.ohi with
+          | some _ => { d1 with fmup := (f, x) :: d1.fmup, fmue := d1.fmue && Int.natAbs x == 1 }
+          | none => d1);
+        qoFMData r i d2))
+
+def qoFMSize (d : QOFM) : Nat := d.fmlo.length * d.fmup.length
+
+def qoFMExact (d : QOFM) : Bool := d.fmle || d.fmue
+
+partial def qoFMSel (ds : List QOFM) (best : QOFM) : QOFM :=
+  match ds with
+  | [] => best
+  | d :: r =>
+    (let sz := qoFMSize d;
+     let ex := qoFMExact d;
+     let bex := qoFMExact best;
+     if sz == 0 then d
+     else if (!bex && ex) || (bex == ex && sz < qoFMSize best) then qoFMSel r d else qoFMSel r best)
+
+def qopFM (p : QOPb) : QOPb :=
+  (let ds := (List.range p.pnv).map (fun i => qoFMData p.pcs i (QOFM.mk i [] [] [] true true));
+   let ds2 := ds.filter (fun d => !(d.fmlo.isEmpty && d.fmup.isEmpty));
+   match ds2 with
+   | [] => { p with pcs := [] }
+   | d0 :: rest =>
+     (let d := (if qoFMSize d0 == 0 then d0 else qoFMSel rest d0);
+      let r0 := { (qoPEmpty p.patoms) with pas := p.pas, pel := p.pel };
+      let r1 := d.fmirr.foldl (fun r f => qopInsert r f) r0;
+      d.fmlo.foldl (fun r lb => d.fmup.foldl (fun r2 ub => qopAdd r2 (qofTidy (qofCombo ub.snd lb.fst (0 - lb.snd) ub.fst))) r) r1))
+
+-- runOmega／elimination
+partial def qopElim (s : QS) (p : QOPb) (fuel : Nat) : QOPb :=
+  if !p.pposs || p.pcs.isEmpty || fuel == 0 then p
+  else qopElim s (qopSolveEqs s (qopFM p) 10000) (fuel - 1)
+
+-- ---- 證明項：Justification.proof、proveFalse ----
+def qoAsmPf (v : QE) (ats : List QE) (a : QOAs) : QE :=
+  (let pf := qolpPf ats v a.alp;
+   let w := (if a.aeq then qoTrans (qolpR v a.alp) (qolpL a.alp) a.ahb (qoSymm (qolpL a.alp) (qolpR v a.alp) pf) a.ah
+     else qeMkApp (qoC0 "le_of_le_of_eq") [qoIntT, a.aha, a.ahb, qolpR v a.alp, qoC "Int.instLEInt", a.ah, pf]);
+   qeMkApp (qoC (if a.aeq then "Lean.Omega.Constraint.addEquality_sat" else "Lean.Omega.Constraint.addInequality_sat")) [qoIntE a.ac, qoListE a.ax, v, w])
+
+partial def qojPf (v : QE) (ats : List QE) (asms : List QOAs) (j : QOJ) : QE :=
+  match j with
+  | QOJ.asm _ _ i => (match asms.drop i with
+    | a :: _ => qoAsmPf v ats a
+    | [] => QE.lit 0)
+  | QOJ.tidy s x k => qeMkApp (qoC "Lean.Omega.tidy_sat") [qoCE s, qoListE x, v, qojPf v ats asms k]
+  | QOJ.comb s t x k l => qeMkApp (qoC "Lean.Omega.Constraint.combine_sat'") [qoCE s, qoCE t, qoListE x, v, qojPf v ats asms k, qojPf v ats asms l]
+  | QOJ.combo s t a x b y k l =>
+    qeMkApp (qoC "Lean.Omega.combo_sat'") [qoCE s, qoCE t, qoIntE a, qoListE x, qoIntE b, qoListE y, v, qojPf v ats asms k, qojPf v ats asms l]
+  | QOJ.bmod m r i x k =>
+    (let xe := qoListE x;
+     let ie := qMkNatLit i;
+     let len := QE.app (qoC "Lean.Omega.Coeffs.length") xe;
+     let h := qoDecPf (qeMkApp (qoC0 "LE.le") [qoC "Nat", qoC "instLENat", len, ie]) (qeMkApp (qoC "Nat.decLe") [len, ie]);
+     let get := qeMkApp (qoC "Lean.Omega.Coeffs.get") [v, ie];
+     let p := qoReflHint qoIntT get (qeMkApp (qoC "Lean.Omega.bmod_div_term") [qMkNatLit m, xe, v]);
+     qeMkApp (qoC "Lean.Omega.bmod_sat") [qMkNatLit m, qoIntE r, ie, xe, v, h, p, qojPf v ats asms k])
+
+def qoProveFalse (p : QOPb) (f : QOF) : QE :=
+  (let v := qoAtomsE p.patoms;
+   let se := qoCE f.ofs;
+   let imp := QE.app (qoC "Lean.Omega.Constraint.isImpossible") se;
+   let tt := qoC "Bool.true";
+   let h := qoDecPf (qeMkApp (qoC1 "Eq") [qoC "Bool", imp, tt]) (qeMkApp (qoC "instDecidableEqBool") [imp, tt]);
+   qeMkApp (qoC "Lean.Omega.Constraint.not_sat'_of_isImpossible") [se, h, qoListE f.ofx, v, qojPf v p.patoms p.pas f.ofj])
+
+-- ---- asLinearCombo（Frontend.asLinearComboImpl）----
+structure QOR where
+  rlc : QOLC
+  rlp : QOLP
+  rfs : List QE
+  rat : List QE
+  deriving Inhabited
+
+def qoAtomR (s : QS) (ats : List QE) (e : QE) : QOR :=
+  (let lk := qoLookup s ats e;
+   QOR.mk (qolCoord lk.lki) (QOLP.atom (qeIM s e) lk.lki) lk.lkf lk.lka)
+
+def qoInsF (x : QE) (xs : List QE) : List QE := if xs.any (fun y => qeEqS y x) then xs else x :: xs
+
+-- succ?：e + 1 或 Nat.succ e
+def qoSuccQ (e : QE) : Option QE :=
+  if qoHeadIs e "Nat.succ" 1 then some (qoAt (qeArgs e) 0)
+  else if qoHeadIs e "HAdd.hAdd" 6 then
+    (match qoNatQ (qoAt (qeArgs e) 5) with
+     | some k => if k == 1 then some (qoAt (qeArgs e) 4) else none
+     | none => none)
+  else none
+
+-- Prod.mk.{u,v} α β x y 的各部分
+def qoProdMk (p : QE) : Option (QLs × List QE) :=
+  match qeHead p with
+  | QE.cn n ls => if strEq n "Prod.mk" && (qeArgs p).length == 4 then some (ls, qeArgs p) else none
+  | _ => none
+
+def qoLv (ls : QLs) (k : Nat) : QL :=
+  match ls with
+  | QLs.nil => QL.zero
+  | QLs.cons h t => if k == 0 then h else qoLv t (k - 1)
+
+def qoLvZero (l : QL) : Bool :=
+  match qlNorm l with
+  | QL.zero => true
+  | _ => false
+
+mutual
+partial def qoLC (s : QS) (ats : List QE) (e0 : QE) : QOR :=
+  (let e := qeIM s e0;
+   let ags := qeArgs e;
+   match qoGroundI e with
+   | some i => QOR.mk (QOLC.mk i []) (QOLP.rfl e (QOLC.mk i [])) [] ats
+   | none =>
+     if qoHeadIs e "HAdd.hAdd" 6 then
+       (let r1 := qoLC s ats (qoAt ags 4);
+        let r2 := qoLC s r1.rat (qoAt ags 5);
+        QOR.mk (qolAdd r1.rlc r2.rlc) (QOLP.add e r1.rlc r2.rlc r1.rlp r2.rlp) (r1.rfs ++ r2.rfs) r2.rat)
+     else if qoHeadIs e "HSub.hSub" 6 then
+       (let r1 := qoLC s ats (qoAt ags 4);
+        let r2 := qoLC s r1.rat (qoAt ags 5);
+        QOR.mk (qolSub r1.rlc r2.rlc) (QOLP.sub e r1.rlc r2.rlc r1.rlp r2.rlp) (r1.rfs ++ r2.rfs) r2.rat)
+     else if qoHeadIs e "Neg.neg" 3 then
+       (let r1 := qoLC s ats (qoAt ags 2);
+        QOR.mk (qolNeg r1.rlc) (QOLP.neg e r1.rlc r1.rlp) r1.rfs r1.rat)
+     else if qoHeadIs e "HMul.hMul" 6 then
+       (let r1 := qoLC s ats (qoAt ags 4);
+        let r2 := qoLC s r1.rat (qoAt ags 5);
+        if qoIsZero r1.rlc.lcx || qoIsZero r2.rlc.lcx then
+          QOR.mk (qolMul r1.rlc r2.rlc) (QOLP.mul e r1.rlc r2.rlc r1.rlp r2.rlp) (r1.rfs ++ r2.rfs) r2.rat
+        else qoAtomR s ats e)
+     else if qoHeadIs e "HMod.hMod" 6 then
+       (match qoGroundN (qoAt ags 5) with
+        | some k => qoLCRw s ats e (qeMkApp (qoC "Int.emod_def") [qoAt ags 4, qoIntE (Int.ofNat k)])
+        | none => qoAtomR s ats e)
+     else if qoHeadIs e "HDiv.hDiv" 6 then
+       (let x := qoAt ags 4;
+        match qoGroundI (qoAt ags 5) with
+        | some i =>
+          if i == 0 then qoLCRw s ats e (QE.app (qoC "Int.ediv_zero") x)
+          else if i < 0 then qoLCRw s ats e (qeMkApp (qoC "Int.ediv_neg") [x, qoIntE (0 - i)])
+          else qoAtomR s ats (qoIDiv x (qoIntE i))
+        | none => qoAtomR s ats e)
+     else if qoHeadIs e "Min.min" 4 then qoLCRw s ats e (qeMkApp (qoC "Int.min_def") [qoAt ags 2, qoAt ags 3])
+     else if qoHeadIs e "Max.max" 4 then qoLCRw s ats e (qeMkApp (qoC "Int.max_def") [qoAt ags 2, qoAt ags 3])
+     else if qoHeadIs e "HPow.hPow" 6 then
+       (match qoSuccQ (qeIM s (qoAt ags 5)) with
+        | some k1 => (match qoGroundI (qoAt ags 4) with
+          | some _ => qoLCRw s ats e (qeMkApp (qoC "Int.pow_succ") [qoAt ags 4, k1])
+          | none => qoAtomR s ats e)
+        | none => qoAtomR s ats e)
+     else if qoHeadIs e "Nat.cast" 3 && qoIsC (qeIM s (qoAt ags 0)) "Int" then qoNatCast s ats e (qoAt ags 1) (qeIM s (qoAt ags 2))
+     else if qoHeadIs e "Prod.fst" 3 then
+       (match qoProdMk (qeIM s (qoAt ags 2)) with
+        | some pm => qoLCRw s ats e (qeMkApp (QE.cn "Lean.Omega.Prod.fst_mk" pm.fst) [qoAt ags 0, qoAt pm.snd 2, qoAt ags 1, qoAt pm.snd 3])
+        | none => qoAtomR s ats e)
+     else if qoHeadIs e "Prod.snd" 3 then
+       (match qoProdMk (qeIM s (qoAt ags 2)) with
+        | some pm => qoLCRw s ats e (qeMkApp (QE.cn "Lean.Omega.Prod.snd_mk" pm.fst) [qoAt ags 0, qoAt pm.snd 2, qoAt ags 1, qoAt pm.snd 3])
+        | none => qoAtomR s ats e)
+     else if qoHeadIs e "Int.negSucc" 1 then qoLCRw s ats e (QE.app (qoC "Int.negSucc_eq") (qoAt ags 0))
+     else qoAtomR s ats e)
+
+-- rewrite：用 rw 的型別 lhs = rhs，把 rhs 轉成線性組合
+partial def qoLCRw (s : QS) (ats : List QE) (e : QE) (rw : QE) : QOR :=
+  (let t := qeIM s (qInfer s rw);
+   if qoHeadIs t "Eq" 3 then
+     (let r := qoLC s ats (qoAt (qeArgs t) 2);
+      QOR.mk r.rlc (QOLP.rw rw (qoAt (qeArgs t) 1) (qoAt (qeArgs t) 2) r.rlp) r.rfs r.rat)
+   else qoAtomR s ats e)
+
+-- handleNatCast：((n : Nat) : Int)
+partial def qoNatCast (s : QS) (ats : List QE) (e : QE) (_i : QE) (n : QE) : QOR :=
+  (let na := qeArgs n;
+   let a := qoAt na 4;
+   let b := qoAt na 5;
+   if qoHeadIs n "Nat.succ" 1 then qoLCRw s ats e (QE.app (qoC "Int.natCast_succ") (qoAt na 0))
+   else if qoHeadIs n "HAdd.hAdd" 6 then qoLCRw s ats e (qeMkApp (qoC "Int.natCast_add") [a, b])
+   else if qoHeadIs n "HMul.hMul" 6 then
+     (let r := qoLCRw s ats e (qeMkApp (qoC "Int.natCast_mul") [a, b]);
+      { r with rfs := qoInsF (qeMkApp (qoC "Lean.Omega.Int.ofNat_mul_nonneg") [a, b]) r.rfs })
+   else if qoHeadIs n "HDiv.hDiv" 6 then qoLCRw s ats e (qeMkApp (qoC "Int.natCast_ediv") [a, b])
+   else if qoHeadIs n "OfNat.ofNat" 3 then qoLCRw s ats e (QE.app (qoC "Lean.Omega.Int.natCast_ofNat") (qoAt na 1))
+   else if qoHeadIs n "HMod.hMod" 6 then qoLCRw s ats e (qeMkApp (qoC "Int.natCast_emod") [a, b])
+   else if qoHeadIs n "HSub.hSub" 6 && qoHeadIs (qeIM s a) "HSub.hSub" 6 then
+     (let aa := qeArgs (qeIM s a);
+      qoLCRw s ats e (qeMkApp (qoC "Lean.Omega.Int.ofNat_sub_sub") [qoAt aa 4, qoAt aa 5, b]))
+   else if qoHeadIs n "HPow.hPow" 6 then
+     (match qoGroundN a with
+      | some _ => qoLCRw s ats e (qeMkApp (qoC "Lean.Omega.Int.ofNat_pow") [a, b])
+      | none => qoAtomR s ats e)
+   else if qoHeadIs n "Prod.fst" 3 then
+     (match qoProdMk (qeIM s (qoAt na 2)) with
+      | some pm =>
+        if qoLvZero (qoLv pm.fst 0) then
+          qoLCRw s ats e (qeMkApp (QE.cn "Lean.Omega.Int.ofNat_fst_mk" (qlsOf [qoLv pm.fst 1])) [qoAt na 1, qoAt pm.snd 2, qoAt pm.snd 3])
+        else qoAtomR s ats e
+      | none => qoAtomR s ats e)
+   else if qoHeadIs n "Prod.snd" 3 then
+     (match qoProdMk (qeIM s (qoAt na 2)) with
+      | some pm =>
+        if qoLvZero (qoLv pm.fst 1) then
+          qoLCRw s ats e (qeMkApp (QE.cn "Lean.Omega.Int.ofNat_snd_mk" (qlsOf [qoLv pm.fst 0])) [qoAt na 0, qoAt pm.snd 2, qoAt pm.snd 3])
+        else qoAtomR s ats e
+      | none => qoAtomR s ats e)
+   else if qoHeadIs n "Min.min" 4 then qoLCRw s ats e (qeMkApp (qoC "Lean.Omega.Int.ofNat_min") [qoAt na 2, qoAt na 3])
+   else if qoHeadIs n "Max.max" 4 then qoLCRw s ats e (qeMkApp (qoC "Lean.Omega.Int.ofNat_max") [qoAt na 2, qoAt na 3])
+   else if qoHeadIs n "Int.toNat" 1 then qoLCRw s ats e (QE.app (qoC "Int.toNat_eq_max") (qoAt na 0))
+   else if qoHeadIs n "HShiftLeft.hShiftLeft" 6 then qoLCRw s ats e (qeMkApp (qoC "Lean.Omega.Int.ofNat_shiftLeft_eq") [a, b])
+   else if qoHeadIs n "HShiftRight.hShiftRight" 6 then qoLCRw s ats e (qeMkApp (qoC "Lean.Omega.Int.ofNat_shiftRight_eq_div_pow") [a, b])
+   else if qoHeadIs n "Int.natAbs" 1 then qoLCRw s ats e (QE.app (qoC "Lean.Omega.Int.ofNat_natAbs") (qoAt na 0))
+   else if qoHeadIs n "Fin.val" 2 then
+     (let fn := qeIM s (qoAt na 0);
+      let x := qeIM s (qoAt na 1);
+      let xa := qeArgs x;
+      if qoHeadIs x "HAdd.hAdd" 6 then qoLCRw s ats e (qeMkApp (qoC "Lean.Omega.Fin.ofNat_val_add") [fn, qoAt xa 4, qoAt xa 5])
+      else if qoHeadIs x "HMul.hMul" 6 then qoLCRw s ats e (qeMkApp (qoC "Lean.Omega.Fin.ofNat_val_mul") [fn, qoAt xa 4, qoAt xa 5])
+      else if qoHeadIs x "HSub.hSub" 6 && (qoNatQ fn).isSome then qoLCRw s ats e (qeMkApp (qoC "Lean.Omega.Fin.ofNat_val_sub") [fn, qoAt xa 4, qoAt xa 5])
+      else if qoHeadIs x "OfNat.ofNat" 3 then
+        (match qoNatQ fn, qoAt xa 1 with
+         | some m, QE.lit y =>
+           if m == 0 then qoAtomR s ats e
+           else
+             (let r := y % m;
+              qoLCRw s ats e (qeMkApp (qoC "Lean.Omega.Fin.ofNat_val_natCast")
+                [qMkNatLit (m - 1), qMkNatLit y, QE.lit r, qeMkApp (qoC1 "Eq.refl") [qoC "Nat", qMkNatLit r]]))
+         | _, _ => qoAtomR s ats e)
+      else qoAtomR s ats e)
+   else qoAtomR s ats e)
+end
+
+-- ---- MetaProblem：事實 → 問題（Frontend.addFact／pushNot）----
+structure QOM where
+  mp : QOPb
+  mfs : List QE
+  mdone : List QE
+  mdj : List QE
+  deriving Inhabited
+
+structure QOMN where
+  mm : QOM
+  mn : Nat
+  deriving Inhabited
+
+def qoIsProp (s : QS) (t : QE) : Bool :=
+  match qWhnf s (qInfer s t) with
+  | QE.sort l => qoLvZero (qlIMS s l)
+  | _ => false
+
+-- whnfR：只展開 reducible 的 Ne、GT.gt、GE.ge
+partial def qoWhnfR (s : QS) (t0 : QE) : QE :=
+  (let t := qeIM s t0;
+   let ags := qeArgs t;
+   if qoHeadIs t "Ne" 3 then QE.app (qoC "Not") (qeMkApp (qoC1 "Eq") [qoAt ags 0, qoAt ags 1, qoAt ags 2])
+   else if qoHeadIs t "GT.gt" 4 then
+     (match qeHead t with
+      | QE.cn _ ls => qeMkApp (QE.cn "LT.lt" ls) [qoAt ags 0, qoAt ags 1, qoAt ags 3, qoAt ags 2]
+      | _ => t)
+   else if qoHeadIs t "GE.ge" 4 then
+     (match qeHead t with
+      | QE.cn _ ls => qeMkApp (QE.cn "LE.le" ls) [qoAt ags 0, qoAt ags 1, qoAt ags 3, qoAt ags 2]
+      | _ => t)
+   else t)
+
+-- 型別種類：1 Int、2 Nat、3 Fin n、0 其他
+def qoTyK (s : QS) (a : QE) : Nat :=
+  (let t := qeIM s a;
+   if qoIsC t "Int" then 1 else if qoIsC t "Nat" then 2 else if qoHeadIs t "Fin" 1 then 3 else 0)
+
+def qoFinN (s : QS) (a : QE) : QE := qoAt (qeArgs (qeIM s a)) 0
+
+def qoPropDec (p : QE) : QE := QE.app (qoC "Classical.propDecidable") p
+
+def qoNewFacts (m : QOM) (fs : List QE) : List QE := fs.filter (fun f => !(m.mdone.any (fun g => qeEqS g f)))
+
+def qoAddIntEq (s : QS) (m : QOM) (h : QE) (x : QE) (z : QE) : QOM :=
+  (let r := qoLC s m.mp.patoms x;
+   let a := QOAs.mk true r.rlc.lcc r.rlc.lcx h x z r.rlp;
+   { m with mfs := qoNewFacts m r.rfs ++ m.mfs, mp := qopSolveEqs s (qopAddAsm { m.mp with patoms := r.rat } a) 10000 })
+
+def qoAddIntIneq (s : QS) (m : QOM) (h : QE) (z : QE) (y : QE) : QOM :=
+  (let r := qoLC s m.mp.patoms y;
+   let a := QOAs.mk false r.rlc.lcc r.rlc.lcx h z y r.rlp;
+   { m with mfs := qoNewFacts m r.rfs ++ m.mfs, mp := qopSolveEqs s (qopAddAsm { m.mp with patoms := r.rat } a) 10000 })
+
+def qoIsZeroLit (e : QE) : Bool :=
+  match qoIntQ e with
+  | some i => i == 0
+  | none => false
+
+-- pushNot：h : ¬P
+def qoPushNot (s : QS) (h : QE) (p0 : QE) : Option QE :=
+  (let p := qoWhnfR s p0;
+   let ags := qeArgs p;
+   match p with
+   | QE.pi _ _ t b =>
+     if !(qeHasBv b 0) && qoIsProp s t && qoIsProp s b then
+       some (qeMkApp (qoC "Lean.Omega.Decidable.and_not_of_not_imp") [t, b, qoPropDec t, h])
+     else none
+   | _ =>
+     if qoHeadIs p "LT.lt" 4 then
+       (let k := qoTyK s (qoAt ags 0);
+        let x := qoAt ags 2;
+        let y := qoAt ags 3;
+        if k == 2 then some (qeMkApp (qoC "Nat.le_of_not_lt") [x, y, h])
+        else if k == 1 then some (qeMkApp (qoC "Lean.Omega.Int.le_of_not_lt") [x, y, h])
+        else if k == 3 then some (qeMkApp (qoC "Lean.Omega.Fin.le_of_not_lt") [qoFinN s (qoAt ags 0), x, y, h])
+        else none)
+     else if qoHeadIs p "LE.le" 4 then
+       (let k := qoTyK s (qoAt ags 0);
+        let x := qoAt ags 2;
+        let y := qoAt ags 3;
+        if k == 2 then some (qeMkApp (qoC "Nat.lt_of_not_le") [x, y, h])
+        else if k == 1 then some (qeMkApp (qoC "Lean.Omega.Int.lt_of_not_le") [x, y, h])
+        else if k == 3 then some (qeMkApp (qoC "Lean.Omega.Fin.lt_of_not_le") [qoFinN s (qoAt ags 0), x, y, h])
+        else none)
+     else if qoHeadIs p "Eq" 3 then
+       (let k := qoTyK s (qoAt ags 0);
+        let x := qoAt ags 1;
+        let y := qoAt ags 2;
+        if k == 2 then some (qeMkApp (qoC "Nat.lt_or_gt_of_ne") [x, y, h])
+        else if k == 1 then some (qeMkApp (qoC "Int.lt_or_gt_of_ne") [x, y, h])
+        else if k == 3 then some (qeMkApp (qoC "Lean.Omega.Fin.lt_or_gt_of_ne") [qoFinN s (qoAt ags 0), x, y, h])
+        else none)
+     else if qoHeadIs p "Dvd.dvd" 4 then
+       (let k := qoTyK s (qoAt ags 0);
+        if k == 2 then some (qeMkApp (qoC "Nat.emod_pos_of_not_dvd") [qoAt ags 2, qoAt ags 3, h])
+        else if k == 1 then some (qeMkApp (qoC "Int.emod_pos_of_not_dvd") [qoAt ags 2, qoAt ags 3, h])
+        else none)
+     else if qoHeadIs p "Not" 1 then some (qeMkApp (qoC "Decidable.of_not_not") [qoAt ags 0, qoPropDec (qoAt ags 0), h])
+     else if qoHeadIs p "And" 2 then
+       some (qeMkApp (qoC "Lean.Omega.Decidable.or_not_not_of_not_and") [qoAt ags 0, qoAt ags 1, qoPropDec (qoAt ags 0), qoPropDec (qoAt ags 1), h])
+     else if qoHeadIs p "Or" 2 then some (qeMkApp (qoC "Lean.Omega.and_not_not_of_not_or") [qoAt ags 0, qoAt ags 1, h])
+     else if qoHeadIs p "Iff" 2 then
+       some (qeMkApp (qoC "Lean.Omega.Decidable.and_not_or_not_and_of_not_iff") [qoAt ags 0, qoAt ags 1, qoPropDec (qoAt ags 0), qoPropDec (qoAt ags 1), h])
+     else none)
+
+def qoLevelOf (s : QS) (a : QE) : QL := qlNorm (qlIMS s (qSortOf s (qInfer s a)))
+
+partial def qoAddFact (s : QS) (m : QOM) (h : QE) : QOMN :=
+  if !m.mp.pposs then QOMN.mk m 0
+  else
+    (let t := qoWhnfR s (qInfer s h);
+     let ags := qeArgs t;
+     match t with
+     | QE.pi _ _ x y =>
+       if !(qeHasBv y 0) && qoIsProp s x && qoIsProp s y then
+         qoAddFact s m (qeMkApp (qoC "Decidable.not_or_of_imp") [x, y, qoPropDec x, h])
+       else QOMN.mk m 0
+     | _ =>
+       if qoHeadIs t "Eq" 3 then
+         (let k := qoTyK s (qoAt ags 0);
+          let x := qoAt ags 1;
+          let y := qoAt ags 2;
+          if k == 1 then (if qoIsZeroLit y then QOMN.mk (qoAddIntEq s m h x y) 1 else qoAddFact s m (qeMkApp (qoC "Int.sub_eq_zero_of_eq") [x, y, h]))
+          else if k == 2 then qoAddFact s m (qeMkApp (qoC "Lean.Omega.Int.ofNat_congr") [x, y, h])
+          else if k == 3 then qoAddFact s m (qeMkApp (qoC "Fin.val_congr") [qoFinN s (qoAt ags 0), x, y, h])
+          else QOMN.mk m 0)
+       else if qoHeadIs t "LE.le" 4 then
+         (let k := qoTyK s (qoAt ags 0);
+          let x := qoAt ags 2;
+          let y := qoAt ags 3;
+          if k == 1 then (if qoIsZeroLit x then QOMN.mk (qoAddIntIneq s m h x y) 1 else qoAddFact s m (qeMkApp (qoC "Int.sub_nonneg_of_le") [y, x, h]))
+          else if k == 2 then qoAddFact s m (qeMkApp (qoC "Lean.Omega.Int.ofNat_le_of_le") [x, y, h])
+          else if k == 3 then qoAddFact s m (qeMkApp (qoC "Fin.val_le_of_le") [qoFinN s (qoAt ags 0), x, y, h])
+          else QOMN.mk m 0)
+       else if qoHeadIs t "LT.lt" 4 then
+         (let k := qoTyK s (qoAt ags 0);
+          let x := qoAt ags 2;
+          let y := qoAt ags 3;
+          if k == 1 then qoAddFact s m (qeMkApp (qoC "Int.add_one_le_of_lt") [x, y, h])
+          else if k == 2 then qoAddFact s m (qeMkApp (qoC "Lean.Omega.Int.ofNat_lt_of_lt") [x, y, h])
+          else if k == 3 then qoAddFact s m (qeMkApp (qoC "Fin.val_add_one_le_of_lt") [qoFinN s (qoAt ags 0), x, y, h])
+          else QOMN.mk m 0)
+       else if qoHeadIs t "Dvd.dvd" 4 then
+         (let k := qoTyK s (qoAt ags 0);
+          if k == 1 then qoAddFact s m (qeMkApp (qoC "Int.emod_eq_zero_of_dvd") [qoAt ags 2, qoAt ags 3, h])
+          else if k == 2 then qoAddFact s m (qeMkApp (qoC "Nat.mod_eq_zero_of_dvd") [qoAt ags 2, qoAt ags 3, h])
+          else QOMN.mk m 0)
+       else if qoHeadIs t "Not" 1 then
+         (match qoPushNot s h (qoAt ags 0) with
+          | some h2 => qoAddFact s m h2
+          | none => QOMN.mk m 0)
+       else if qoHeadIs t "And" 2 then
+         (let r1 := qoAddFact s m (qeMkApp (qoC "And.left") [qoAt ags 0, qoAt ags 1, h]);
+          let r2 := qoAddFact s r1.mm (qeMkApp (qoC "And.right") [qoAt ags 0, qoAt ags 1, h]);
+          QOMN.mk r2.mm (r1.mn + r2.mn))
+       else if qoHeadIs t "Exists" 2 then
+         qoAddFact s m (qeMkApp (QE.cn "Exists.choose_spec" (qlsOf [qoLevelOf s (qoAt ags 0)])) [qoAt ags 0, qoAt ags 1, h])
+       else if qoHeadIs t "Subtype" 2 then
+         qoAddFact s m (qeMkApp (QE.cn "Subtype.property" (qlsOf [qoLevelOf s (qoAt ags 0)])) [qoAt ags 0, qoAt ags 1, h])
+       else if qoHeadIs t "Iff" 2 then
+         qoAddFact s m (qeMkApp (qoC "Lean.Omega.Decidable.and_or_not_and_not_of_iff") [qoAt ags 0, qoAt ags 1, qoPropDec (qoAt ags 1), h])
+       else if qoHeadIs t "Or" 2 then QOMN.mk { m with mdj := qoInsF h m.mdj } 1
+       else QOMN.mk m 0)
+
+partial def qoProcess (s : QS) (m : QOM) : QOMN :=
+  match m.mfs with
+  | [] => QOMN.mk m 0
+  | h :: t =>
+    if m.mdone.any (fun x => qeEqS x h) then qoProcess s { m with mfs := t }
+    else
+      (let r1 := qoAddFact s { m with mfs := t, mdone := h :: m.mdone } h;
+       let r2 := qoProcess s r1.mm;
+       QOMN.mk r2.mm (r1.mn + r2.mn))
+
+structure QOX where
+  xs : QS
+  xpf : Option QE
+  deriving Inhabited
+
+-- omegaImpl／splitDisjunction：成功時傳回 False 的證明
+mutual
+partial def qoImpl (s : QS) (m0 : QOM) (fuel : Nat) : QOX :=
+  (let m := (qoProcess s m0).mm;
+   let p := m.mp;
+   let p2 := if p.pposs then qopElim s p 1000 else p;
+   if !p2.pposs then
+     (match p2.pfl with
+      | some f => QOX.mk s (some (qoProveFalse p2 f))
+      | none => QOX.mk s none)
+   else qoSplit s m m.mdj fuel)
+
+partial def qoSplit (s : QS) (m : QOM) (djs : List QE) (fuel : Nat) : QOX :=
+  match djs with
+  | [] => QOX.mk s none
+  | h :: t =>
+    if fuel == 0 then QOX.mk s none
+    else
+      (let ht := qeIM s (qWhnf s (qInfer s h));
+       if !(qoHeadIs ht "Or" 2) then QOX.mk s none
+       else
+         (let a := qoAt (qeArgs ht) 0;
+          let b := qoAt (qeArgs ht) 1;
+          let i1 := s.nx;
+          let s1 := qAddLocal s "h₁" 0 a;
+          let r1 := qoProcess s1 { m with mfs := [QE.fv i1], mdj := t };
+          if 0 < r1.mn then
+            (let x1 := qoImpl s1 r1.mm (fuel - 1);
+             match x1.xpf with
+             | none => QOX.mk s none
+             | some p1 =>
+               (let sb := { x1.xs with ctx := s.ctx };
+                let i2 := sb.nx;
+                let s2 := qAddLocal sb "h₂" 0 b;
+                let x2 := qoImpl s2 { m with mfs := [QE.fv i2], mdj := t } (fuel - 1);
+                match x2.xpf with
+                | none => QOX.mk s none
+                | some p2 =>
+                  QOX.mk { x2.xs with ctx := s.ctx } (some (qeMkApp (qoC "Or.elim") [a, b, qoC "False", h,
+                    QE.lam "h₁" 0 a (qeAbst p1 i1 0), QE.lam "h₂" 0 b (qeAbst p2 i2 0)]))))
+          else qoSplit s m t fuel))
+end
+
 mutual
 partial def qLvlFill (s : QS) (l : QL) : QLFl :=
   match l with
@@ -17865,6 +18989,7 @@ partial def qTac1b (s : QS) (gs : List QG) (it : TL) : QTR :=
      else if strEq w "match" then qTacExact s g rest (qpTerm (qTacMatchGo it 0 0 false TL.nil)).px
      else if strEq w "trivial" then qTacTriv s g rest
      else if strEq w "decide" then qTacDecide s g rest
+     else if strEq w "omega" then qTacOmega s g rest
      else if strEq w "simp" then qTacSimp s g rest a
      else if strEq w "simpa" then qTacSimpa s g rest a
      else if strEq w "simp_all" then qTacSimpAll s g rest a
@@ -20507,6 +21632,65 @@ partial def qTacSimpT (s : QS) (g : QG) (rest : List QG) (only : Bool) (names : 
          QTR.mk { (qGAsg s3 g.gm pf) with ctx := s.ctx } (QG.mk gid g.gctx r.re :: rest))))
 
 -- decide：合成 Decidable p，把 Decidable.decide p inst 化簡成 true；證明項 of_decide_eq_true p inst (id (… = true) rfl)
+-- v3.29：falseOrByContra（Lean.MVarId.falseOrByContra）：把目標變成 False
+partial def qoFalseOrByContra (s : QS) (g : QG) (rest : List QG) (fuel : Nat) : QTR :=
+  (let s1 := { s with ctx := g.gctx };
+   let t := qoWhnfR s1 (qeIM s1 g.gty);
+   let isPi := (match t with
+     | QE.pi _ _ _ _ => true
+     | _ => false);
+   if qoIsC t "False" then QTR.mk s (g :: rest)
+   else if fuel == 0 then QTR.mk (qErr s "omega：falseOrByContra") (g :: rest)
+   else if isPi || qoHeadIs t "Not" 1 then
+     (let o := qTacIntro1 s g rest "";
+      if !(strEq o.tst.err "") then o
+      else (match o.tgs with
+        | g2 :: r2 => qoFalseOrByContra o.tst g2 r2 (fuel - 1)
+        | [] => o))
+   else if qoIsProp s1 t then
+     (let i := s1.nx;
+      let s2 := qNewMv s1 (QE.app (qoC "Decidable") t);
+      let s3 := qSynthFinal { s2 with pend := s2.pend ++ [i] };
+      let nt := QE.pi "a" 0 (QE.app (qoC "Not") t) (qoC "False");
+      let found := (match qAsgLook s3.asg i with
+        | some _ => true
+        | none => false);
+      let sb := if found then s3 else s1;
+      let gid := sb.nx;
+      let s4 := qNewMv sb nt;
+      let pf := (if found then qeMkApp (qoC "Decidable.byContradiction") [t, qeIM s3 (QE.mv i), QE.mv gid]
+        else qeMkApp (qoC "Classical.byContradiction") [t, QE.mv gid]);
+      let s5 := { (qGAsg s4 g.gm pf) with ctx := s.ctx };
+      let o := qTacIntro1 s5 (QG.mk gid g.gctx nt) rest "";
+      if !(strEq o.tst.err "") then o
+      else (match o.tgs with
+        | g2 :: r2 => QTR.mk o.tst (g2 :: r2)
+        | [] => o))
+   else
+     (let u := qlNorm (qlIMS s1 (qSortOf s1 (qInfer s1 t)));
+      let gid := s1.nx;
+      let s2 := qNewMv s1 (qoC "False");
+      QTR.mk { (qGAsg s2 g.gm (qeMkApp (QE.cn "False.elim" (qlsOf [u])) [t, QE.mv gid])) with ctx := s.ctx } (QG.mk gid g.gctx (qoC "False") :: rest)))
+
+-- v3.29：omega（Lean.Elab.Tactic.Omega）：先試 assumption（Lean 用 reducible 的 defeq，這裡只比對字面相同），
+-- 再 falseOrByContra，用所有假設找矛盾
+partial def qTacOmega (s : QS) (g : QG) (rest : List QG) : QTR :=
+  (let gt := qeIM s g.gty;
+   match g.gctx.find? (fun d => qeEqS (qeIM s d.dty) gt) with
+   | some d => QTR.mk (qGAsg s g.gm (QE.fv d.did)) rest
+   | none =>
+     (let o := qoFalseOrByContra s g rest 64;
+      if !(strEq o.tst.err "") then QTR.mk (qErr s "omega could not prove the goal") (g :: rest)
+      else (match o.tgs with
+        | g2 :: rest2 =>
+          (let s2 := { o.tst with ctx := g2.gctx };
+           let hyps := g2.gctx.reverse.map (fun d => QE.fv d.did);
+           let x := qoImpl s2 (QOM.mk (qoPEmpty []) hyps [] []) 64;
+           match x.xpf with
+           | some pf => QTR.mk { (qGAsg x.xs g2.gm pf) with ctx := s.ctx } rest2
+           | none => QTR.mk (qErr s "omega could not prove the goal") (g :: rest))
+        | [] => QTR.mk (qErr s "omega could not prove the goal") (g :: rest))))
+
 partial def qTacDecide (s : QS) (g : QG) (rest : List QG) : QTR :=
   (let s1 := qSynthFinal { s with ctx := g.gctx };
    let p := qeIM s1 g.gty;
@@ -22041,6 +23225,28 @@ partial def qIdxFin (s : QS) (t : QE) : Option QER :=
         | _ => none)
    | _ => none)
 
+-- v3.29：get_elem_tactic 最後試 omega：Decidable.byContradiction t inst (fun a : ¬t => 矛盾)
+partial def qIdxOmega (s : QS) (t : QE) : Option QER :=
+  if qeAnyMv t || !(qoIsProp s t) then none
+  else
+    (let i := s.nx;
+     let s2 := qNewMv s (QE.app (qoC "Decidable") t);
+     let s3 := qSynthFinal { s2 with pend := s2.pend ++ [i] };
+     match qAsgLook s3.asg i with
+     | none => none
+     | some _ =>
+       (let inst := qeIM s3 (QE.mv i);
+        let nt := QE.app (qoC "Not") t;
+        let ai := s3.nx;
+        let s4 := qAddLocal s3 "a._@.0" 0 nt;
+        let hyps := s4.ctx.reverse.map (fun d => QE.fv d.did);
+        let x := qoImpl s4 (QOM.mk (qoPEmpty []) hyps [] []) 64;
+        match x.xpf with
+        | none => none
+        | some pf =>
+          (let pf2 := qeMkApp (qoC "Decidable.byContradiction") [t, inst, QE.lam "a" 0 nt (qeAbst pf ai 0)];
+           some (QER.mk pf2 t { x.xs with ctx := s.ctx }))))
+
 -- xs[i] 的證明：先合成待解的 instance，再找型別相符的區域假設（get_elem_tactic 的 assumption）
 partial def qElabAsm (s : QS) (exp : Option QE) : QER :=
   (let s1 := qSynthLoop s;
@@ -22051,7 +23257,9 @@ partial def qElabAsm (s : QS) (exp : Option QE) : QER :=
       | some st => QER.mk (QE.fv st.nx) t1 { st with nx := s1.nx }
       | none => (match qIdxFin s1 t1 with
         | some r => r
-        | none => QER.mk (QE.sort QL.zero) t1 (qErr s1 "無法證明索引在範圍內")))
+        | none => (match qIdxOmega s1 t1 with
+          | some r => r
+          | none => QER.mk (QE.sort QL.zero) t1 (qErr s1 "無法證明索引在範圍內"))))
    | none => QER.mk (QE.sort QL.zero) (QE.sort QL.zero) (qErr s1 "無法證明索引在範圍內"))
 
 -- v3.28：索引證明的 assumption：先找語法上（reducible）相同的假設，再只對頭部關係相同的假設做完整 defeq
