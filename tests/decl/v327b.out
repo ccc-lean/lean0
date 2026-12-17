@@ -1,0 +1,4 @@
+@qi1 : ∀ {α : Sort u_1} {s₁ : Setoid α} {motive : Quotient s₁ → Prop},
+  (∀ (a : α), motive (Quotient.mk s₁ a)) → ∀ (q : Quotient s₁), motive q
+@qi3 : ∀ {α : Sort u_1} {r : α → α → Prop} {p : Quot r → Prop}, (∀ (a : α), p (Quot.mk r a)) → ∀ (q : Quot r), p q
+@dd : {p q : Prop} → [dp : Decidable p] → (p ↔ q) → Decidable q

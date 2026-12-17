@@ -1,0 +1,16 @@
+@hq1 : ∀ {α : Sort u_1} (motive : α → Sort u_2) (a b : α) (x : motive a) (h : a = b) (c : motive b), x ≍ c → h ▸ x ≍ c
+@pl : {α : Sort u_1} →
+  {r : α → α → Prop} →
+    {β : Sort u_2} →
+      (q : Quot r) →
+        (f : (a : α) → q = Quot.mk r a → β) →
+          (∀ (a b : α) (h : q = Quot.mk r a) (h' : q = Quot.mk r b), r a b → f a h = f b h') → β
+@rs2 : {α : Sort u_1} →
+  {β : Sort u_2} →
+    {s₁ : Setoid α} →
+      {s₂ : Setoid β} →
+        {motive : Quotient s₁ → Quotient s₂ → Sort u_3} →
+          [s : ∀ (a : α) (b : β), Subsingleton (motive (Quotient.mk s₁ a) (Quotient.mk s₂ b))] →
+            (q₁ : Quotient s₁) →
+              (q₂ : Quotient s₂) → ((a : α) → (b : β) → motive (Quotient.mk s₁ a) (Quotient.mk s₂ b)) → motive q₁ q₂
+@heq1 : ∀ {α β : Sort u_1} {a : α} {b : β} (h₁ : α = β), h₁ ▸ a = b → a ≍ b

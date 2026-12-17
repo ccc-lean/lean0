@@ -99,6 +99,48 @@
 - 新增 `--help`、`--stats`（token/decl 计数输出到 stderr）与 `-o <file>`（C 输出写入文件）。
 - 无参数时打印帮助信息。
 
+## v3.30 变更（Init 逐档 XII）
+
+- `let rec` 与 `where`：照 Lean 提升成辅助定义 `f.g`。本体用到的外层区域变数与 instance 参数照 `variable` 的纳入规则变成参数（含 do 区块、tactic、match 样式的变数范围），辅助定义之间的相依算两轮，呼叫处换成 `f.g (x := x)`；`where` 支援 `@[attr]`、修饰字、样式分支、同一行开始的子句；`termination_by`／`decreasing_by` 先略过。
+- 语法：`⁻¹`（`Inv.inv`）、`xs[i]'h`、`i#n`／`i#'h`（`BitVec`）、`letI`／`haveI`、`let (a, b) := v`、`show T by tac`、`| p₁ | p₂ => e`、do 里匿名的 `have`、结构栏位型别里的具名引数 `(α := α)`。
+- iota 化简：主引数的头是定理（如 `Eq.symm h`）时也走 K 化简，字面值 `match` 的 `rfl` 可以过。
+- 测试：新增 `tests/kcheck/LetRec.lean`（33 个常数通过真 Lean 的 kernel）。
+- 真 `Init` 逐档：没有错误的档案 211 → 226，两次都跑完的 631 个档案错误数 9465 → 9204，`Init/Core.lean` 错误维持 8。`String` 的 KMP 证明在 `]'h` 能剖析后走进没有快取的 defeq 而逾时，列入 v3.31。
+- defeq 速度、`mutual` 与互相呼叫的 `where`、没有型别标注的 `let rec`、well-founded 递回、`f.eq_def`、`split`、`dsimp`、`conv` 等移到 v3.31，自举改为 v3.32。
+
+## v3.29 变更（Init 逐档 XI）
+
+- `omega`：照 Lean 的 `Lean.Elab.Tactic.Omega` 移植。整数线性算术（等式消去、`bmod` 处理难等式、Fourier–Motzkin、析取分 case），证明项用 `Init.Omega` 的引理组成，由真 Lean 的 kernel 检查通过；前端处理 Nat／Int／Fin 的比较、`∣`、`¬`、`∧`、`∨`、`↔`、`→`、`∃`，以及 `/`、`%`、`min`、`max`、Nat 转型等。
+- `falseOrByContra`：intro、`Decidable.byContradiction`、`False.elim`。
+- `xs[i]` 的索引证明在假设找不到时试 `omega`。
+- 新工具 `tools/kcheck.lean`：用真 Lean 的 kernel 检查 lean0 写出的 .olean 里每个 theorem／def（含 `sorryAx` 也算失败）；`tools/kcheck_test.sh` 跑 `tests/kcheck/`，CI 加上这一步。
+- 真 `Init` 逐档：没有错误的档案 210 → 211，`omega` 的错误 439 → 129，两次都跑完的 633 个档案错误数 9876 → 9646，逾时 26 → 30（omega 通过后后面的步骤跑得更远）。
+- `let rec`、`f.eq_def`、`split`、`dsimp`、`fun_induction`、`conv`、`fixedIndicesToParams`、`IndPredBelow` 与 defeq 速度移到 v3.30，自举改为 v3.31。
+
+## v3.28 变更（Init 逐档 X）
+
+- 语法：`↦`、`bif … then … else`、`↑e`、`fun (a, b) =>`、`fun {..} =>`；巢状 `fun |` 的变数不再撞名；tactic 区块里的 `a[i]`、`rw[…]`；`where` 里的注解行；List 的 `<+:`／`<:+`／`<:+:`。
+- `congr`／`congr n`：照 Lean 的 `mkCongrSimp?` 产生同余引理（fixed／eq／cast 引数），证明项与真 Lean 相同；子目标依序试 reducible `rfl`、`assumption`、递回分解、预设透明度 `rfl`。
+- `ext`／`ext1`：读 `@[ext]` 定理（`extExtension`），依目标型别找候选并照优先序 apply，再用样式 intro。
+- 索引证明：`xs[k.val]` 用 `Fin.isLt`；assumption 先找 reducible 相同的假设。`simpa … using e` 只拿 `h` 收尾。
+- 使用者 instance 的 DiscrTree 键：隐式的 Sort 引数是 `other`（与真 Lean 相同）。
+- 测试：新增 `tests/decl/v328a`、`v328b`，`tests/check/elab` 新增 2 条 #check。
+- 真 `Init` 逐档：没有错误的档案 209 → 210，逾时 25 → 26，段错误 3 → 0；两次都跑完的 635 个档案错误数 11117 → 10792；`Init/Core.lean` 错误 15 → 8。
+- `omega`、`let rec`、`f.eq_def`、`split`、`dsimp`、`fun_induction`、`conv`、`fixedIndicesToParams`、`IndPredBelow` 与 defeq 速度移到 v3.29，自举改为 v3.30。
+
+## v3.27 变更（Init 逐档 IX）
+
+- 语法：`fun |`／`λ |`、`.` 占位（`(. → .)`）、`sorry`；内建中缀 `≈`、`⊆`、`⊂`、`⊇`、`⊃`。
+- tactic：`sorry`／`admit`、`erw`、`haveI`／`letI`（代换，不留 `let_fun`）、`specialize`、`clear`、tactic `if`；`apply` 把项里没指派的 `_` 加成新目标。
+- `match h : e with` 与 `rfl` 样式；`cases h` 两边 whnf 后是区域变数时用 `subst`；`subst` 依赖等式本身时用 `Eq.rec`。
+- `induction`／`cases … using`：motive 从结论的头推、先当 metavariable（minor 的型别会 beta 化简）、主目标不一定在最后（`Quot.recOnSubsingleton`）、instance 引数合成不了就变成最后的目标；有 index 的 `induction`（motive 抽象 index）；`with` 的名字只给明确栏位。
+- 定义相等：`Quot.lift`／`Quot.ind` 化简、`Nat.zero` 与字面量、结构 eta；头是 metavariable 的引数延后比较。
+- 具名引数的点记号位置、接收者的型别用 inferType（beta 化简）、型别位置带 `Sort ?u` 再试（`b.casesOn P Q`）、建构子绑定子遮蔽 `variable`、class 的 `outParam` 参数当区域 instance、simp 前处理用 reducible 透明度。
+- 排版：`[inst : BEq α]`；`def … where` 用真正的建构子。
+- 测试：新增 `tests/decl/v327a`～`v327d`，`tests/check` 新增 9 条 #check。
+- 真 `Init` 逐档：没有错误的档案 204 → 209，逾时 27 → 25；两次都跑完的 641 个档案错误数 12071 → 11383；`Init/Core.lean` 错误 78 → 15。
+- `omega`、`f.eq_def`、`split`、`ext`、`dsimp`、`congr`、`fixedIndicesToParams`、`IndPredBelow` 等移到 v3.28，自举改为 v3.29。
+
 ## v3.26 变更（Init 逐档 VIII）
 
 - `cases`／`induction`／`rcases`／`subst` 会带上依赖主变数的假设（照 Meta 的 revert／intro）。

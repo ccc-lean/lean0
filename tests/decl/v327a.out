@@ -1,0 +1,5 @@
+fb : Bool → Nat
+fb2 : Nat → Bool → Nat
+imp2 : Bool → Bool → Prop
+sp1 (p q : Prop) (hp : p) (h : p → q) : q
+if1 (n : Nat) : n = n

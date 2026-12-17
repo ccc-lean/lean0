@@ -1,0 +1,1 @@
+@nCE : {α : Sort u_1} → (f : α → Nat) → {P : Sort u_2} → {x y : α} → x = y → nCTE f P x y
